@@ -1,0 +1,43 @@
+{
+  "name": "@rag/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "eval": "vitest run src/specs/eval-metrics.spec.ts src/specs/retrieval-eval.spec.ts src/specs/retrieval-eval-shared-vocab.spec.ts",
+    "eval:real": "tsx src/eval/run-real-eval.ts",
+    "eval:gold": "tsx src/eval/run-gold-eval.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@rag/connectors": "workspace:*",
+    "@rag/core": "workspace:*",
+    "@rag/db": "workspace:*",
+    "@rag/ingestion": "workspace:*",
+    "@rag/rag": "workspace:*",
+    "@rag/runtime": "workspace:*",
+    "@rag/services": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "fastify-type-provider-zod": "^7.0.0",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.41.0",
+    "pino": "^10.4.0",
+    "undici": "^8.14.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@rag/api": "workspace:*",
+    "@rag/mcp": "workspace:*",
+    "@rag/test-fixtures": "workspace:*",
+    "@rag/worker": "workspace:*",
+    "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12"
+  }
+}

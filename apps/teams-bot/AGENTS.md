@@ -1,0 +1,12 @@
+# AGENTS.md - @rag/teams-bot
+
+The Microsoft Teams bot (Bot Framework `CloudAdapter`, Entra SSO, Adaptive Cards). It never touches `CoreDeps`: answers come from the HTTP API (`src/rag-client.ts`); the DB is used only to resolve which sources a user may read. Repo-wide rules are in [`../../AGENTS.md`](../../AGENTS.md).
+
+- **Single instance only.** `src/index.ts` uses `MemoryStorage` for the `TeamsSSOTokenExchangeMiddleware` and for the pending-question stash in `bot.ts`; a restart loses the stash and a second replica breaks the SSO dedupe. Don't scale out without distributed storage.
+- **Identity is the verified Entra `oid` or nothing.** `src/auth.ts:resolveUserOid` throws `SsoRequiredError` when there is no token or no `oid` claim; the caller sends the sign-in card and stops. Never fall back to email/UPN or proceed unauthenticated.
+- **`src/scope.ts:mintScope` is the only place that branches on DM vs channel.** DM uses the asker's own grants (`resolveSourceIdsForUser`); a channel uses only the members' shared set (`resolveSharedSourceIdsForUsers`), never the asker's personal grants. `bot.ts` must delegate here, not re-implement it. Any resolver or signer error propagates (no fallback scope). Pinned by `src/scope.test.ts`.
+- **The scope token is the only credential sent to the API.** `signInternalScopeToken` (`@rag/core`) signs `{ sub, allowedSourceIds }` with `INTERNAL_SCOPE_JWT_SECRET`; `rag-client.ts` sends it as a bearer with `X-RAG-Channel: teams` (audit attribution only). An empty `allowedSourceIds` short-circuits before any API call.
+- **Errors shown to users are fixed strings.** `KbUserFacingError` messages are written in `rag-client.ts`, never copied from a response body; `adapter.onTurnError` sends a generic card. Don't surface raw errors in cards.
+- **The bot's DB handle is `getBotDb` (`src/db.ts`)**: a small pool built from the validated `BotConfig` through `createDb`/`pgSslOption` from `@rag/db`. Do not import `pg` or `drizzle-orm`, and don't re-read `process.env` outside `src/config.ts`.
+- **Handlers are testable via injected `BotDeps`** (`bot.ts`, botbuilder `TestAdapter` in `bot.test.ts`); add collaborators there rather than importing singletons into the handler.
+- **Tests / package:** `pnpm --filter @rag/teams-bot test -- <name>`; `pnpm --filter @rag/teams-bot package` builds the Teams app package (`manifest/`, checked by `src/manifest.test.ts`).

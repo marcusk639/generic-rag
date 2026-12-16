@@ -1,0 +1,36 @@
+{
+  "name": "@rag/connectors",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "@microsoft/microsoft-graph-client": "^3.1.0",
+    "@rag/core": "workspace:*",
+    "fast-xml-parser": "^5.12.1",
+    "googleapis": "^189.0.0",
+    "gray-matter": "^4.0.3",
+    "isomorphic-fetch": "^3.0.0",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@rag/test-fixtures": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12"
+  }
+}

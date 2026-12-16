@@ -1,0 +1,12 @@
+# AGENTS.md - tests/web-e2e
+
+`@rag/web-e2e` is the Playwright suite that drives the real web UI (`apps/web`) and API against a seeded fixture corpus. It verifies wiring (session, scope token, scope-threaded retrieval, citations, refusal rendering), not answer quality. Repo-wide rules are in [`../../AGENTS.md`](../../AGENTS.md); `README.md` here has the spec table and local setup, and the backend suite is [`../e2e/`](../e2e/AGENTS.md).
+
+- **It truncates `chunks`, `documents`, `ingestion_jobs` and `sources` on every run, with no host guard.** Its own `truncateAll` (`src/setup/ingestion.ts`) lacks the non-local refusal that `tests/e2e/src/helpers/db.ts` has. `E2E_DATABASE_URL` defaults to the local compose database; never point it at anything you want to keep.
+- **The package exposes `test:browser`, never `test`.** The pre-push hook runs every package's `test` script except `@rag/*e2e`; a `test` script here would boot Docker and download models on each push. Keep it that way.
+- **Servers run via `start`, not `dev`** (`playwright.config.ts`). `dev` would load the developer's real `.env`, which breaks hermeticity; `start` serves whatever is already in `dist/` and `.next/`, so run `pnpm -r build` first or a stale build gives green runs against old code.
+- **Stack bootstrap (docker up, wait, migrate) lives in the first `webServer` command** (`stack:ready`), not `globalSetup`, because Playwright starts `webServer` before `globalSetup` and the API will not boot against an unmigrated database. `E2E_SKIP_DOCKER_UP=1` skips the compose step.
+- **Fixture facts are nonce phrases that exist nowhere else** (`src/fixtures/corpus.ts`), so an answer either contains them or is wrong. Do not use real-looking content, and do not read a pass as a production answer-quality signal; that is `pnpm eval:gold`.
+- **`@needs-8b-model` specs are excluded from CI** (`test:browser:ci` uses `--grep-invert`) because a CPU runner exceeds the 120 s test budget. Tag any new spec that calls the generation model; run those locally with Ollama.
+- **Providers:** `WEB_E2E_PROVIDER` is `local` (default, ONNX embeddings plus a local OpenAI-compatible generator) or `gemini` (needs `GEMINI_API_KEY`); anything else throws in `src/env.ts`. `seed.spec.ts` asserts every chunk was embedded by the selected provider and model.
+- **Run:** `E2E_SKIP_DOCKER_UP=1 pnpm --filter @rag/web-e2e test:browser`. Ports are fixed in `src/env.ts` (API 3100, web 3200).

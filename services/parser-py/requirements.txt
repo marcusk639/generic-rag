@@ -1,0 +1,52 @@
+fastapi==0.166.0
+# Explicit: FastAPI only requires starlette>=0.46; advisories need >=1.3.1.
+starlette==1.10.0
+uvicorn[standard]==0.56.0
+python-multipart==0.0.34
+# MarkItDown: Microsoft's universal document → markdown converter.
+# Handles docx, xlsx, pptx, pdf, html, csv, json, xml, and more.
+markitdown[all]==0.1.10
+# markdownify is a transitive dep of markitdown, left unpinned upstream.
+# markdownify>=0.13 changed its converter calling convention to pass
+# `parent_tags=` into convert_* methods; markitdown 0.0.1a4's _CustomMarkdownify
+# overrides convert_a() with the pre-0.13 signature, so the newer release raises
+# `convert_a() got an unexpected keyword argument 'parent_tags'` and 500s on any
+# docx/html containing links. Cap below 0.13 until markitdown itself is upgraded.
+markdownify==1.2.4
+# Unstructured: fallback for difficult/scanned docs with OCR support.
+unstructured[local-inference]==0.27.39
+# torch/torchvision arrive transitively via unstructured[local-inference] →
+# unstructured-inference → layoutparser, and upstream pins neither. PyPI serves
+# the CUDA build, so a plain resolve drags in the whole nvidia-*/triton stack.
+# torch 2.14.0 (released 2026-09-02) moved that stack to CUDA 13 and pushed the
+# install past the GitHub runner's disk — CI died with
+# "OSError: [Errno 28] No space left on device" on a docs-only PR, having been
+# green the day before on the identical tree.
+#
+# Nothing here has a GPU: the sidecar runs OCR and layout detection on CPU in a
+# python:3.12-slim container. Pinning the +cpu wheels is 192 MB against 527 MB
+# plus several GB of nvidia-* wheels, and it stops an upstream torch release
+# from breaking this build again.
+#
+# The +cpu local version exists only on the PyTorch index, so the pin resolves
+# there and cannot silently fall back to PyPI's CUDA wheel. Keep the two
+# versions paired (torch 2.13 ↔ torchvision 0.28) when bumping.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+torchvision==0.29.2+cpu
+# openpyxl: direct XLSX parsing with formula-value access (data_only=True).
+# Pulled in transitively by markitdown but pinned here because we import it directly.
+openpyxl==3.1.5
+# xlrd: legacy .xls (OLE2) only — xlrd>=2.0 deliberately dropped .xlsx, which
+# makes it the exact complement of openpyxl rather than an overlap. Needed
+# because openpyxl cannot open an OLE2 workbook at all; it fails with
+# "File is not a zip file", which is what every .xls hit in production while
+# the router advertised .xls as supported.
+xlrd==2.0.2
+# pydantic v2 for response models. Requires v2.5+ for alias_generators.to_camel.
+pydantic==2.14.4
+# python-magic for MIME sniffing when extension is missing
+python-magic==0.4.27
+# Sentry error reporting. The fastapi extra auto-instruments routes to capture
+# 5xx exceptions. No-op when SENTRY_DSN is absent.
+sentry-sdk[fastapi]==3.0.2

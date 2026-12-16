@@ -1,0 +1,571 @@
+# Production docker-compose stack for the RAG system.
+#
+# ── Parameterization ──────────────────────────────────────────────────────────
+# Copy env.example → .env.prod and fill in all required values before running.
+# Launch with:
+#   docker compose -f docker/compose.prod.yml --env-file .env.prod up -d
+#
+# ── Migration order ───────────────────────────────────────────────────────────
+# The worker is the sole migration owner. On a schema-changing release:
+#   1. docker compose ... up -d postgres parser    # infra first
+#   2. docker compose ... run --rm worker node -e  # pnpm --filter @rag/db migrate
+#      (or use your platform's pre-deploy command)
+#   3. docker compose ... up -d api mcp worker     # then services
+# Never run migrations from api or mcp — concurrent bootstrap races on 0000_init.
+#
+# ── Tenant isolation ─────────────────────────────────────────────────────────
+# This file is the per-tenant provisioning unit. Each tenant gets:
+#   - Its own Postgres volume (encrypted at the host level; see docs/operations/DEPLOYMENT.md#encryption-at-rest)
+#   - Its own secrets (.env.<tenant> or a secrets manager)
+#   - Its own stack instance (docker compose -p <tenant> ...)
+# Do NOT share one Postgres instance between tenants with sensitive data.
+
+name: rag
+
+services:
+  # ── Postgres + pgvector ─────────────────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-rag}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      # Named volume — pin to an encrypted disk/partition at provisioning time.
+      # See docs/operations/DEPLOYMENT.md#encryption-at-rest for host-level encryption setup.
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-rag} -d ${POSTGRES_DB:-rag}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # Do NOT expose Postgres to the host network in production.
+    # Services reach it via the compose network as `postgres:5432`.
+
+  # ── Python parser sidecar ───────────────────────────────────────────────────
+  parser:
+    image: ${PARSER_IMAGE:-rag-parser:latest}
+    restart: unless-stopped
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PARSER_SECRET: ${PARSER_SECRET}
+      # Optional: enable LLM image-to-text in MarkItDown. Leave blank to disable.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Parser is only reachable via the compose network (parser:8000), not the host.
+
+  # ── HTTP API ─────────────────────────────────────────────────────────────────
+  api:
+    image: ${API_IMAGE:-rag-api:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      parser:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag}
+      DATABASE_SSL: ${DATABASE_SSL:-disable}
+      PARSER_URL: http://parser:8000
+      PARSER_SECRET: ${PARSER_SECRET}
+      PARSER_TIMEOUT_MS: ${PARSER_TIMEOUT_MS:-60000}
+      # Auth — at least one of API_TOKENS or API_PRINCIPALS must be set.
+      API_TOKENS: ${API_TOKENS:-}
+      API_PRINCIPALS: ${API_PRINCIPALS:-}
+      AUTH_PROVIDER: ${AUTH_PROVIDER:-composite}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      # Verifies the scope-assertion JWTs minted by the web BFF and the Teams
+      # bot (their INTERNAL_SCOPE_JWT_SECRET must be one entry). Empty disables
+      # that verifier, and every web and Teams request then gets a 401.
+      INTERNAL_SCOPE_JWT_SECRETS: ${INTERNAL_SCOPE_JWT_SECRETS:-}
+      # Embedding
+      # Azure OpenAI is the default; gemini | openai | local stay selectable.
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-azure-openai}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Azure OpenAI (the default embedding provider; also generation when
+      # GENERATION_PROVIDER=azure-openai) — set the same values on api, mcp and
+      # worker. Empty values count as unset; for embeddings every one except
+      # AZURE_OPENAI_APPROVAL_FILE, AZURE_OPENAI_AUTH, AZURE_CLIENT_ID and
+      # AZURE_OPENAI_API_KEY is required. AZURE_OPENAI_API_KEY is required in
+      # api-key mode and must be empty in managed-identity mode.
+      # Procedure: docs/operations/AZURE-OPENAI-EMBEDDINGS.md.
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-}
+      AZURE_OPENAI_REGION: ${AZURE_OPENAI_REGION:-}
+      AZURE_OPENAI_DEPLOYMENT_TYPE: ${AZURE_OPENAI_DEPLOYMENT_TYPE:-}
+      AZURE_OPENAI_APPROVAL_FILE: ${AZURE_OPENAI_APPROVAL_FILE:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      # api-key (default) | managed-identity. AZURE_CLIENT_ID names a
+      # user-assigned identity; empty = system-assigned.
+      AZURE_OPENAI_AUTH: ${AZURE_OPENAI_AUTH:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      # Unset (not a literal default): a non-empty fallback here would always
+      # win over loadConfig's provider-aware default (defaultEmbeddingModel in
+      # packages/core/src/config.ts), handing the ONNX loader a hosted model id
+      # whenever EMBEDDING_PROVIDER=local and the operator leaves this unset.
+      # Set an explicit model only to OVERRIDE the provider default.
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      # Defaults to the path the app images bake the pre-warmed cache into, and
+      # must NOT default to empty. Compose's `environment:` always overrides an
+      # image's Dockerfile `ENV`, including when the substituted value is an
+      # empty string -- so `${HF_CACHE_DIR:-}` would blank the images' own
+      # `ENV HF_CACHE_DIR=/app/.hf-cache`. local.ts reads this with a truthy
+      # check, so an empty value is skipped and @huggingface/transformers falls
+      # back to a cache dir inside node_modules: every default `compose up`
+      # would cold-download the weights the image already carries, and under
+      # COMPLIANCE_MODE=strict (allowRemoteModels=false) that is a hard
+      # boot failure rather than a slow first query.
+      #
+      # Override only to point at a volume that genuinely holds the weights.
+      HF_CACHE_DIR: ${HF_CACHE_DIR:-/app/.hf-cache}
+      # Compliance / egress
+      # COMPLIANCE_MODE=strict reads docs/compliance/vendor-dpa-*.md (and,
+      # for azure-openai, vendor-azure-openai.json) relative to the working
+      # directory, /app. Supply them with the commented `volumes:` example at
+      # the end of this service. Not active by default: it would replace the
+      # image's docs/compliance directory.
+      COMPLIANCE_MODE: ${COMPLIANCE_MODE:-none}
+      EGRESS_ALLOWED_HOSTS: ${EGRESS_ALLOWED_HOSTS:-}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
+      # Pacing/retry. Literal defaults, not empty: an empty EMBEDDING_MAX_RETRIES
+      # parses as 0 and disables retries (schema default is 5).
+      EMBEDDING_REQUESTS_PER_MINUTE: ${EMBEDDING_REQUESTS_PER_MINUTE:-0}
+      EMBEDDING_MAX_RETRIES: ${EMBEDDING_MAX_RETRIES:-5}
+      # Layer 1.5 content scanner. COMPLIANCE_MODE=strict refuses `none`
+      # on every service; only the worker builds the scanner (CONTENT_SCAN_*
+      # below on the worker block).
+      CONTENT_SCAN_PROVIDER: ${CONTENT_SCAN_PROVIDER:-none}
+      # Sensitive-data pattern sets (env.example). Empty means the default
+      # (us-identifiers), except under COMPLIANCE_MODE=strict, which
+      # refuses to start until it is set explicitly on every service.
+      SENSITIVE_PATTERN_SETS: ${SENSITIVE_PATTERN_SETS:-}
+      # Generation
+      # Azure OpenAI by default, on the same AZURE_OPENAI_* resource as the
+      # embedder. `-` not `:-`: unset means azure-openai, but an explicit
+      # empty GENERATION_PROVIDER= turns /ask off (search-only deployments).
+      # Upgrading a non-Azure deployment: set GENERATION_PROVIDER explicitly
+      # (its own provider, or empty), or api and mcp refuse to start asking
+      # for AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_VERSION.
+      # An empty GENERATION_MODEL takes the provider's default in code
+      # (azure-openai: gpt-5.4-mini; gemini: gemini-2.5-flash; openai and
+      # claude need it set). GENERATION_MODEL is also the Azure deployment
+      # name unless AZURE_OPENAI_GENERATION_DEPLOYMENT is set.
+      GENERATION_PROVIDER: ${GENERATION_PROVIDER-azure-openai}
+      GENERATION_MODEL: ${GENERATION_MODEL:-}
+      AZURE_OPENAI_GENERATION_DEPLOYMENT: ${AZURE_OPENAI_GENERATION_DEPLOYMENT:-}
+      # Empty = AZURE_OPENAI_API_VERSION. GPT-5-series deployments may need a
+      # newer version than the embedder's.
+      AZURE_OPENAI_GENERATION_API_VERSION: ${AZURE_OPENAI_GENERATION_API_VERSION:-}
+      # azure-openai uses AZURE_OPENAI_API_KEY (or managed identity) and
+      # refuses a different value here. For another vendor this is required
+      # whenever it differs from the embedding vendor: the embedding key is
+      # inherited only when both name the same one.
+      GENERATION_API_KEY: ${GENERATION_API_KEY:-}
+      # Self-hosted, OpenAI-compatible generation (docs/operations/LOCAL-GENERATION.md).
+      # GENERATION_PROVIDER=openai only; azure-openai refuses it at startup.
+      GENERATION_BASE_URL: ${GENERATION_BASE_URL:-}
+      # Object store (for original-document download)
+      OBJECT_STORE_PROVIDER: ${OBJECT_STORE_PROVIDER:-none}
+      OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-}
+      OBJECT_STORE_ENDPOINT: ${OBJECT_STORE_ENDPOINT:-}
+      OBJECT_STORE_REGION: ${OBJECT_STORE_REGION:-}
+      OBJECT_STORE_ACCESS_KEY_ID: ${OBJECT_STORE_ACCESS_KEY_ID:-}
+      OBJECT_STORE_SECRET_ACCESS_KEY: ${OBJECT_STORE_SECRET_ACCESS_KEY:-}
+      # Literal default, not empty: an empty value parses as false, and the
+      # store defaults to path-style (true), which non-AWS stores require.
+      OBJECT_STORE_FORCE_PATH_STYLE: ${OBJECT_STORE_FORCE_PATH_STYLE:-true}
+      OBJECT_STORE_KEY_PREFIX: ${OBJECT_STORE_KEY_PREFIX:-}
+      OBJECT_STORE_AZURE_ACCOUNT_URL: ${OBJECT_STORE_AZURE_ACCOUNT_URL:-}
+      OBJECT_STORE_AZURE_CONTAINER: ${OBJECT_STORE_AZURE_CONTAINER:-}
+      OBJECT_STORE_AZURE_AUTH: ${OBJECT_STORE_AZURE_AUTH:-managed-identity}
+      OBJECT_STORE_AZURE_CLIENT_ID: ${OBJECT_STORE_AZURE_CLIENT_ID:-}
+      OBJECT_STORE_AZURE_CONNECTION_STRING: ${OBJECT_STORE_AZURE_CONNECTION_STRING:-}
+      OBJECT_STORE_SIGNED_URLS: ${OBJECT_STORE_SIGNED_URLS:-false}
+      OBJECT_STORE_SIGNED_URL_TTL_SECONDS: ${OBJECT_STORE_SIGNED_URL_TTL_SECONDS:-300}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Strict only — compliance files (see "Compliance / egress" above):
+    # volumes:
+    #   - /srv/rag/compliance:/app/docs/compliance:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "require(''http'').get(''http://localhost:3000/health'', r => process.exit(r.statusCode === 200 ? 0 : 1)).on(''error'', () => process.exit(1))"',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ── Web chat UI (Next.js, Entra ID SSO) ──────────────────────────────────────
+  web:
+    image: ${WEB_IMAGE:-rag-web:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-3002}:3000"
+    environment:
+      NODE_ENV: production
+      RAG_API_URL: http://api:3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag}
+      DATABASE_SSL: ${DATABASE_SSL:-disable}
+      # NextAuth session signing — required, generate with: openssl rand -base64 32
+      AUTH_SECRET: ${AUTH_SECRET}
+      # Microsoft Entra ID SSO — a dedicated app registration for user login
+      # (do not reuse the MS_* Graph API credentials below).
+      AUTH_ENTRA_CLIENT_ID: ${AUTH_ENTRA_CLIENT_ID}
+      AUTH_ENTRA_CLIENT_SECRET: ${AUTH_ENTRA_CLIENT_SECRET}
+      AUTH_ENTRA_TENANT_ID: ${AUTH_ENTRA_TENANT_ID}
+      # Signs the per-request scope-assertion JWT — must be at least 64
+      # characters and match one entry in the api/mcp services'
+      # INTERNAL_SCOPE_JWT_SECRETS list.
+      INTERNAL_SCOPE_JWT_SECRET: ${INTERNAL_SCOPE_JWT_SECRET}
+      # Graph API credentials for the admin-group membership check — typically
+      # the same values already used by the worker's SharePoint connector.
+      MS_TENANT_ID: ${MS_TENANT_ID:-}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+      RAG_ADMINS_GROUP_ID: ${RAG_ADMINS_GROUP_ID:-}
+      # Emergency-only fallback — leave unset for normal per-user operation.
+      WEB_AUTH_MODE: ${WEB_AUTH_MODE:-}
+      RAG_API_STATIC_FALLBACK_TOKEN: ${RAG_API_STATIC_FALLBACK_TOKEN:-}
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "require(''http'').get(''http://localhost:3000/api/health'', r => process.exit(r.statusCode === 200 ? 0 : 1)).on(''error'', () => process.exit(1))"',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ── Teams KB bot (Express + botbuilder CloudAdapter) ─────────────────────────
+  teams-bot:
+    image: ${TEAMS_BOT_IMAGE:-rag-teams-bot:latest}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    # No published host port by default — the Bot Framework Service reaches
+    # this container over the internet, so it belongs behind the same
+    # TLS-terminating reverse proxy/load balancer as the other services, not
+    # exposed directly here. Uncomment if this compose stack IS that proxy's
+    # only entry point:
+    # ports:
+    #   - "${TEAMS_BOT_PORT:-3978}:3978"
+    environment:
+      NODE_ENV: production
+      # Entra app registration backing the Bot Framework channel registration.
+      MICROSOFT_APP_ID: ${MICROSOFT_APP_ID}
+      MICROSOFT_APP_PASSWORD: ${MICROSOFT_APP_PASSWORD}
+      MICROSOFT_APP_TENANT_ID: ${MICROSOFT_APP_TENANT_ID}
+      # Teams SSO on-behalf-of exchange scope, e.g.
+      # api://botid-<MICROSOFT_APP_ID>/access_as_user.
+      BOT_ENTRA_SSO_SCOPE: ${BOT_ENTRA_SSO_SCOPE}
+      # Signs/verifies the per-request scope-assertion JWT — must match the
+      # api/mcp services' INTERNAL_SCOPE_JWT_SECRETS list (see the web service
+      # above for the same requirement).
+      INTERNAL_SCOPE_JWT_SECRET: ${INTERNAL_SCOPE_JWT_SECRET}
+      RAG_API_URL: http://api:3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag}
+      DATABASE_SSL: ${DATABASE_SSL:-disable}
+      PORT: "3978"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "require(''http'').get(''http://localhost:3978/health'', r => process.exit(r.statusCode === 200 ? 0 : 1)).on(''error'', () => process.exit(1))"',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ── MCP server (HTTP transport) ──────────────────────────────────────────────
+  mcp:
+    image: ${MCP_IMAGE:-rag-mcp:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      parser:
+        condition: service_healthy
+    ports:
+      - "${MCP_HTTP_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      MCP_TRANSPORT: http
+      MCP_HTTP_PORT: "3001"
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_MAX_ORIGINAL_BYTES: ${MCP_MAX_ORIGINAL_BYTES:-26214400}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag}
+      DATABASE_SSL: ${DATABASE_SSL:-disable}
+      PARSER_URL: http://parser:8000
+      PARSER_SECRET: ${PARSER_SECRET}
+      PARSER_TIMEOUT_MS: ${PARSER_TIMEOUT_MS:-60000}
+      API_TOKENS: ${API_TOKENS:-}
+      API_PRINCIPALS: ${API_PRINCIPALS:-}
+      AUTH_PROVIDER: ${AUTH_PROVIDER:-composite}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      # Verifies the scope-assertion JWTs minted by the web BFF and the Teams
+      # bot (their INTERNAL_SCOPE_JWT_SECRET must be one entry). Empty disables
+      # that verifier, and every web and Teams request then gets a 401.
+      INTERNAL_SCOPE_JWT_SECRETS: ${INTERNAL_SCOPE_JWT_SECRETS:-}
+      # Azure OpenAI is the default; gemini | openai | local stay selectable.
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-azure-openai}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Azure OpenAI (the default embedding provider; also generation when
+      # GENERATION_PROVIDER=azure-openai) — set the same values on api, mcp and
+      # worker. Empty values count as unset; for embeddings every one except
+      # AZURE_OPENAI_APPROVAL_FILE, AZURE_OPENAI_AUTH, AZURE_CLIENT_ID and
+      # AZURE_OPENAI_API_KEY is required. AZURE_OPENAI_API_KEY is required in
+      # api-key mode and must be empty in managed-identity mode.
+      # Procedure: docs/operations/AZURE-OPENAI-EMBEDDINGS.md.
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-}
+      AZURE_OPENAI_REGION: ${AZURE_OPENAI_REGION:-}
+      AZURE_OPENAI_DEPLOYMENT_TYPE: ${AZURE_OPENAI_DEPLOYMENT_TYPE:-}
+      AZURE_OPENAI_APPROVAL_FILE: ${AZURE_OPENAI_APPROVAL_FILE:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      # api-key (default) | managed-identity. AZURE_CLIENT_ID names a
+      # user-assigned identity; empty = system-assigned.
+      AZURE_OPENAI_AUTH: ${AZURE_OPENAI_AUTH:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      # Unset (not a literal default): a non-empty fallback here would always
+      # win over loadConfig's provider-aware default (defaultEmbeddingModel in
+      # packages/core/src/config.ts), handing the ONNX loader a hosted model id
+      # whenever EMBEDDING_PROVIDER=local and the operator leaves this unset.
+      # Set an explicit model only to OVERRIDE the provider default.
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      # Defaults to the path the app images bake the pre-warmed cache into, and
+      # must NOT default to empty. Compose's `environment:` always overrides an
+      # image's Dockerfile `ENV`, including when the substituted value is an
+      # empty string -- so `${HF_CACHE_DIR:-}` would blank the images' own
+      # `ENV HF_CACHE_DIR=/app/.hf-cache`. local.ts reads this with a truthy
+      # check, so an empty value is skipped and @huggingface/transformers falls
+      # back to a cache dir inside node_modules: every default `compose up`
+      # would cold-download the weights the image already carries, and under
+      # COMPLIANCE_MODE=strict (allowRemoteModels=false) that is a hard
+      # boot failure rather than a slow first query.
+      #
+      # Override only to point at a volume that genuinely holds the weights.
+      HF_CACHE_DIR: ${HF_CACHE_DIR:-/app/.hf-cache}
+      # Compliance / egress
+      # COMPLIANCE_MODE=strict reads docs/compliance/vendor-dpa-*.md (and,
+      # for azure-openai, vendor-azure-openai.json) relative to the working
+      # directory, /app. Supply them with the commented `volumes:` example at
+      # the end of this service. Not active by default: it would replace the
+      # image's docs/compliance directory.
+      COMPLIANCE_MODE: ${COMPLIANCE_MODE:-none}
+      EGRESS_ALLOWED_HOSTS: ${EGRESS_ALLOWED_HOSTS:-}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
+      # Pacing/retry. Literal defaults, not empty: an empty EMBEDDING_MAX_RETRIES
+      # parses as 0 and disables retries (schema default is 5).
+      EMBEDDING_REQUESTS_PER_MINUTE: ${EMBEDDING_REQUESTS_PER_MINUTE:-0}
+      EMBEDDING_MAX_RETRIES: ${EMBEDDING_MAX_RETRIES:-5}
+      # Layer 1.5 content scanner. COMPLIANCE_MODE=strict refuses `none`
+      # on every service; only the worker builds the scanner (CONTENT_SCAN_*
+      # below on the worker block).
+      CONTENT_SCAN_PROVIDER: ${CONTENT_SCAN_PROVIDER:-none}
+      # Sensitive-data pattern sets (env.example). Empty means the default
+      # (us-identifiers), except under COMPLIANCE_MODE=strict, which
+      # refuses to start until it is set explicitly on every service.
+      SENSITIVE_PATTERN_SETS: ${SENSITIVE_PATTERN_SETS:-}
+      # Azure OpenAI by default, on the same AZURE_OPENAI_* resource as the
+      # embedder. `-` not `:-`: unset means azure-openai, but an explicit
+      # empty GENERATION_PROVIDER= turns /ask off (search-only deployments).
+      # Upgrading a non-Azure deployment: set GENERATION_PROVIDER explicitly
+      # (its own provider, or empty), or api and mcp refuse to start asking
+      # for AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_VERSION.
+      # An empty GENERATION_MODEL takes the provider's default in code
+      # (azure-openai: gpt-5.4-mini; gemini: gemini-2.5-flash; openai and
+      # claude need it set). GENERATION_MODEL is also the Azure deployment
+      # name unless AZURE_OPENAI_GENERATION_DEPLOYMENT is set.
+      GENERATION_PROVIDER: ${GENERATION_PROVIDER-azure-openai}
+      GENERATION_MODEL: ${GENERATION_MODEL:-}
+      AZURE_OPENAI_GENERATION_DEPLOYMENT: ${AZURE_OPENAI_GENERATION_DEPLOYMENT:-}
+      # Empty = AZURE_OPENAI_API_VERSION. GPT-5-series deployments may need a
+      # newer version than the embedder's.
+      AZURE_OPENAI_GENERATION_API_VERSION: ${AZURE_OPENAI_GENERATION_API_VERSION:-}
+      # azure-openai uses AZURE_OPENAI_API_KEY (or managed identity) and
+      # refuses a different value here. For another vendor this is required
+      # whenever it differs from the embedding vendor: the embedding key is
+      # inherited only when both name the same one.
+      GENERATION_API_KEY: ${GENERATION_API_KEY:-}
+      # Self-hosted, OpenAI-compatible generation (docs/operations/LOCAL-GENERATION.md).
+      # GENERATION_PROVIDER=openai only; azure-openai refuses it at startup.
+      GENERATION_BASE_URL: ${GENERATION_BASE_URL:-}
+      OBJECT_STORE_PROVIDER: ${OBJECT_STORE_PROVIDER:-none}
+      OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-}
+      OBJECT_STORE_ENDPOINT: ${OBJECT_STORE_ENDPOINT:-}
+      OBJECT_STORE_REGION: ${OBJECT_STORE_REGION:-}
+      OBJECT_STORE_ACCESS_KEY_ID: ${OBJECT_STORE_ACCESS_KEY_ID:-}
+      OBJECT_STORE_SECRET_ACCESS_KEY: ${OBJECT_STORE_SECRET_ACCESS_KEY:-}
+      # Literal default, not empty: an empty value parses as false, and the
+      # store defaults to path-style (true), which non-AWS stores require.
+      OBJECT_STORE_FORCE_PATH_STYLE: ${OBJECT_STORE_FORCE_PATH_STYLE:-true}
+      OBJECT_STORE_KEY_PREFIX: ${OBJECT_STORE_KEY_PREFIX:-}
+      OBJECT_STORE_AZURE_ACCOUNT_URL: ${OBJECT_STORE_AZURE_ACCOUNT_URL:-}
+      OBJECT_STORE_AZURE_CONTAINER: ${OBJECT_STORE_AZURE_CONTAINER:-}
+      OBJECT_STORE_AZURE_AUTH: ${OBJECT_STORE_AZURE_AUTH:-managed-identity}
+      OBJECT_STORE_AZURE_CLIENT_ID: ${OBJECT_STORE_AZURE_CLIENT_ID:-}
+      OBJECT_STORE_AZURE_CONNECTION_STRING: ${OBJECT_STORE_AZURE_CONNECTION_STRING:-}
+      OBJECT_STORE_SIGNED_URLS: ${OBJECT_STORE_SIGNED_URLS:-false}
+      OBJECT_STORE_SIGNED_URL_TTL_SECONDS: ${OBJECT_STORE_SIGNED_URL_TTL_SECONDS:-300}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Strict only — compliance files (see "Compliance / egress" above):
+    # volumes:
+    #   - /srv/rag/compliance:/app/docs/compliance:ro
+
+  # ── Ingestion worker ─────────────────────────────────────────────────────────
+  worker:
+    image: ${WORKER_IMAGE:-rag-worker:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      parser:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rag}
+      DATABASE_SSL: ${DATABASE_SSL:-disable}
+      PARSER_URL: http://parser:8000
+      PARSER_SECRET: ${PARSER_SECRET}
+      PARSER_TIMEOUT_MS: ${PARSER_TIMEOUT_MS:-60000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
+      # Azure OpenAI is the default; gemini | openai | local stay selectable.
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-azure-openai}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Azure OpenAI (the default embedding provider; also generation when
+      # GENERATION_PROVIDER=azure-openai) — set the same values on api, mcp and
+      # worker. Empty values count as unset; for embeddings every one except
+      # AZURE_OPENAI_APPROVAL_FILE, AZURE_OPENAI_AUTH, AZURE_CLIENT_ID and
+      # AZURE_OPENAI_API_KEY is required. AZURE_OPENAI_API_KEY is required in
+      # api-key mode and must be empty in managed-identity mode.
+      # Procedure: docs/operations/AZURE-OPENAI-EMBEDDINGS.md.
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-}
+      AZURE_OPENAI_REGION: ${AZURE_OPENAI_REGION:-}
+      AZURE_OPENAI_DEPLOYMENT_TYPE: ${AZURE_OPENAI_DEPLOYMENT_TYPE:-}
+      AZURE_OPENAI_APPROVAL_FILE: ${AZURE_OPENAI_APPROVAL_FILE:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      # api-key (default) | managed-identity. AZURE_CLIENT_ID names a
+      # user-assigned identity; empty = system-assigned.
+      AZURE_OPENAI_AUTH: ${AZURE_OPENAI_AUTH:-}
+      AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      # Unset (not a literal default): a non-empty fallback here would always
+      # win over loadConfig's provider-aware default (defaultEmbeddingModel in
+      # packages/core/src/config.ts), handing the ONNX loader a hosted model id
+      # whenever EMBEDDING_PROVIDER=local and the operator leaves this unset.
+      # Set an explicit model only to OVERRIDE the provider default.
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      # Defaults to the path the app images bake the pre-warmed cache into, and
+      # must NOT default to empty. Compose's `environment:` always overrides an
+      # image's Dockerfile `ENV`, including when the substituted value is an
+      # empty string -- so `${HF_CACHE_DIR:-}` would blank the images' own
+      # `ENV HF_CACHE_DIR=/app/.hf-cache`. local.ts reads this with a truthy
+      # check, so an empty value is skipped and @huggingface/transformers falls
+      # back to a cache dir inside node_modules: every default `compose up`
+      # would cold-download the weights the image already carries, and under
+      # COMPLIANCE_MODE=strict (allowRemoteModels=false) that is a hard
+      # boot failure rather than a slow first query.
+      #
+      # Override only to point at a volume that genuinely holds the weights.
+      HF_CACHE_DIR: ${HF_CACHE_DIR:-/app/.hf-cache}
+      # Compliance / egress
+      # COMPLIANCE_MODE=strict reads docs/compliance/vendor-dpa-*.md (and,
+      # for azure-openai, vendor-azure-openai.json) relative to the working
+      # directory, /app. Supply them with the commented `volumes:` example at
+      # the end of this service. Not active by default: it would replace the
+      # image's docs/compliance directory.
+      COMPLIANCE_MODE: ${COMPLIANCE_MODE:-none}
+      EGRESS_ALLOWED_HOSTS: ${EGRESS_ALLOWED_HOSTS:-}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
+      # Pacing/retry. Literal defaults, not empty: an empty EMBEDDING_MAX_RETRIES
+      # parses as 0 and disables retries (schema default is 5).
+      EMBEDDING_REQUESTS_PER_MINUTE: ${EMBEDDING_REQUESTS_PER_MINUTE:-0}
+      EMBEDDING_MAX_RETRIES: ${EMBEDDING_MAX_RETRIES:-5}
+      # Layer 1.5 content scanner. COMPLIANCE_MODE=strict refuses `none`
+      # on every service; only the worker builds the scanner (CONTENT_SCAN_*
+      # below on the worker block).
+      CONTENT_SCAN_PROVIDER: ${CONTENT_SCAN_PROVIDER:-none}
+      # Sensitive-data pattern sets (env.example). Empty means the default
+      # (us-identifiers), except under COMPLIANCE_MODE=strict, which
+      # refuses to start until it is set explicitly on every service.
+      SENSITIVE_PATTERN_SETS: ${SENSITIVE_PATTERN_SETS:-}
+      # Self-hosted scanner endpoint (required when CONTENT_SCAN_PROVIDER is not
+      # none). Its host must be in EGRESS_ALLOWED_HOSTS; checked at worker boot.
+      CONTENT_SCAN_BASE_URL: ${CONTENT_SCAN_BASE_URL:-}
+      CONTENT_SCAN_MODEL: ${CONTENT_SCAN_MODEL:-}
+      CONTENT_SCAN_TIMEOUT_MS: ${CONTENT_SCAN_TIMEOUT_MS:-}
+      OBJECT_STORE_PROVIDER: ${OBJECT_STORE_PROVIDER:-none}
+      OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-}
+      OBJECT_STORE_ENDPOINT: ${OBJECT_STORE_ENDPOINT:-}
+      OBJECT_STORE_REGION: ${OBJECT_STORE_REGION:-}
+      OBJECT_STORE_ACCESS_KEY_ID: ${OBJECT_STORE_ACCESS_KEY_ID:-}
+      OBJECT_STORE_SECRET_ACCESS_KEY: ${OBJECT_STORE_SECRET_ACCESS_KEY:-}
+      # Literal default, not empty: an empty value parses as false, and the
+      # store defaults to path-style (true), which non-AWS stores require.
+      OBJECT_STORE_FORCE_PATH_STYLE: ${OBJECT_STORE_FORCE_PATH_STYLE:-true}
+      OBJECT_STORE_KEY_PREFIX: ${OBJECT_STORE_KEY_PREFIX:-}
+      OBJECT_STORE_AZURE_ACCOUNT_URL: ${OBJECT_STORE_AZURE_ACCOUNT_URL:-}
+      OBJECT_STORE_AZURE_CONTAINER: ${OBJECT_STORE_AZURE_CONTAINER:-}
+      OBJECT_STORE_AZURE_AUTH: ${OBJECT_STORE_AZURE_AUTH:-managed-identity}
+      OBJECT_STORE_AZURE_CLIENT_ID: ${OBJECT_STORE_AZURE_CLIENT_ID:-}
+      OBJECT_STORE_AZURE_CONNECTION_STRING: ${OBJECT_STORE_AZURE_CONNECTION_STRING:-}
+      OBJECT_STORE_SIGNED_URLS: ${OBJECT_STORE_SIGNED_URLS:-false}
+      OBJECT_STORE_SIGNED_URL_TTL_SECONDS: ${OBJECT_STORE_SIGNED_URL_TTL_SECONDS:-300}
+      # SharePoint connector
+      MS_TENANT_ID: ${MS_TENANT_ID:-}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+      # Google connector
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REFRESH_TOKEN: ${GOOGLE_REFRESH_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Strict only — compliance files (see "Compliance / egress" above):
+    # volumes:
+    #   - /srv/rag/compliance:/app/docs/compliance:ro
+
+volumes:
+  postgres_data:
+    # Mount this named volume on an encrypted disk partition at the host level.
+    # See docs/operations/DEPLOYMENT.md#encryption-at-rest for setup instructions.
+    driver: local

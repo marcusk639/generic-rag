@@ -1,0 +1,39 @@
+{
+  "name": "@rag/rag",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-prompts.mjs",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
+    "@google/genai": "^2.32.0",
+    "@huggingface/transformers": "^4.3.1",
+    "@rag/core": "workspace:*",
+    "@rag/db": "workspace:*",
+    "gpt-tokenizer": "^4.1.2",
+    "openai": "^7.72.0",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@rag/test-fixtures": "workspace:*",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12"
+  }
+}

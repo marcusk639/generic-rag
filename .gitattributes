@@ -1,0 +1,10 @@
+# Prettier and the prompt hash tests expect LF; shell scripts and prompts are
+# also copied into Linux images. Keep LF in every checkout, Windows included.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.docx binary
+*.xlsx binary

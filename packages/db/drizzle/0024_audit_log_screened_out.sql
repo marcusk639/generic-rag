@@ -1,0 +1,13 @@
+-- How many retrieved passages the screens removed before the answer or the
+-- results were built, so a request whose passages were all screened out is not
+-- mistaken for an empty corpus.
+--
+-- Additive only: a metadata-only ADD COLUMN, nullable, with no default, no table
+-- rewrite and no backfill. Existing rows read NULL, which is accurate: nothing
+-- recorded whether screening ran for them. NULL also means "screening never
+-- ran" on new rows (a request refused or failed before it), and 0 means it ran
+-- and removed nothing.
+--
+-- The docs-gap digest skips rows with a count above 0. The column does not
+-- leave the primary database: SHIPPABLE_AUDIT_COLUMNS does not list it.
+ALTER TABLE "audit_log" ADD COLUMN IF NOT EXISTS "screened_out_count" integer;

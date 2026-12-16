@@ -1,0 +1,81 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls = vi.hoisted(() => ({
+  ctor: [] as unknown[],
+  createQueue: [] as [string, Record<string, unknown>][],
+  updateQueue: [] as unknown[],
+}));
+
+vi.mock("pg-boss", () => ({
+  PgBoss: class {
+    constructor(opts: unknown) {
+      calls.ctor.push(opts);
+    }
+    on() {}
+    async start() {}
+    async createQueue(name: string, opts: Record<string, unknown>) {
+      calls.createQueue.push([name, opts]);
+    }
+    async updateQueue(...args: unknown[]) {
+      calls.updateQueue.push(args);
+    }
+    async schedule() {}
+  },
+}));
+
+const { createQueue, JOB_NAMES, COMPLETED_JOB_RETENTION_SECONDS } =
+  await import("./queue.js");
+
+const OPTS = {
+  databaseUrl: "postgres://x/y",
+  docsGapDigestCron: "0 9 * * 1",
+  docsGapDigestTz: "UTC",
+  shipAuditLogCron: "*/5 * * * *",
+  shipAuditLogTz: "UTC",
+};
+
+describe("createQueue (pg-boss >=11)", () => {
+  beforeEach(() => {
+    calls.ctor.length = 0;
+    calls.createQueue.length = 0;
+    calls.updateQueue.length = 0;
+  });
+
+  it("sets the sync queue's singleton policy at creation, never via updateQueue", async () => {
+    // pg-boss >=11 throws "queue policy cannot be changed after creation"
+    // from updateQueue({ policy }) — even when the policy is unchanged.
+    await createQueue(OPTS);
+    const sync = calls.createQueue.find(([n]) => n === JOB_NAMES.syncSource);
+    expect(sync?.[1]).toMatchObject({ policy: "singleton" });
+    expect(calls.updateQueue).toEqual([]);
+  });
+
+  it("creates every queue with the 24h completed-job retention", async () => {
+    await createQueue(OPTS);
+    expect(calls.createQueue.map(([n]) => n).sort()).toEqual(
+      Object.values(JOB_NAMES).sort(),
+    );
+    for (const [, opts] of calls.createQueue) {
+      expect(opts.deleteAfterSeconds).toBe(COMPLETED_JOB_RETENTION_SECONDS);
+    }
+  });
+
+  // U4-SSL: pg-boss opens its own pool, which used to ignore DATABASE_SSL even
+  // when the app pool honoured it.
+  it("passes the ssl option through to pg-boss's pool", async () => {
+    await createQueue({ ...OPTS, ssl: { rejectUnauthorized: false } });
+    expect(calls.ctor[0]).toMatchObject({
+      ssl: { rejectUnauthorized: false },
+    });
+  });
+
+  it("sets no ssl key when none is given (a URL sslmode still applies)", async () => {
+    await createQueue(OPTS);
+    expect(calls.ctor[0]).not.toHaveProperty("ssl");
+  });
+
+  it("does not default to the v10 `pgboss` schema pg-boss >=11 cannot migrate", async () => {
+    await createQueue(OPTS);
+    expect(calls.ctor[0]).toMatchObject({ schema: "pgboss_v12" });
+  });
+});
