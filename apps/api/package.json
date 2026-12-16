@@ -22,7 +22,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fastify/multipart": "^10.1.9",
+    "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.3.0",
     "@fastify/sensible": "^6.0.8",
     "@rag/core": "workspace:*",
@@ -31,7 +31,7 @@
     "@rag/rag": "workspace:*",
     "@rag/runtime": "workspace:*",
     "@rag/services": "workspace:*",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "fastify-type-provider-zod": "^7.0.0",
     "pg-boss": "^12.41.0",
     "pino": "^10.4.0",
