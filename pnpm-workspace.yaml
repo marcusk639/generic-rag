@@ -9,11 +9,24 @@ packages:
   # `pnpm -r build` first, like every other package.
   - "scripts"
 
-# Satisfies `"vite-plus": "catalog:"`, which gpt-tokenizer 4.x publishes in
-# its own devDependencies (a reference to its upstream monorepo's catalog).
+# Satisfies `"<name>": "catalog:"` specs that dependencies publish in their own
+# devDependencies (references to their upstream monorepo's catalog):
+#   vite-plus  from gpt-tokenizer 4.x
+#   the rest   from sentry 0.50.x (Sentry CLI, via @sentry/bundler-plugins)
 # `pnpm deploy` (every app Dockerfile) fails with
 # ERR_PNPM_CATALOG_ENTRY_NOT_FOUND_FOR_SPEC without an entry here. Nothing in
-# this workspace depends on vite-plus, and a dependency's devDependencies are
-# never installed, so the version is never resolved or fetched.
+# this workspace takes these from the catalog, and a dependency's
+# devDependencies are never installed, so the versions are never resolved or
+# fetched. Re-check after bumping either package: list the leaked specs with
+#   grep -rl '"catalog:' node_modules/.pnpm/*/node_modules/*/package.json
 catalog:
   vite-plus: "1.10.0"
+  "@sentry/api": "3.38.0"
+  "@sentry/core": "11.25.0"
+  "@sentry/node": "11.25.0"
+  "@sentry/search-syntax": "1.0.0"
+  "@vitest/coverage-v8": "4.1.12"
+  hono: "4.13.14"
+  marked: "18.4.2"
+  typescript: "5.9.3"
+  vitest: "4.1.12"
