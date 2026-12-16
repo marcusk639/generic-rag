@@ -305,6 +305,25 @@ function complianceModeFromEnv(
   return raw ?? "none";
 }
 
+/**
+ * SENTRY_DSN and APPLICATIONINSIGHTS_CONNECTION_STRING are mutually exclusive:
+ * both are OpenTelemetry-based and would contend for the global tracer.
+ */
+function monitoringFromEnv(env: NodeJS.ProcessEnv): Config["monitoring"] {
+  const sentryDsn = env.SENTRY_DSN || undefined;
+  const appInsightsConnectionString =
+    env.APPLICATIONINSIGHTS_CONNECTION_STRING || undefined;
+  if (sentryDsn && appInsightsConnectionString) {
+    throw new ValidationError(
+      "SENTRY_DSN and APPLICATIONINSIGHTS_CONNECTION_STRING are mutually " +
+        "exclusive: both install an OpenTelemetry tracer provider. Unset one.",
+    );
+  }
+  if (sentryDsn) return { sentryDsn };
+  if (appInsightsConnectionString) return { appInsightsConnectionString };
+  return undefined;
+}
+
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   opts?: {
@@ -550,7 +569,7 @@ export function loadConfig(
               "block" | "warn" | "off" | undefined,
           }
         : undefined,
-    monitoring: env.SENTRY_DSN ? { sentryDsn: env.SENTRY_DSN } : undefined,
+    monitoring: monitoringFromEnv(env),
     microsoft,
     google,
     objectStore: objectStoreFromEnv(env),

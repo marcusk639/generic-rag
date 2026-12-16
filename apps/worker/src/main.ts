@@ -1,4 +1,4 @@
-import { loadConfig } from "@rag/core";
+import { EgressPolicy, loadConfig } from "@rag/core";
 import {
   enqueueLabelSweep,
   JOB_NAMES,
@@ -37,7 +37,7 @@ let shuttingDown = false;
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  initMonitoring(config.monitoring?.sentryDsn);
+  initMonitoring(config.monitoring, EgressPolicy.fromEnv());
   deps = buildWorkerDeps(await bootCore(config, logger));
   const builtDeps = deps;
   const pollingIntervalSeconds = Math.max(

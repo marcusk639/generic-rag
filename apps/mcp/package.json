@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@azure/monitor-opentelemetry": "^1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",

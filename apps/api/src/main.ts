@@ -1,5 +1,5 @@
 import pino from "pino";
-import { loadConfig } from "@rag/core";
+import { EgressPolicy, loadConfig } from "@rag/core";
 import { bootCore, initMonitoring } from "@rag/runtime";
 import { buildServer } from "./server.js";
 
@@ -11,7 +11,7 @@ import { buildServer } from "./server.js";
  */
 async function main(): Promise<void> {
   const config = loadConfig();
-  initMonitoring(config.monitoring?.sentryDsn);
+  initMonitoring(config.monitoring, EgressPolicy.fromEnv());
   const logger = pino({
     level: process.env.LOG_LEVEL ?? "info",
     base: { service: "rag-api" },

@@ -1,4 +1,4 @@
-import { ADMIN_SCOPE, loadConfig } from "@rag/core";
+import { ADMIN_SCOPE, EgressPolicy, loadConfig } from "@rag/core";
 import { bootCore, buildAuthProvider, initMonitoring } from "@rag/runtime";
 import pino, { type Logger } from "pino";
 import { buildServer } from "./server.js";
@@ -16,7 +16,7 @@ import { startHttp } from "./transports/http.js";
  */
 async function main(): Promise<void> {
   const config = loadConfig();
-  initMonitoring(config.monitoring?.sentryDsn);
+  initMonitoring(config.monitoring, EgressPolicy.fromEnv());
 
   const logger: Logger =
     config.mcp.transport === "stdio"
