@@ -11,8 +11,8 @@
     "deploymentType": "datazone-us",
     "embeddingCapacityK": 100,
     "generation": {
-      "model": "gpt-5.4-mini",
-      "version": "REPLACE_WITH_MODEL_VERSION",
+      "model": "gpt-6-astra",
+      "version": "2026-09-03",
       "capacityK": 100
     }
   },

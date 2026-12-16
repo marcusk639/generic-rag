@@ -40,7 +40,7 @@ binding contracts: root `AGENTS.md`, `packages/db/AGENTS.md`, `docs/operations/A
 | Images                 | Azure Container Registry (Standard, admin user off), pulled by managed identity. Built on the GitHub runner (`linux/amd64`).                                                          |
 | Database               | Azure Database for PostgreSQL Flexible Server **16** (pgvector 0.8.7), public access disabled + private endpoint, 35-day PITR. Reverses D-03's managed-Postgres rejection → new D-38. |
 | Embeddings             | Azure OpenAI `text-embedding-3-large` v`1` at 768 dims (already the default provider in code).                                                                                        |
-| Answers                | Azure OpenAI `gpt-5.4-mini` on the same account (already the default generator).                                                                                                      |
+| Answers                | Azure OpenAI `gpt-6-astra` v`2026-09-03` on the same account (DataZoneStandard; set by the deployment, code default unchanged).                                                       |
 | Model auth             | `AZURE_OPENAI_AUTH=managed-identity`, account `disableLocalAuth: true`, role Cognitive Services OpenAI User.                                                                          |
 | Original files         | Blob Storage, shared-key auth off, managed identity, user-delegation SAS (already in code).                                                                                           |
 | Secrets                | Key Vault (RBAC) referenced by Container Apps secrets; strict-mode compliance files mounted from Key Vault as files.                                                                  |
@@ -90,7 +90,7 @@ and the CLI refuses to roll out without it.
 - One resource group per environment. The CLI never creates it, and refuses to run when it is missing.
 - Postgres major version `16`; `azure.extensions` = `VECTOR,PG_TRGM,UUID-OSSP`; database `rag`, charset `UTF8`, collation `en_US.utf8`; admin login `ragadmin`.
 - `EMBEDDING_PROVIDER=azure-openai`, `EMBEDDING_MODEL=text-embedding-3-large`, model version `1`, `EMBEDDING_DIMENSIONS=768`, `AZURE_OPENAI_API_VERSION=2024-10-21`.
-- Default generation model `gpt-5.4-mini`; its version is a required setting (look it up with `az cognitiveservices model list -l <location>`).
+- Generation model `gpt-6-astra` (owner decision 2026-12-16; version `2026-09-03` in `eastus2`, offered as GlobalStandard and DataZoneStandard). The version is a required setting (look it up with `az cognitiveservices model list -l <location>`).
 - `deploymentType` → Azure SKU: `standard`→`Standard`, `datazone-us`→`DataZoneStandard` (default), `global`→`GlobalStandard`. `strict` refuses `global` and any location outside `US_AZURE_REGIONS` (`packages/core/src/azure-approval.ts`). Default location `eastus2`.
 - `AZURE_OPENAI_AUTH=managed-identity` and `OBJECT_STORE_AZURE_AUTH=managed-identity` everywhere. No Azure key, connection string or secret value ever appears in Bicep, a settings file, a workflow file or a process argv.
 - `DATABASE_SSL=require` (verify-full); `DATABASE_URL` carries no `sslmode`. That the Flexible Server certificate verifies through the private endpoint is an assumption until the Task 7 sandbox checkpoint proves it. If it fails there, the documented fallback is `no-verify` (TLS without certificate verification), recorded in the runbook. Do not ship a silent switch between the two.
@@ -259,7 +259,7 @@ export interface DeploySettings {
   - `rejects a name that is not 2-8 lowercase alphanumerics`: `"Prod-1"` → throws `/name/`.
   - `rejects a nameSalt longer than 4 lowercase alphanumerics`: `"abcde"` → throws `/nameSalt/`.
 - [ ] **Step 2: Run** `pnpm install && pnpm --filter @rag/core build && pnpm --filter @rag/infra-azure test -- settings`. Expected: FAIL, module `./settings.js` not found.
-- [ ] **Step 3: Implement** the package and `settings.ts`. `package.json`: name `@rag/infra-azure`, private, `"type": "module"`, scripts `typecheck` (`tsc -p tsconfig.json --noEmit`), `test` (`vitest run`), `azure:deploy` (`tsx src/cli.ts`); deps `@rag/core` `workspace:*`, `zod` `^4.6.7`; devDeps `yaml` `^2.9.1`, `tsx`, `vitest` `^4.1.12`, `typescript` `^5.7.2`, `@types/node` `^22.20.5`. Copy `tsconfig.json`/`vitest.config.ts` from `scripts/`. Strict-mode and feature rules are zod `superRefine` checks with `path` set to the field. `example.json` uses `complianceMode: "none"`, every feature on, `generation.version: "REPLACE_WITH_MODEL_VERSION"` and placeholder GUIDs. `AGENTS.md` covers: never built, run with tsx; Bicep tests need `az bicep`; real settings files are gitignored; app rules live in `src/app-specs/`, not Bicep.
+- [ ] **Step 3: Implement** the package and `settings.ts`. `package.json`: name `@rag/infra-azure`, private, `"type": "module"`, scripts `typecheck` (`tsc -p tsconfig.json --noEmit`), `test` (`vitest run`), `azure:deploy` (`tsx src/cli.ts`); deps `@rag/core` `workspace:*`, `zod` `^4.6.7`; devDeps `yaml` `^2.9.1`, `tsx`, `vitest` `^4.1.12`, `typescript` `^5.7.2`, `@types/node` `^22.20.5`. Copy `tsconfig.json`/`vitest.config.ts` from `scripts/`. Strict-mode and feature rules are zod `superRefine` checks with `path` set to the field. `example.json` uses `complianceMode: "none"`, every feature on, `generation: { model: "gpt-6-astra", version: "2026-09-03" }` and placeholder GUIDs. `AGENTS.md` covers: never built, run with tsx; Bicep tests need `az bicep`; real settings files are gitignored; app rules live in `src/app-specs/`, not Bicep.
 - [ ] **Step 4: Run** `pnpm --filter @rag/core build && pnpm --filter @rag/infra-azure test -- settings && pnpm --filter @rag/infra-azure typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(infra): add @rag/infra-azure package and deploy settings schema`.
 
@@ -446,7 +446,7 @@ Pinned resources:
   1. `az deployment group what-if -g rg-rag-sbx -f infra/azure/bicep/main.bicep -p @<file>`. Expected: only `Create` operations, no validation errors.
   2. `az deployment group create` with the same arguments. Expected: `Succeeded`.
 
-  This proves that ARM accepts the API versions and property shapes, and that `gpt-5.4-mini` exists as the chosen SKU with quota in the location. A failure here is fixed in Tasks 3–4 before Task 5 starts. Keep the group for Task 7's checkpoint, and note the salt used.
+  This proves that ARM accepts the API versions and property shapes, and that `gpt-6-astra` exists as the chosen SKU with quota in the location. A failure here is fixed in Tasks 3–4 before Task 5 starts. Keep the group for Task 7's checkpoint, and note the salt used.
 
 ---
 
