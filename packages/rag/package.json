@@ -28,7 +28,7 @@
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",
     "gpt-tokenizer": "^4.1.2",
-    "openai": "^7.72.0",
+    "openai": "^7.74.0",
     "undici": "^8.14.1"
   },
   "devDependencies": {

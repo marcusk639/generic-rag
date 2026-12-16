@@ -20,7 +20,7 @@
     "@rag/runtime": "workspace:*",
     "@rag/services": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "fastify-type-provider-zod": "^7.0.0",
     "pg": "^8.23.1",
     "pg-boss": "^12.41.0",
