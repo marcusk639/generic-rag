@@ -1,0 +1,96 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadSettings, type DeploySettings } from "./settings.js";
+
+const examplePath = join(import.meta.dirname, "../environments/example.json");
+/** Untyped view of the settings JSON so tests can break individual fields. */
+type RawSettings = {
+  name: string;
+  nameSalt: string;
+  location: string;
+  complianceMode: string;
+  openai: { deploymentType: string };
+  features: Record<string, boolean>;
+  auth: Record<string, unknown>;
+};
+const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
+
+/** Writes `mutate(example)` to a temp file and loads it. */
+function load(mutate: (s: RawSettings) => void): DeploySettings {
+  const s = structuredClone(example);
+  mutate(s);
+  const file = join(mkdtempSync(join(tmpdir(), "infra-azure-")), "env.json");
+  writeFileSync(file, JSON.stringify(s));
+  return loadSettings(file);
+}
+
+describe("loadSettings", () => {
+  it("accepts the example environment", () => {
+    const s = loadSettings(examplePath);
+    expect(s.name).toBe("example");
+    expect(s.openai.deploymentType).toBe("datazone-us");
+  });
+
+  it("rejects global deployments under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.openai.deploymentType = "global";
+      }),
+    ).toThrow(/deploymentType/);
+  });
+
+  it("rejects a location outside US_AZURE_REGIONS under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.location = "westeurope";
+      }),
+    ).toThrow(/location/);
+  });
+
+  it("requires the content scanner under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.features.contentScanner = false;
+      }),
+    ).toThrow(/contentScanner/);
+  });
+
+  it("requires bot settings when teamsBot is on", () => {
+    expect(() =>
+      load((s) => {
+        s.features.teamsBot = true;
+        delete s.auth.bot;
+      }),
+    ).toThrow(/auth\.bot/);
+  });
+
+  it("requires graphClientId when msGraph is on", () => {
+    expect(() =>
+      load((s) => {
+        s.features.msGraph = true;
+        delete s.auth.graphClientId;
+      }),
+    ).toThrow(/graphClientId/);
+  });
+
+  it("rejects a name that is not 2-8 lowercase alphanumerics", () => {
+    expect(() =>
+      load((s) => {
+        s.name = "Prod-1";
+      }),
+    ).toThrow(/name/);
+  });
+
+  it("rejects a nameSalt longer than 4 lowercase alphanumerics", () => {
+    expect(() =>
+      load((s) => {
+        s.nameSalt = "abcde";
+      }),
+    ).toThrow(/nameSalt/);
+  });
+});

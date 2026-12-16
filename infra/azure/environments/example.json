@@ -1,0 +1,53 @@
+{
+  "name": "example",
+  "subscriptionId": "00000000-0000-0000-0000-000000000000",
+  "resourceGroup": "rg-rag-example",
+  "location": "eastus2",
+  "complianceMode": "none",
+  "deployerPrincipalId": "00000000-0000-0000-0000-000000000001",
+  "nameSalt": "",
+  "network": { "addressSpace": "10.40.0.0/16" },
+  "openai": {
+    "deploymentType": "datazone-us",
+    "embeddingCapacityK": 100,
+    "generation": {
+      "model": "gpt-5.4-mini",
+      "version": "REPLACE_WITH_MODEL_VERSION",
+      "capacityK": 100
+    }
+  },
+  "postgres": {
+    "skuName": "Standard_D2ds_v5",
+    "tier": "GeneralPurpose",
+    "storageGb": 128,
+    "highAvailability": false,
+    "geoRedundantBackup": false
+  },
+  "apiExternal": false,
+  "mcpExternal": true,
+  "mcpAllowedOrigins": [],
+  "features": {
+    "appInsights": true,
+    "teamsBot": true,
+    "msGraph": true,
+    "contentScanner": true,
+    "signedUrls": true
+  },
+  "contentScanner": { "model": "llama3.2:3b" },
+  "auth": {
+    "tenantId": "00000000-0000-0000-0000-000000000002",
+    "webClientId": "00000000-0000-0000-0000-000000000003",
+    "adminsGroupId": "00000000-0000-0000-0000-000000000004",
+    "graphClientId": "00000000-0000-0000-0000-000000000005",
+    "bot": {
+      "appId": "00000000-0000-0000-0000-000000000006",
+      "appIdUri": "api://example.invalid/00000000-0000-0000-0000-000000000006",
+      "ssoScope": "access_as_user",
+      "oauthConnectionName": "sso"
+    }
+  },
+  "sensitivePatternSets": "us-identifiers",
+  "extraEgressHosts": [],
+  "env": {},
+  "secretEnv": {}
+}

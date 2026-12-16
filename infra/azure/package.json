@@ -1,0 +1,22 @@
+{
+  "name": "@rag/infra-azure",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "azure:deploy": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@rag/core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.12",
+    "yaml": "^2.9.1"
+  }
+}

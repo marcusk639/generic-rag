@@ -2,6 +2,7 @@ packages:
   - "packages/*"
   - "apps/*"
   - "tests/*"
+  - "infra/*"
   # scripts/ is a workspace package so `pnpm -r run test` picks up the Docker
   # build-gate tests in warm-model-verified.test.ts, and `pnpm -r run
   # typecheck` covers the .ts files here. It ships no code. The typecheck

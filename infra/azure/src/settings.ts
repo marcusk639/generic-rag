@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs";
+import { US_AZURE_REGIONS } from "@rag/core";
+import { z } from "zod";
+
+export type ServiceKey =
+  | "shared" // api + mcp + worker
+  | "api"
+  | "mcp"
+  | "worker"
+  | "web"
+  | "teamsBot";
+
+const serviceKeys = [
+  "shared",
+  "api",
+  "mcp",
+  "worker",
+  "web",
+  "teamsBot",
+] as const;
+
+const stringMap = z.record(z.string(), z.string());
+const perService = z.partialRecord(z.enum(serviceKeys), stringMap);
+
+/** Adds an issue whose message names the dotted field path, so it survives ZodError stringification. */
+function fieldIssue(
+  ctx: z.RefinementCtx,
+  path: string[],
+  message: string,
+): void {
+  ctx.addIssue({
+    code: "custom",
+    path,
+    message: `${path.join(".")}: ${message}`,
+  });
+}
+
+export const DeploySettingsSchema = z
+  .object({
+    name: z
+      .string()
+      .regex(/^[a-z0-9]{2,8}$/, "must be 2-8 lowercase alphanumerics"),
+    subscriptionId: z.guid(),
+    resourceGroup: z.string().min(1),
+    location: z.string().min(1).default("eastus2"),
+    complianceMode: z.enum(["none", "strict"]),
+    deployerPrincipalId: z.guid(),
+    nameSalt: z
+      .string()
+      .regex(/^[a-z0-9]{0,4}$/, "must be at most 4 lowercase alphanumerics")
+      .default(""),
+    network: z
+      .object({
+        addressSpace: z
+          .string()
+          .regex(
+            /^(\d{1,3}\.){3}\d{1,3}\/16$/,
+            "must be an IPv4 CIDR with a /16 prefix",
+          ),
+      })
+      .default({ addressSpace: "10.40.0.0/16" }),
+    openai: z.object({
+      deploymentType: z
+        .enum(["standard", "datazone-us", "global"])
+        .default("datazone-us"),
+      embeddingCapacityK: z.number().int().min(1),
+      generation: z
+        .object({
+          model: z.string().min(1),
+          version: z.string().min(1),
+          capacityK: z.number().int().min(1),
+          apiVersion: z.string().min(1).optional(),
+        })
+        .nullable(),
+    }),
+    postgres: z.object({
+      skuName: z.string().min(1),
+      tier: z.enum(["Burstable", "GeneralPurpose", "MemoryOptimized"]),
+      storageGb: z.number().int().min(32),
+      highAvailability: z.boolean(),
+      geoRedundantBackup: z.boolean(),
+    }),
+    apiExternal: z.boolean().default(false),
+    mcpExternal: z.boolean().default(true),
+    mcpAllowedOrigins: z.array(z.string()).default([]),
+    features: z.object({
+      appInsights: z.boolean(),
+      teamsBot: z.boolean(),
+      msGraph: z.boolean(),
+      contentScanner: z.boolean(),
+      signedUrls: z.boolean(),
+    }),
+    contentScanner: z
+      .object({ model: z.string().min(1) })
+      .default({ model: "llama3.2:3b" }),
+    auth: z.object({
+      tenantId: z.guid(),
+      webClientId: z.guid(),
+      adminsGroupId: z.guid(),
+      oidcAudience: z.string().min(1).optional(),
+      graphClientId: z.guid().optional(),
+      bot: z
+        .object({
+          appId: z.guid(),
+          appIdUri: z.string().min(1),
+          ssoScope: z.string().min(1),
+          oauthConnectionName: z.string().min(1),
+        })
+        .optional(),
+    }),
+    sensitivePatternSets: z.string().min(1).default("us-identifiers"),
+    extraEgressHosts: z.array(z.string()).default([]),
+    env: perService.default({}),
+    secretEnv: perService.default({}),
+  })
+  .superRefine((s, ctx) => {
+    if (s.complianceMode === "strict") {
+      if (s.openai.deploymentType === "global") {
+        fieldIssue(
+          ctx,
+          ["openai", "deploymentType"],
+          '"global" is refused under strict compliance',
+        );
+      }
+      if (!US_AZURE_REGIONS.includes(s.location)) {
+        fieldIssue(
+          ctx,
+          ["location"],
+          `"${s.location}" is not a US region (required under strict)`,
+        );
+      }
+      if (!s.features.contentScanner) {
+        fieldIssue(
+          ctx,
+          ["features", "contentScanner"],
+          "is required under strict compliance",
+        );
+      }
+    }
+    if (s.features.teamsBot && !s.auth.bot) {
+      fieldIssue(
+        ctx,
+        ["auth", "bot"],
+        "is required when features.teamsBot is on",
+      );
+    }
+    if (s.features.msGraph && !s.auth.graphClientId) {
+      fieldIssue(
+        ctx,
+        ["auth", "graphClientId"],
+        "is required when features.msGraph is on",
+      );
+    }
+  });
+
+export type DeploySettings = z.infer<typeof DeploySettingsSchema>;
+
+/** Reads and validates a settings file. Throws a ZodError naming each offending field. */
+export function loadSettings(path: string): DeploySettings {
+  return DeploySettingsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
