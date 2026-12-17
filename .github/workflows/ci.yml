@@ -76,9 +76,18 @@ jobs:
       - name: Docs integrity
         run: node scripts/check-docs.mjs
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive infra/azure/terraform
+
       - name: Unit tests
         run: pnpm test
         env:
+          REQUIRE_TERRAFORM: "1"
           TEST_DATABASE_URL: postgres://rag:rag@localhost:55432/rag
 
   audit:

@@ -59,6 +59,16 @@ export const DeploySettingsSchema = z
           ),
       })
       .default({ addressSpace: "10.40.0.0/16" }),
+    terraformState: z.object({
+      resourceGroup: z.string().min(1),
+      storageAccount: z
+        .string()
+        .regex(
+          /^[a-z0-9]{3,24}$/,
+          "terraformState.storageAccount: must be 3-24 lowercase alphanumerics",
+        ),
+      container: z.string().min(1).default("tfstate"),
+    }),
     openai: z.object({
       deploymentType: z
         .enum(["standard", "datazone-us", "global"])

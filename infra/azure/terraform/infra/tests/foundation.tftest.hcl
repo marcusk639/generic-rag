@@ -1,0 +1,252 @@
+mock_provider "azurerm" {}
+
+override_data {
+  target = data.azurerm_resource_group.this
+  values = {
+    id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test"
+    name     = "rg-rag-test"
+    location = "eastus2"
+  }
+}
+
+override_data {
+  target = data.azurerm_client_config.current
+  values = {
+    tenant_id = "00000000-0000-0000-0000-0000000000aa"
+  }
+}
+
+variables {
+  name                  = "test"
+  name_salt             = ""
+  location              = "eastus2"
+  resource_group_name   = "rg-rag-test"
+  address_space         = "10.40.0.0/16"
+  deployer_principal_id = "00000000-0000-0000-0000-000000000001"
+  app_insights_enabled  = true
+}
+
+run "the_container_apps_subnet_is_delegated_and_the_endpoint_subnet_allows_private_endpoints" {
+  command = plan
+
+  assert {
+    condition     = azurerm_subnet.aca.address_prefixes[0] == "10.40.0.0/23"
+    error_message = "snet-aca must be cidrsubnet(address_space, 7, 0)"
+  }
+
+  assert {
+    condition     = azurerm_subnet.aca.delegation[0].service_delegation[0].name == "Microsoft.App/environments"
+    error_message = "snet-aca must be delegated to Microsoft.App/environments"
+  }
+
+  assert {
+    condition     = azurerm_subnet.pe.address_prefixes[0] == "10.40.2.0/24"
+    error_message = "snet-pe must be cidrsubnet(address_space, 8, 2)"
+  }
+
+  assert {
+    condition     = azurerm_subnet.pe.private_endpoint_network_policies == "Disabled"
+    error_message = "snet-pe must disable private endpoint network policies"
+  }
+}
+
+run "all_nine_private_dns_zones_exist_and_are_linked_to_the_vnet" {
+  command = plan
+
+  assert {
+    condition = toset([for z in azurerm_private_dns_zone.this : z.name]) == toset([
+      "privatelink.openai.azure.com",
+      "privatelink.blob.core.windows.net",
+      "privatelink.vaultcore.azure.net",
+      "privatelink.postgres.database.azure.com",
+      "privatelink.azurecr.io",
+      "privatelink.monitor.azure.com",
+      "privatelink.oms.opinsights.azure.com",
+      "privatelink.ods.opinsights.azure.com",
+      "privatelink.agentsvc.azure-automation.net",
+    ])
+    error_message = "the nine private DNS zones must exist with their literal names"
+  }
+
+  assert {
+    condition     = length(azurerm_private_dns_zone_virtual_network_link.this) == 9
+    error_message = "every zone must be linked to the VNet"
+  }
+}
+
+run "key_vault_uses_rbac_purge_protection_and_no_public_network_access" {
+  command = plan
+
+  assert {
+    condition     = azurerm_key_vault.this.rbac_authorization_enabled == true
+    error_message = "Key Vault must use RBAC authorization"
+  }
+
+  assert {
+    condition     = azurerm_key_vault.this.purge_protection_enabled == true
+    error_message = "Key Vault must have purge protection"
+  }
+
+  assert {
+    condition     = azurerm_key_vault.this.soft_delete_retention_days == 90
+    error_message = "Key Vault soft delete must be 90 days"
+  }
+
+  assert {
+    condition     = azurerm_key_vault.this.public_network_access_enabled == false
+    error_message = "Key Vault must not allow public network access"
+  }
+
+  assert {
+    condition     = azurerm_key_vault.this.network_acls[0].default_action == "Deny" && azurerm_key_vault.this.network_acls[0].bypass == "AzureServices" && length(azurerm_key_vault.this.network_acls[0].ip_rules) == 0
+    error_message = "Key Vault ACLs must default-deny with no standing IP rules"
+  }
+}
+
+run "the_registry_is_premium_with_no_admin_user_and_no_public_network_access" {
+  command = plan
+
+  assert {
+    condition     = azurerm_container_registry.this.sku == "Premium"
+    error_message = "ACR must be Premium for private endpoints"
+  }
+
+  assert {
+    condition     = azurerm_container_registry.this.admin_enabled == false
+    error_message = "ACR admin user must be off"
+  }
+
+  assert {
+    condition     = azurerm_container_registry.this.public_network_access_enabled == false
+    error_message = "ACR must not allow public network access"
+  }
+
+  assert {
+    condition     = azurerm_container_registry.this.network_rule_set[0].default_action == "Deny" && azurerm_container_registry.this.network_rule_bypass_option == "AzureServices" && azurerm_container_registry.this.data_endpoint_enabled == true
+    error_message = "ACR must default-deny, bypass AzureServices and enable data endpoints"
+  }
+}
+
+run "key_vault_and_the_registry_have_private_endpoints_for_vault_and_registry" {
+  command = plan
+
+  assert {
+    condition     = module.key_vault_endpoint.subresource_name == "vault" && module.registry_endpoint.subresource_name == "registry"
+    error_message = "endpoints must target the vault and registry subresources"
+  }
+}
+
+run "role_assignments_grant_acrpull_acrpush_key_vault_secrets_user_and_secrets_officer" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for guid in [
+        "7f951dda-4ed3-4680-a7ca-43fe172d538d",
+        "8311e382-0749-4cb8-b61a-304f252e45ec",
+        "4633458b-17de-408a-b874-0445c86b69e6",
+        "b86a8fe4-44ce-4948-aee5-eccb2c155cd7",
+      ] :
+      anytrue([
+        for ra in concat(
+          values(azurerm_role_assignment.acr_pull),
+          [azurerm_role_assignment.acr_push],
+          values(azurerm_role_assignment.kv_secrets_user),
+          [azurerm_role_assignment.kv_secrets_officer],
+        ) : endswith(ra.role_definition_id, guid)
+      ])
+    ])
+    error_message = "each role GUID must end some role_definition_id"
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.acr_pull) == 2 && length(azurerm_role_assignment.kv_secrets_user) == 2
+    error_message = "core and edge identities each get AcrPull and Secrets User"
+  }
+}
+
+run "the_environment_encrypts_peer_traffic" {
+  command = plan
+
+  assert {
+    condition     = azurerm_container_app_environment.this.mutual_tls_enabled == true
+    error_message = "peer-traffic encryption must be on"
+  }
+
+  assert {
+    condition     = azurerm_container_app_environment.this.internal_load_balancer_enabled == false && azurerm_container_app_environment.this.logs_destination == "log-analytics"
+    error_message = "external ingress and Log Analytics logs expected"
+  }
+}
+
+run "app_insights_ingests_only_through_the_private_link_scope_when_enabled" {
+  command = plan
+
+  variables {
+    app_insights_enabled = true
+  }
+
+  assert {
+    condition     = azurerm_monitor_private_link_scope.this[0].ingestion_access_mode == "PrivateOnly" && azurerm_monitor_private_link_scope.this[0].query_access_mode == "Open"
+    error_message = "AMPLS must be PrivateOnly for ingestion and Open for query"
+  }
+
+  assert {
+    condition     = azurerm_application_insights.this[0].internet_ingestion_enabled == false
+    error_message = "App Insights must refuse public ingestion"
+  }
+
+  assert {
+    condition     = module.monitor_endpoint[0].subresource_name == "azuremonitor"
+    error_message = "an azuremonitor private endpoint is required"
+  }
+
+  assert {
+    condition     = length(module.monitor_endpoint[0].private_dns_zone_ids) == 5
+    error_message = "the monitor endpoint DNS group lists monitor, oms, ods, agentsvc and blob zones"
+  }
+}
+
+run "app_insights_resources_are_absent_when_disabled" {
+  command = plan
+
+  variables {
+    app_insights_enabled = false
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_private_link_scope.this) == 0 && length(azurerm_application_insights.this) == 0
+    error_message = "no AMPLS or component when disabled"
+  }
+
+  assert {
+    condition     = output.app_insights_connection_string == ""
+    error_message = "connection string output must be empty when disabled"
+  }
+}
+
+run "unique_names_baseline" {
+  command = plan
+
+  variables {
+    name_salt = "aaaa"
+  }
+
+  assert {
+    condition     = can(regex("^kv-rag-test-[0-9a-f]{6}$", azurerm_key_vault.this.name))
+    error_message = "Key Vault name must be kv-rag-<name>-<uniq6>"
+  }
+}
+
+run "globally_unique_names_change_with_name_salt" {
+  command = plan
+
+  variables {
+    name_salt = "bbbb"
+  }
+
+  assert {
+    condition     = azurerm_key_vault.this.name != run.unique_names_baseline.key_vault_name
+    error_message = "a different name_salt must change the Key Vault name"
+  }
+}

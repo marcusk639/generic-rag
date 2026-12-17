@@ -14,6 +14,7 @@ type RawSettings = {
   openai: { deploymentType: string };
   features: Record<string, boolean>;
   auth: Record<string, unknown>;
+  terraformState?: Record<string, unknown>;
 };
 const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
 
@@ -92,5 +93,25 @@ describe("loadSettings", () => {
         s.nameSalt = "abcde";
       }),
     ).toThrow(/nameSalt/);
+  });
+
+  it("requires terraformState with a valid storage account name", () => {
+    expect(() =>
+      load((s) => {
+        s.terraformState = {
+          resourceGroup: "rg-tfstate",
+          storageAccount: "Bad-Name",
+        };
+      }),
+    ).toThrow(/terraformState\.storageAccount/);
+    expect(() =>
+      load((s) => {
+        delete s.terraformState;
+      }),
+    ).toThrow(/terraformState/);
+  });
+
+  it("defaults the terraformState container to tfstate", () => {
+    expect(loadSettings(examplePath).terraformState.container).toBe("tfstate");
   });
 });

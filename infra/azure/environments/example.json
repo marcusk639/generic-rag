@@ -7,6 +7,10 @@
   "deployerPrincipalId": "00000000-0000-0000-0000-000000000001",
   "nameSalt": "",
   "network": { "addressSpace": "10.40.0.0/16" },
+  "terraformState": {
+    "resourceGroup": "rg-rag-tfstate",
+    "storageAccount": "stragtfstateexample"
+  },
   "openai": {
     "deploymentType": "datazone-us",
     "embeddingCapacityK": 100,
