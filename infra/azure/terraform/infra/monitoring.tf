@@ -1,11 +1,21 @@
-# Ingestion stays public: the Container Apps platform ships console logs from
-# outside the VNet.
-resource "azurerm_log_analytics_workspace" "this" {
-  name                = "log-rag-${var.name}"
-  location            = local.location
-  resource_group_name = local.rg_name
-  sku                 = "PerGB2018"
-  retention_in_days   = 30
+# Created through azapi so the workspace shared keys never enter Terraform
+# state (azurerm_log_analytics_workspace exports them). Ingestion stays public:
+# the Container Apps platform ships console logs from outside the VNet.
+resource "azapi_resource" "log_analytics" {
+  type      = "Microsoft.OperationalInsights/workspaces@2023-09-01"
+  name      = "log-rag-${var.name}"
+  location  = local.location
+  parent_id = data.azurerm_resource_group.this.id
+
+  body = {
+    properties = {
+      sku             = { name = "PerGB2018" }
+      retentionInDays = 30
+      features        = { disableLocalAuth = true }
+    }
+  }
+
+  response_export_values = []
 }
 
 resource "azurerm_application_insights" "this" {
@@ -14,7 +24,7 @@ resource "azurerm_application_insights" "this" {
   name                       = "appi-rag-${var.name}"
   location                   = local.location
   resource_group_name        = local.rg_name
-  workspace_id               = azurerm_log_analytics_workspace.this.id
+  workspace_id               = azapi_resource.log_analytics.id
   application_type           = "web"
   internet_ingestion_enabled = false
   internet_query_enabled     = true

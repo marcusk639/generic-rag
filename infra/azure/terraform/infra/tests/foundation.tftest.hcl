@@ -1,4 +1,5 @@
 mock_provider "azurerm" {}
+mock_provider "azapi" {}
 
 override_data {
   target = data.azurerm_resource_group.this
@@ -13,6 +14,29 @@ override_data {
   target = data.azurerm_client_config.current
   values = {
     tenant_id = "00000000-0000-0000-0000-0000000000aa"
+  }
+}
+
+override_data {
+  target = data.azurerm_subscription.current
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000"
+  }
+}
+
+override_resource {
+  target          = azapi_resource.log_analytics
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.OperationalInsights/workspaces/log-rag-test"
+  }
+}
+
+override_resource {
+  target          = azurerm_container_app_environment.this
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.App/managedEnvironments/cae-rag-test"
   }
 }
 
@@ -174,8 +198,32 @@ run "the_environment_encrypts_peer_traffic" {
   }
 
   assert {
-    condition     = azurerm_container_app_environment.this.internal_load_balancer_enabled == false && azurerm_container_app_environment.this.logs_destination == "log-analytics"
-    error_message = "external ingress and Log Analytics logs expected"
+    condition     = azurerm_container_app_environment.this.internal_load_balancer_enabled == false && azurerm_container_app_environment.this.logs_destination == "azure-monitor"
+    error_message = "external ingress and azure-monitor logs expected (no workspace shared key)"
+  }
+
+  assert {
+    condition     = azurerm_container_app_environment.this.infrastructure_resource_group_name == "ME_cae-rag-test-${substr(sha256("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/"), 0, 6)}"
+    error_message = "the infrastructure resource group name must be explicit and unique"
+  }
+
+  assert {
+    condition     = azurerm_monitor_diagnostic_setting.environment.target_resource_id == azurerm_container_app_environment.this.id && azurerm_monitor_diagnostic_setting.environment.log_analytics_workspace_id == azapi_resource.log_analytics.id
+    error_message = "the diagnostic setting must send environment logs to the workspace"
+  }
+}
+
+run "the_workspace_is_azapi_with_local_auth_disabled" {
+  command = plan
+
+  assert {
+    condition     = azapi_resource.log_analytics.type == "Microsoft.OperationalInsights/workspaces@2023-09-01" && azapi_resource.log_analytics.body.properties.features.disableLocalAuth == true && azapi_resource.log_analytics.body.properties.sku.name == "PerGB2018"
+    error_message = "workspace must be azapi with disableLocalAuth"
+  }
+
+  assert {
+    condition     = alltrue([for v in values(local.role_ids) : startswith(v, "/subscriptions/00000000-0000-0000-0000-000000000000/providers/")])
+    error_message = "role definition ids must be subscription-qualified"
   }
 }
 
