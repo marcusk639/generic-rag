@@ -41,7 +41,9 @@ export function initMonitoring(
   const connectionString = monitoring.appInsightsConnectionString;
   if (!connectionString) return;
   // Boot-time configuration check on the ingestion host only: the exporter's
-  // own HTTP calls do not pass through EgressPolicy.
+  // own HTTP calls do not pass through EgressPolicy. The exporter also polls
+  // settings.sdk.monitor.azure.com for SDK configuration (no off switch in
+  // exporter 1.0.0-beta.47); this check does not cover that host.
   egress.assertAllowed(appInsightsIngestionEndpoint(connectionString));
   process.env[STATSBEAT_DISABLE_ENV] = "true";
   for (const name of EXTRA_USAGE_TELEMETRY_OFF) process.env[name] = "true";
