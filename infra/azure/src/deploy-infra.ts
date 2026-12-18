@@ -13,6 +13,7 @@ import {
 } from "./secrets.js";
 import type { DeploySettings } from "./settings.js";
 import { backendConfigArgs, type Tf } from "./tf.js";
+import { redact, type Redactions } from "./redact.js";
 
 export interface DeployDeps extends AccessDeps {
   tf: Tf;
@@ -29,19 +30,6 @@ export interface DeployDeps extends AccessDeps {
 export const VAR_FILE_SUFFIX = ".tfvars.json";
 /** Deploy leases outlive the longest rollout; the access cap is 480. */
 export const INFRA_LEASE_MINUTES = 120;
-
-/** Values written during one run; scrubbed from errors before they leave. */
-type Redactions = Set<string>;
-
-function redact(e: unknown, secrets: Redactions): unknown {
-  if (!(e instanceof Error)) return e;
-  let text = e.message;
-  for (const v of secrets) {
-    if (v.length >= 8) text = text.split(v).join("***");
-  }
-  if (text !== e.message) e.message = text;
-  return e;
-}
 
 export { backendConfigArgs } from "./tf.js";
 

@@ -1,3 +1,4 @@
+import { TfError } from "./tf.js";
 import { describe, expect, it } from "vitest";
 import { START } from "../test/access-deps.js";
 import { azFailure } from "../test/fake-az.js";
@@ -293,6 +294,26 @@ describe("deployInfra password versioning, redaction and leases", () => {
     )) as Error;
     expect(err.message).toContain("***");
     expect(err.message).not.toMatch(/Aa1-/);
+  });
+
+  it("scrubs the password from a TfError's stderr too", async () => {
+    const h = deployHarness();
+    h.tfx.on("infra", ["apply"], (args) => {
+      const secretFile = args
+        .filter((a) => a.startsWith("-var-file="))
+        .map((a) => h.files.get(a.slice("-var-file=".length))?.content ?? "")
+        .find((c) => c.includes('"postgres_admin_password":'));
+      const pw = (
+        JSON.parse(secretFile ?? "{}") as { postgres_admin_password: string }
+      ).postgres_admin_password;
+      throw new TfError(["apply"], `Error: 1: {"p":"${pw}"}`);
+    });
+    const err = (await deployInfra(s, h.deps, { planOnly: false }).catch(
+      (e: unknown) => e,
+    )) as TfError;
+    expect(err.stderr).toContain("***");
+    expect(err.stderr).not.toMatch(/Aa1-/);
+    expect(err.stack ?? "").not.toMatch(/Aa1-/);
   });
 
   it("opens the deploy leases for 120 minutes", async () => {
