@@ -67,7 +67,13 @@ async function post(deps: CoreDeps, url: string, payload: unknown) {
   return res;
 }
 
-const ids = (n: number) => Array.from({ length: n }, () => UUID);
+// Distinct ids: duplicates dedupe to one source, and a single-source ask reads
+// source_prompts, which this harness's empty db does not support.
+const ids = (n: number) =>
+  Array.from(
+    { length: n },
+    (_, i) => `${UUID.slice(0, 24)}${String(i).padStart(12, "0")}`,
+  );
 const filterWithKeys = (n: number) =>
   Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, "v"]));
 

@@ -251,6 +251,7 @@ describe("askQuestion with a source prompt", () => {
     const h = harness();
     await ask(h, [SRC_A], { ...ADMIN_SCOPE, enforcedSourceIds: [SRC_B] });
     expect(db.getActiveSourcePrompt).not.toHaveBeenCalled();
+    expect(h.rows[0]).toMatchObject({ sourcePromptId: null });
   });
 
   it("a DB error reading the source prompt fails the request: no retrieval, no model call", async () => {

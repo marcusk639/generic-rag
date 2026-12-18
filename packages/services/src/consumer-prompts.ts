@@ -33,11 +33,11 @@ export const GENERATION_SYSTEM: ConsumerPromptName = "generation-system";
 
 /**
  * Where an answer's system prompt came from, for the audit row only.
- * All three fields are null when nothing was handed to the generator.
+ * All four fields are null when nothing was handed to the generator.
  */
 export interface AnswerProvenance {
   consumerId: string | null;
-  /** Null when the native prompt was used. */
+  /** Null when no consumer prompt applied. */
   consumerPromptId: string | null;
   /** Null when no knowledge-base prompt applied. */
   sourcePromptId: string | null;
