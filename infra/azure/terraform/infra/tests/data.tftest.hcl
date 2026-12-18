@@ -110,6 +110,11 @@ run "the_embedding_deployment_is_text_embedding_3_large_version_1" {
   }
 
   assert {
+    condition     = azurerm_cognitive_deployment.embedding.version_upgrade_option == "NoAutoUpgrade" && azurerm_cognitive_deployment.generation[0].version_upgrade_option == "NoAutoUpgrade"
+    error_message = "deployments must pin their model version (NoAutoUpgrade)"
+  }
+
+  assert {
     condition     = length(azurerm_cognitive_deployment.generation) == 1 && azurerm_cognitive_deployment.generation[0].name == "gpt-6-astra" && azurerm_cognitive_deployment.generation[0].model[0].version == "2026-09-03"
     error_message = "the generation deployment must follow the generation_* variables"
   }
@@ -206,33 +211,38 @@ run "storage_refuses_shared_keys_public_blobs_and_public_network_access" {
   command = plan
 
   assert {
-    condition     = azurerm_storage_account.this.shared_access_key_enabled == false && azurerm_storage_account.this.allow_nested_items_to_be_public == false && azurerm_storage_account.this.public_network_access_enabled == false
+    condition     = azapi_resource.storage.body.properties.allowSharedKeyAccess == false && azapi_resource.storage.body.properties.allowBlobPublicAccess == false && azapi_resource.storage.body.properties.publicNetworkAccess == "Disabled"
     error_message = "shared keys, public blobs and public network access must be off"
   }
 
   assert {
-    condition     = azurerm_storage_account.this.min_tls_version == "TLS1_2" && azurerm_storage_account.this.account_kind == "StorageV2"
-    error_message = "StorageV2 with TLS 1.2"
+    condition     = azapi_resource.storage.body.properties.minimumTlsVersion == "TLS1_2" && azapi_resource.storage.body.properties.supportsHttpsTrafficOnly == true && azapi_resource.storage.body.kind == "StorageV2" && azapi_resource.storage.body.sku.name == "Standard_ZRS"
+    error_message = "StorageV2 ZRS, HTTPS only, TLS 1.2"
   }
 
   assert {
-    condition     = azurerm_storage_account.this.network_rules[0].default_action == "Deny" && contains(azurerm_storage_account.this.network_rules[0].bypass, "AzureServices")
+    condition     = azapi_resource.storage.body.properties.networkAcls.defaultAction == "Deny" && azapi_resource.storage.body.properties.networkAcls.bypass == "AzureServices"
     error_message = "network rules must default to Deny and bypass AzureServices"
   }
 
   assert {
-    condition     = azurerm_storage_account.this.blob_properties[0].versioning_enabled == true && azurerm_storage_account.this.blob_properties[0].delete_retention_policy[0].days == 30 && azurerm_storage_account.this.blob_properties[0].container_delete_retention_policy[0].days == 30
+    condition     = azapi_resource.blob_service.body.properties.isVersioningEnabled == true && azapi_resource.blob_service.body.properties.deleteRetentionPolicy.days == 30 && azapi_resource.blob_service.body.properties.containerDeleteRetentionPolicy.days == 30
     error_message = "versioning on, 30-day blob and container delete retention"
   }
 
   assert {
-    condition     = azurerm_storage_account.this.name == "stragtest${substr(sha256("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/"), 0, 8)}"
+    condition     = azapi_resource.storage.name == "stragtest${substr(sha256("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/"), 0, 8)}"
     error_message = "storage name must be strag<name><uniq8>"
   }
 
   assert {
-    condition     = azurerm_storage_container.originals.name == "originals"
-    error_message = "container originals"
+    condition     = azapi_resource.originals.name == "originals" && azapi_resource.originals.body.properties.publicAccess == "None"
+    error_message = "private container originals"
+  }
+
+  assert {
+    condition     = output.blob_account_url == "https://${azapi_resource.storage.name}.blob.core.windows.net"
+    error_message = "blob_account_url must be https://<name>.blob.core.windows.net with no trailing slash"
   }
 }
 

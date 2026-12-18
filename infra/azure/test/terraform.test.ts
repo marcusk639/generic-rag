@@ -13,6 +13,14 @@ it("never declares azurerm_log_analytics_workspace (its shared keys would enter 
   expect(sources).not.toMatch(/resource\s+"azurerm_log_analytics_workspace"/);
 });
 
+it("never declares azurerm_storage_account (its keys and connection strings would enter state)", () => {
+  const sources = readdirSync(infraDir)
+    .filter((f) => f.endsWith(".tf"))
+    .map((f) => readFileSync(join(infraDir, f), "utf8"))
+    .join("\n");
+  expect(sources).not.toMatch(/resource\s+"azurerm_storage_account"/);
+});
+
 describeTerraform("terraform", () => {
   it("infra root terraform tests pass", () => {
     const { code, output } = runTerraformTests("infra");

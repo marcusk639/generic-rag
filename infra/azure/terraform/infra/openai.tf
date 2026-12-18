@@ -19,8 +19,12 @@ resource "azurerm_cognitive_account" "openai" {
 }
 
 resource "azurerm_cognitive_deployment" "embedding" {
-  name                 = "text-embedding-3-large"
-  cognitive_account_id = azurerm_cognitive_account.openai.id
+  name                   = "text-embedding-3-large"
+  cognitive_account_id   = azurerm_cognitive_account.openai.id
+  version_upgrade_option = "NoAutoUpgrade"
+
+  # The service returns 409 while another operation is in progress on the account.
+  depends_on = [module.openai_endpoint]
 
   model {
     format  = "OpenAI"
@@ -35,9 +39,10 @@ resource "azurerm_cognitive_deployment" "embedding" {
 }
 
 resource "azurerm_cognitive_deployment" "generation" {
-  count                = var.generation_enabled ? 1 : 0
-  name                 = var.generation_model
-  cognitive_account_id = azurerm_cognitive_account.openai.id
+  count                  = var.generation_enabled ? 1 : 0
+  name                   = var.generation_model
+  cognitive_account_id   = azurerm_cognitive_account.openai.id
+  version_upgrade_option = "NoAutoUpgrade"
 
   model {
     format  = "OpenAI"

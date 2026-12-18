@@ -76,13 +76,13 @@ output "postgres_database" {
 }
 
 output "blob_account_url" {
-  value = trimsuffix(azurerm_storage_account.this.primary_blob_endpoint, "/")
+  value = "https://${azapi_resource.storage.name}.blob.core.windows.net"
 }
 
 output "blob_account_name" {
-  value = azurerm_storage_account.this.name
+  value = azapi_resource.storage.name
 }
 
 output "blob_container" {
-  value = azurerm_storage_container.originals.name
+  value = azapi_resource.originals.name
 }

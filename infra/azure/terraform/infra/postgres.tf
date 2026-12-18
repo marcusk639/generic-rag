@@ -48,6 +48,9 @@ resource "azurerm_postgresql_flexible_server_configuration" "extensions" {
   name      = "azure.extensions"
   server_id = azurerm_postgresql_flexible_server.this.id
   value     = "VECTOR,PG_TRGM,UUID-OSSP"
+
+  # The server returns 409 while another operation is in progress.
+  depends_on = [module.postgres_endpoint]
 }
 
 # Concurrent configuration updates on one server conflict, so chain them.
