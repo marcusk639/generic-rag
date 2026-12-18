@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { exampleSettings } from "./test-fixtures.js";
+import { backendConfigArgs, createTf, TfError, type Exec } from "./tf.js";
+
+const s = exampleSettings();
+
+function recorder(answer: string | Error = "") {
+  const calls: { file: string; args: string[]; env: NodeJS.ProcessEnv }[] = [];
+  const exec: Exec = async (file, args, env) => {
+    calls.push({ file, args: [...args], env });
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return { calls, exec };
+}
+
+const opts = { pkgDir: "/pkg", subscriptionId: s.subscriptionId };
+
+describe("tf", () => {
+  it("backend config names the state account, container, key and Entra auth", () => {
+    expect(backendConfigArgs(s, "example/infra.tfstate")).toEqual([
+      "-backend-config=resource_group_name=rg-rag-tfstate",
+      "-backend-config=storage_account_name=stragtfstateexample",
+      "-backend-config=container_name=tfstate",
+      "-backend-config=key=example/infra.tfstate",
+      `-backend-config=subscription_id=${s.subscriptionId}`,
+      "-backend-config=use_azuread_auth=true",
+    ]);
+  });
+
+  it("every init reconfigures", async () => {
+    const r = recorder();
+    const tf = createTf(opts, r.exec);
+    await tf("infra", ["init", ...backendConfigArgs(s, "a/infra.tfstate")]);
+    await tf("apps", [
+      "init",
+      ...backendConfigArgs(s, "a/apps-worker.tfstate"),
+    ]);
+    for (const c of r.calls) {
+      expect(c.file).toBe("terraform");
+      expect(c.args).toContain("-reconfigure");
+      expect(c.args).toContain("-input=false");
+      expect(c.args).toContain("-no-color");
+    }
+    expect(r.calls[0]?.args[0]).toBe("-chdir=/pkg/terraform/infra");
+    expect(r.calls[1]?.args[0]).toBe("-chdir=/pkg/terraform/apps");
+  });
+
+  it("adds automation env, and input/color flags to plan and apply only", async () => {
+    const r = recorder();
+    const tf = createTf(opts, r.exec);
+    await tf("infra", ["apply", "-auto-approve", "-var-file=/x"]);
+    await tf("infra", ["output", "-json"]);
+    expect(r.calls[0]?.args).toEqual([
+      "-chdir=/pkg/terraform/infra",
+      "apply",
+      "-input=false",
+      "-no-color",
+      "-auto-approve",
+      "-var-file=/x",
+    ]);
+    expect(r.calls[1]?.args).toEqual([
+      "-chdir=/pkg/terraform/infra",
+      "output",
+      "-no-color",
+      "-json",
+    ]);
+    expect(r.calls[0]?.env.TF_IN_AUTOMATION).toBe("1");
+    expect(r.calls[0]?.env.ARM_SUBSCRIPTION_ID).toBe(s.subscriptionId);
+  });
+
+  it("errors carry the command words and stderr, never the arguments", async () => {
+    const r = recorder(new Error("Error: boom"));
+    const tf = createTf(opts, r.exec);
+    const err = await tf("infra", ["apply", "-var-file=/secret/file"]).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(TfError);
+    expect((err as Error).message).toContain("terraform apply failed");
+    expect((err as Error).message).toContain("boom");
+    expect((err as Error).message).not.toContain("/secret/file");
+  });
+});

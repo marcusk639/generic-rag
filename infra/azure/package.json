@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "azure:deploy": "tsx src/cli.ts"
+    "azure:deploy": "tsx src/cli.ts",
+    "azure:access": "tsx src/access-cli.ts"
   },
   "dependencies": {
     "@rag/core": "workspace:*",
