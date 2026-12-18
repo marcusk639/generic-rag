@@ -38,6 +38,7 @@ export function buildInfraVars(
     resource_group_name: s.resourceGroup,
     address_space: s.network.addressSpace,
     deployer_principal_id: s.deployerPrincipalId,
+    operator_principal_ids: s.operatorPrincipalIds,
     app_insights_enabled: s.features.appInsights,
     teams_bot_enabled: s.features.teamsBot,
     tenant_id: s.auth.tenantId,

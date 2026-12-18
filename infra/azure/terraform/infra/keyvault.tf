@@ -46,3 +46,11 @@ resource "azurerm_role_assignment" "kv_secrets_officer" {
   role_definition_id = local.role_ids.kv_secrets_officer
   principal_id       = var.deployer_principal_id
 }
+
+# No principal_type: an operator may be a user or a group.
+resource "azurerm_role_assignment" "kv_secrets_officer_operator" {
+  for_each           = toset(var.operator_principal_ids)
+  scope              = azurerm_key_vault.this.id
+  role_definition_id = local.role_ids.kv_secrets_officer
+  principal_id       = each.value
+}

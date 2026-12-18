@@ -15,6 +15,8 @@ type RawSettings = {
   features: Record<string, boolean>;
   auth: Record<string, unknown>;
   terraformState?: Record<string, unknown>;
+  operatorPrincipalIds?: unknown;
+  secretEnv?: Record<string, Record<string, string>>;
 };
 const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
 
@@ -113,5 +115,60 @@ describe("loadSettings", () => {
 
   it("defaults the terraformState container to tfstate", () => {
     expect(loadSettings(examplePath).terraformState.container).toBe("tfstate");
+  });
+
+  it("defaults operatorPrincipalIds to an empty list", () => {
+    expect(
+      load((s) => {
+        delete s.operatorPrincipalIds;
+      }).operatorPrincipalIds,
+    ).toEqual([]);
+  });
+
+  it("accepts operatorPrincipalIds as a list of object ids", () => {
+    const ids = [
+      "00000000-0000-0000-0000-0000000000a1",
+      "00000000-0000-0000-0000-0000000000a2",
+    ];
+    expect(
+      load((s) => {
+        s.operatorPrincipalIds = ids;
+      }).operatorPrincipalIds,
+    ).toEqual(ids);
+  });
+
+  it("rejects an operatorPrincipalIds entry that is not a uuid", () => {
+    expect(() =>
+      load((s) => {
+        s.operatorPrincipalIds = ["alice@example.com"];
+      }),
+    ).toThrow(/operatorPrincipalIds/);
+  });
+
+  it("accepts secretEnv values that are valid Key Vault and Container Apps secret names", () => {
+    const s = load((s) => {
+      s.secretEnv = {
+        worker: { GOOGLE_CLIENT_SECRET: "google-client-secret" },
+      };
+    });
+    expect(s.secretEnv.worker).toEqual({
+      GOOGLE_CLIENT_SECRET: "google-client-secret",
+    });
+  });
+
+  it.each([
+    "Google-Secret",
+    "google_secret",
+    "-google",
+    "google-",
+    "google.secret",
+    "",
+    "a".repeat(128),
+  ])("rejects the secretEnv secret name %j", (bad) => {
+    expect(() =>
+      load((s) => {
+        s.secretEnv = { shared: { SOME_SECRET: bad } };
+      }),
+    ).toThrow(/secretEnv/);
   });
 });

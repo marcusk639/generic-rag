@@ -5,6 +5,7 @@
   "location": "eastus2",
   "complianceMode": "none",
   "deployerPrincipalId": "00000000-0000-0000-0000-000000000001",
+  "operatorPrincipalIds": [],
   "nameSalt": "",
   "network": { "addressSpace": "10.40.0.0/16" },
   "terraformState": {

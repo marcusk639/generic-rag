@@ -22,6 +22,23 @@ const serviceKeys = [
 const stringMap = z.record(z.string(), z.string());
 const perService = z.partialRecord(z.enum(serviceKeys), stringMap);
 
+/**
+ * A Key Vault secret name that is also a valid Container Apps secret name:
+ * Key Vault allows 1-127 alphanumerics and `-`; Container Apps allows lowercase
+ * alphanumerics, `-` and `.`, starting and ending alphanumeric. The intersection
+ * is lowercase alphanumerics and `-`, alphanumeric at both ends, at most 127.
+ */
+const secretName = z
+  .string()
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]{0,125}[a-z0-9])?$/,
+    "must be a Key Vault secret name: 1-127 lowercase alphanumerics and '-', starting and ending alphanumeric",
+  );
+const perServiceSecrets = z.partialRecord(
+  z.enum(serviceKeys),
+  z.record(z.string(), secretName),
+);
+
 /** Adds an issue whose message names the dotted field path, so it survives ZodError stringification. */
 function fieldIssue(
   ctx: z.RefinementCtx,
@@ -45,6 +62,8 @@ export const DeploySettingsSchema = z
     location: z.string().min(1).default("eastus2"),
     complianceMode: z.enum(["none", "strict"]),
     deployerPrincipalId: z.guid(),
+    /** People or groups who may run the CLI themselves (e.g. the first infra phase): Secrets Officer + AcrPush. */
+    operatorPrincipalIds: z.array(z.guid()).default([]),
     nameSalt: z
       .string()
       .regex(/^[a-z0-9]{0,4}$/, "must be at most 4 lowercase alphanumerics")
@@ -121,7 +140,7 @@ export const DeploySettingsSchema = z
     sensitivePatternSets: z.string().min(1).default("us-identifiers"),
     extraEgressHosts: z.array(z.string()).default([]),
     env: perService.default({}),
-    secretEnv: perService.default({}),
+    secretEnv: perServiceSecrets.default({}),
   })
   .superRefine((s, ctx) => {
     if (s.complianceMode === "strict") {

@@ -43,3 +43,11 @@ resource "azurerm_role_assignment" "acr_push" {
   role_definition_id = local.role_ids.acr_push
   principal_id       = var.deployer_principal_id
 }
+
+# No principal_type: an operator may be a user or a group.
+resource "azurerm_role_assignment" "acr_push_operator" {
+  for_each           = toset(var.operator_principal_ids)
+  scope              = azurerm_container_registry.this.id
+  role_definition_id = local.role_ids.acr_push
+  principal_id       = each.value
+}

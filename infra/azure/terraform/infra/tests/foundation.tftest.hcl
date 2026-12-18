@@ -204,6 +204,52 @@ run "role_assignments_grant_acrpull_acrpush_key_vault_secrets_user_and_secrets_o
   }
 }
 
+run "operators_get_key_vault_secrets_officer_and_acrpush_like_the_deployer" {
+  command = plan
+
+  variables {
+    operator_principal_ids = [
+      "00000000-0000-0000-0000-0000000000a1",
+      "00000000-0000-0000-0000-0000000000a2",
+    ]
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.kv_secrets_officer_operator) == 2 && length(azurerm_role_assignment.acr_push_operator) == 2
+    error_message = "each operator gets one Secrets Officer and one AcrPush assignment"
+  }
+
+  assert {
+    condition = alltrue([
+      for id in ["00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a2"] :
+      azurerm_role_assignment.kv_secrets_officer_operator[id].principal_id == id &&
+      azurerm_role_assignment.kv_secrets_officer_operator[id].role_definition_id == local.role_ids.kv_secrets_officer &&
+      azurerm_role_assignment.acr_push_operator[id].principal_id == id &&
+      azurerm_role_assignment.acr_push_operator[id].role_definition_id == local.role_ids.acr_push
+    ])
+    error_message = "operator assignments must use the subscription-qualified Secrets Officer and AcrPush role ids"
+  }
+}
+
+run "no_operator_assignments_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(azurerm_role_assignment.kv_secrets_officer_operator) == 0 && length(azurerm_role_assignment.acr_push_operator) == 0
+    error_message = "operator_principal_ids defaults to none"
+  }
+}
+
+run "operator_principal_ids_must_be_uuids" {
+  command = plan
+
+  variables {
+    operator_principal_ids = ["alice@example.com"]
+  }
+
+  expect_failures = [var.operator_principal_ids]
+}
+
 run "the_environment_encrypts_peer_traffic" {
   command = plan
 

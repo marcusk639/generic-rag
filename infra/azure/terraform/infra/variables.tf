@@ -44,6 +44,17 @@ variable "deployer_principal_id" {
   type        = string
 }
 
+variable "operator_principal_ids" {
+  description = "Object ids of people or groups who also run the deploy CLI; each gets the deployer's Key Vault Secrets Officer and AcrPush."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for id in var.operator_principal_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", id))])
+    error_message = "operator_principal_ids must be object ids (uuids)."
+  }
+}
+
 variable "app_insights_enabled" {
   description = "Create Application Insights behind an Azure Monitor Private Link Scope."
   type        = bool

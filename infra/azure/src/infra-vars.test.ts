@@ -48,6 +48,7 @@ describe("buildInfraVars", () => {
       resource_group_name: "rg-rag-example",
       address_space: "10.40.0.0/16",
       deployer_principal_id: "00000000-0000-0000-0000-000000000001",
+      operator_principal_ids: [],
       app_insights_enabled: true,
       teams_bot_enabled: true,
       tenant_id: "00000000-0000-0000-0000-000000000002",
@@ -64,6 +65,13 @@ describe("buildInfraVars", () => {
       postgres_geo_redundant_backup: false,
       postgres_admin_password_version: 1,
     });
+  });
+
+  it("passes operatorPrincipalIds as operator_principal_ids", () => {
+    const ids = ["00000000-0000-0000-0000-0000000000a1"];
+    expect(
+      buildInfraVars(exampleSettings({ operatorPrincipalIds: ids })),
+    ).toMatchObject({ operator_principal_ids: ids });
   });
 
   it("a deployment without the Teams bot passes empty bot variables", () => {
