@@ -68,6 +68,7 @@ describe("E2E: audit_log content never reaches the off-host shipper", () => {
       ...resolveAuditContent(policy, QUESTION, ANSWER),
       consumerId: null,
       consumerPromptId: null,
+      sourcePromptId: null,
       systemPromptSha256: null,
       outcome: "ok",
       errorCode: null,

@@ -190,6 +190,7 @@ export function recordRetrievalAudit(
         : { questionText: null, answerText: null }),
       consumerId: provenance.consumerId,
       consumerPromptId: provenance.consumerPromptId,
+      sourcePromptId: null,
       systemPromptSha256: provenance.systemPromptSha256,
       outcome: event.outcome,
       errorCode,

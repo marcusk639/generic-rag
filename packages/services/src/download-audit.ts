@@ -77,6 +77,7 @@ function buildRow(event: DownloadAuditEvent): AskEventRow {
     answerText: null,
     consumerId: null,
     consumerPromptId: null,
+    sourcePromptId: null,
     systemPromptSha256: null,
     outcome: event.outcome,
     errorCode: ok ? null : auditErrorCode(event.error),

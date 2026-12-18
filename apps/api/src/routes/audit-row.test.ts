@@ -101,6 +101,7 @@ const NOTHING_RETRIEVED = {
 const NO_PROVENANCE = {
   consumerId: null,
   consumerPromptId: null,
+  sourcePromptId: null,
   systemPromptSha256: null,
 };
 const ADMIN_IDENTITY = {
@@ -302,6 +303,7 @@ describe.each(POLICIES)("AUDIT_LOG_CONTENT=%s", (policy) => {
             ...retainedText(policy, ANSWER),
             consumerId: null,
             consumerPromptId: null,
+            sourcePromptId: null,
             systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
           },
         ]);
@@ -395,6 +397,7 @@ describe.each(ASK_PATHS)("POST %s as a consumer", (url) => {
           ...retainedText("none", ANSWER),
           consumerId: "web",
           consumerPromptId: "prompt-row-web",
+          sourcePromptId: null,
           systemPromptSha256: prompts[0]!.sha256,
         },
       ]);

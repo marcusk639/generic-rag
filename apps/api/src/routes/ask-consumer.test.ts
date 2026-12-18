@@ -140,6 +140,7 @@ describe("POST /ask — consumer prompt", () => {
       expect(h.rows[0]).toMatchObject({
         consumerId: "web",
         consumerPromptId: "prompt-row-web",
+        sourcePromptId: null,
         systemPromptSha256: h.prompts[0]?.sha256,
       });
       // Provenance never reaches the client.
@@ -171,6 +172,7 @@ describe("POST /ask — consumer prompt", () => {
       expect(h.rows[0]).toMatchObject({
         consumerId: null,
         consumerPromptId: null,
+        sourcePromptId: null,
         systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
       });
     } finally {
@@ -199,6 +201,7 @@ describe("POST /ask — consumer prompt", () => {
         retrievedCount: 0,
         consumerId: null,
         consumerPromptId: null,
+        sourcePromptId: null,
         systemPromptSha256: null,
       });
     } finally {
@@ -230,6 +233,7 @@ describe("POST /ask/stream — consumer prompt", () => {
       expect(h.rows[0]).toMatchObject({
         consumerId: "web",
         consumerPromptId: "prompt-row-web",
+        sourcePromptId: null,
       });
     } finally {
       await a.close();

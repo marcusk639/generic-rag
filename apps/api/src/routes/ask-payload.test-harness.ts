@@ -525,6 +525,7 @@ const ALL_RETRIEVED = {
   topScore: 0.82,
   consumerId: null,
   consumerPromptId: null,
+  sourcePromptId: null,
   systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
 };
 const NOTHING_RETRIEVED = {
@@ -535,6 +536,7 @@ const NOTHING_RETRIEVED = {
   topScore: null,
   consumerId: null,
   consumerPromptId: null,
+  sourcePromptId: null,
   systemPromptSha256: null,
 };
 
