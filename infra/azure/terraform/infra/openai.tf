@@ -14,7 +14,7 @@ resource "azurerm_cognitive_account" "openai" {
 
   # The just-in-time firewall owns these while a lease is open.
   lifecycle {
-    ignore_changes = [public_network_access_enabled, network_acls]
+    ignore_changes = [public_network_access_enabled, network_acls, tags]
   }
 }
 

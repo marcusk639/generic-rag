@@ -14,7 +14,7 @@ resource "azurerm_container_registry" "this" {
 
   # The just-in-time firewall owns these while a lease is open.
   lifecycle {
-    ignore_changes = [public_network_access_enabled, network_rule_set]
+    ignore_changes = [public_network_access_enabled, network_rule_set, tags]
   }
 }
 

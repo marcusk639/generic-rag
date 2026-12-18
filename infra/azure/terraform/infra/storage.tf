@@ -26,7 +26,7 @@ resource "azapi_resource" "storage" {
 
   # The just-in-time firewall owns these while a lease is open.
   lifecycle {
-    ignore_changes = [body.properties.publicNetworkAccess, body.properties.networkAcls]
+    ignore_changes = [body.properties.publicNetworkAccess, body.properties.networkAcls, tags]
   }
 }
 

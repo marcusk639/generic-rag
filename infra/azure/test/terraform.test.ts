@@ -21,6 +21,26 @@ it("never declares azurerm_storage_account (its keys and connection strings woul
   expect(sources).not.toMatch(/resource\s+"azurerm_storage_account"/);
 });
 
+// `terraform test` cannot inspect `lifecycle`, so the rule is asserted on the source.
+it("JIT-managed resources ignore tags and public network access", () => {
+  const ignored = (file: string): string => {
+    const src = readFileSync(join(infraDir, file), "utf8");
+    // The whole `ignore_changes = [ ... ]` line (each list is on one line).
+    return /^\s*ignore_changes\s*=\s*(.*)$/m.exec(src)?.[1] ?? "";
+  };
+  for (const [file, publicProp] of [
+    ["keyvault.tf", "public_network_access_enabled"],
+    ["registry.tf", "public_network_access_enabled"],
+    ["openai.tf", "public_network_access_enabled"],
+    ["postgres.tf", "public_network_access_enabled"],
+    ["storage.tf", "body.properties.publicNetworkAccess"],
+  ] as const) {
+    const list = ignored(file);
+    expect(list, `${file} ignores ${publicProp}`).toContain(publicProp);
+    expect(list, `${file} ignores tags`).toMatch(/[[\s,]tags[\],\s]/);
+  }
+});
+
 describeTerraform("terraform", () => {
   it("infra root terraform tests pass", () => {
     const { code, output } = runTerraformTests("infra");

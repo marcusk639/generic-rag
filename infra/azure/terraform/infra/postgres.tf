@@ -28,7 +28,7 @@ resource "azurerm_postgresql_flexible_server" "this" {
 
   # Azure picks the zones; the just-in-time firewall owns public access.
   lifecycle {
-    ignore_changes = [zone, high_availability[0].standby_availability_zone, public_network_access_enabled]
+    ignore_changes = [zone, high_availability[0].standby_availability_zone, public_network_access_enabled, tags]
   }
 }
 
