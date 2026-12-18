@@ -450,6 +450,7 @@ export const auditLog = pgTable(
      */
     consumerId: text("consumer_id"),
     consumerPromptId: uuid("consumer_prompt_id"),
+    sourcePromptId: uuid("source_prompt_id"),
     systemPromptSha256: text("system_prompt_sha256"),
     /**
      * How the request ended (0023): "ok" | "error" | "aborted". Rows from before

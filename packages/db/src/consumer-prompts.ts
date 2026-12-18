@@ -54,14 +54,14 @@ export function ifMatchSatisfied(
  * True for a unique violation of the active-row index. Drizzle wraps driver
  * errors, so the SQLSTATE may sit on `err.cause` rather than on `err`.
  */
-export function isActivePromptConflict(err: unknown): boolean {
+export function isActivePromptConflict(
+  err: unknown,
+  constraint = "consumer_prompts_active_unique",
+): boolean {
   for (let e: unknown = err, depth = 0; e && depth < 4; depth++) {
     const o = e as { code?: unknown; constraint?: unknown; cause?: unknown };
     if (o.code === "23505") {
-      return (
-        o.constraint === undefined ||
-        o.constraint === "consumer_prompts_active_unique"
-      );
+      return o.constraint === undefined || o.constraint === constraint;
     }
     e = o.cause;
   }

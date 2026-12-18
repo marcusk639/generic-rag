@@ -92,6 +92,8 @@ export interface AskEventRow {
    */
   consumerId: string | null;
   consumerPromptId: string | null;
+  /** Source ("knowledge base") prompt row applied, or null. Id only, no text. */
+  sourcePromptId: string | null;
   systemPromptSha256: string | null;
   /**
    * How the request ended. Only "ok" rows reach the docs-gap digest and the
@@ -145,6 +147,7 @@ export async function logAskEvent(db: Db, row: AskEventRow): Promise<void> {
     answerText: row.answerText,
     consumerId: row.consumerId,
     consumerPromptId: row.consumerPromptId,
+    sourcePromptId: row.sourcePromptId,
     systemPromptSha256: row.systemPromptSha256,
     outcome: row.outcome,
     errorCode: row.errorCode,
@@ -189,6 +192,7 @@ const SHIPPABLE_AUDIT_COLUMNS = {
   // hash — provenance, not content. The prompt TEXT never enters audit_log.
   consumerId: auditLog.consumerId,
   consumerPromptId: auditLog.consumerPromptId,
+  sourcePromptId: auditLog.sourcePromptId,
   systemPromptSha256: auditLog.systemPromptSha256,
   createdAt: auditLog.createdAt,
 } as const;
