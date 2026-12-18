@@ -1,8 +1,8 @@
 ---
 title: HTTP API reference
 status: current
-last_verified: 2026-10-26
-verified_against: ae1e350
+last_verified: 2026-12-18
+verified_against: f29cf6f
 answers: Every route the @rag/api Fastify server exposes, with auth, rate limits, request and response shapes, and the error-code to HTTP-status map.
 read_when: Calling the HTTP API, changing a route, or debugging a status code or error envelope.
 supersedes: [API.md]
@@ -19,7 +19,7 @@ code:
 
 # HTTP API reference
 
-The `@rag/api` server (Fastify, default port 3000) exposes 44 routes: two unauthenticated probes, source management, document fetch and download, retrieval (`/search`), grounded answers (`/ask`, `/ask/stream`), answer feedback, the admin API for per-consumer and per-source generation prompts, access groups, sensitivity labels and protected-term lists. Every route except `/health` and `/ready` needs `Authorization: Bearer <credential>`. A global rate limit of 60 requests per minute applies per credential, with tighter per-route limits on `/ask`, `/ask/stream`, sync and purge. Every error uses the envelope `{ "error": { "code", "message" } }`.
+The `@rag/api` server (Fastify, default port 3000) exposes 44 routes: two unauthenticated probes, source management, document fetch and download, retrieval (`/search`), grounded answers (`/ask`, `/ask/stream`), answer feedback, the admin API for per-consumer and per-source generation prompts, access groups, sensitivity labels and protected-term lists. Every route except `/health` and `/ready` needs `Authorization: Bearer <credential>`. A global rate limit of 60 requests per minute applies per credential, with tighter per-route limits on `/ask`, `/ask/stream`, sync, purge and the admin write routes. Every error uses the envelope `{ "error": { "code", "message" } }`.
 
 Each route is a thin adapter over `@rag/services`. The MCP server calls the same service functions; see [MCP.md](./MCP.md). How to run the server is in the root [`AGENTS.md`](../../AGENTS.md) (`pnpm dev:api`).
 
@@ -66,6 +66,11 @@ Each route is a thin adapter over `@rag/services`. The MCP server calls the same
 | GET    | `/admin/label-policy/versions`                                   | admin only   | 60/min     | Policy history, newest first                             |
 | POST   | `/admin/label-policy`                                            | label admin  | **30/min** | Append a policy version                                  |
 | PUT    | `/admin/sources/:sourceId/label`                                 | label admin  | **30/min** | Set a source's declared label and label source           |
+| GET    | `/admin/protected-term-lists`                                    | admin only   | 60/min     | List protected-term lists                                |
+| GET    | `/admin/protected-term-lists/:listId/changes`                    | admin only   | 60/min     | A list's change history                                  |
+| POST   | `/admin/protected-term-lists`                                    | terms admin  | **30/min** | Create an empty list                                     |
+| POST   | `/admin/protected-term-lists/:listId/import`                     | terms admin  | **30/min** | Import terms from a CSV (append or replace)              |
+| POST   | `/admin/protected-term-lists/:listId/retire`                     | terms admin  | **30/min** | Retire a list (soft; it stops screening)                 |
 
 "Prompt admin" means the principal may manage the prompt in the path. On a consumer route that is a global prompt admin for any consumer, or a client admin for its own consumer only (see [Consumer prompts](#consumer-prompts-admin)). On a source route it is a global prompt admin only (see [Source prompts](#source-prompts-admin)). Every other caller gets 403. "In scope" means the caller is admin or the source is in its allowed set. Otherwise the route returns 404, never 403, so the caller can't learn that the source exists. "Any (scoped)" means retrieval is confined to the caller's allowed sources.
 
@@ -458,9 +463,9 @@ A source (a knowledge base) can carry its own generation instructions, such as "
 | `replace`   | floor → knowledge-base block → consumer block → closing                    |
 | source only | persona → floor → native → knowledge-base block → closing                  |
 
-A source prompt applies to an `/ask` only when the request's `sourceIds` deduplicate to exactly one id and the caller may read that source. Naming a source the caller can't see never pulls its instructions.
+A source prompt applies to `/ask`, `/ask/stream` and the MCP ask tool only when the request's `sourceIds` deduplicate to exactly one id and the caller may read that source. Naming a source the caller can't see never pulls its instructions.
 
-All four routes take `:sourceId` (a UUID) in the path and need a **global** prompt admin (`canManagePrompts`). A source is shared across consumers, so a client admin (`canManageOwnPrompt`) is refused: one client must not change another client's answers. The 403 is checked before the path or body is validated and before any read, so a malformed `sourceId` still gets 403 from a caller without the capability. Only then is `sourceId` validated (400). The routes log the source id, row ids and screening rule ids only, never prompt content.
+All four routes take `:sourceId` (a UUID) in the path and need a **global** prompt admin (`canManagePrompts`). A source is shared across consumers, so a client admin (`canManageOwnPrompt`) is refused: one client must not change another client's answers. The 403 is checked before schema validation and before any read, so a malformed `sourceId` still gets 403 from a caller without the capability. Only then is `sourceId` validated (400). The routes log the source id, row ids and screening rule ids only, never prompt content.
 
 | Route                                      | Body                    | Success                        | Errors                                                                                |
 | ------------------------------------------ | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------- |

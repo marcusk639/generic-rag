@@ -83,7 +83,7 @@ export interface AskEventRow {
   questionText: string | null;
   answerText: string | null;
   /**
-   * Consumer-prompt provenance. All three are null when nothing was handed to
+   * Prompt provenance (consumer and source). All four are null when nothing was handed to
    * the generator (empty retrieval, or a request refused or failed before then)
    * and on /search. `consumerPromptId` is null for the native
    * prompt; the composed prompt is reproducible from it plus the prompt

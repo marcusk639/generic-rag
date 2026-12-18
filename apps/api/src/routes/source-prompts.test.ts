@@ -235,7 +235,7 @@ describe("global prompt admin lifecycle", () => {
       const put = await a.inject({
         method: "PUT",
         url: PATH,
-        headers: auth(PROMPT_ADMIN),
+        headers: { ...auth(PROMPT_ADMIN), "if-match": '"old-id"' },
         payload: { content: "Cite the policy section number." },
       });
       expect(put.statusCode).toBe(200);
@@ -252,6 +252,7 @@ describe("global prompt admin lifecycle", () => {
       expect(db.putSourcePrompt.mock.calls[0]![1]).toMatchObject({
         sourceId: SOURCE,
         actor: "ops admin",
+        ifMatch: { kind: "ids", ids: ["old-id"] },
       });
 
       const get = await a.inject({
