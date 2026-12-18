@@ -58,7 +58,9 @@ Create these yourself; the CLI refuses to run without the first two (`preflight`
 
 1. **Resource group** for the environment (`resourceGroup` in the settings file).
 2. **Terraform state account.** One per subscription is enough. It predates the VNet, so it is reached only through
-   leases (`state` target).
+   leases (`state` target). **Dedicate it to this tool:** the hourly sweep removes every IP rule on it that no live
+   lease backs and turns its public access off whenever no lease is open, so anything else that relies on its
+   firewall breaks.
 
    ```bash
    az storage account create -n <sa> -g <state rg> --sku Standard_ZRS --kind StorageV2 \
@@ -75,24 +77,27 @@ Create these yourself; the CLI refuses to run without the first two (`preflight`
 
 3. **Roles for the deployer.** The deploying principal needs:
    - Owner on the resource group, or Contributor plus User Access Administrator (Terraform creates role assignments).
-   - Reader on the state resource group and Storage Blob Data Contributor on the state account.
-   - The CLI's probes read the data plane: Key Vault secret list, ACR repository list and
-     `az storage container list --auth-mode login` on the state account. Without those read roles every `open`
-     waits out its 180 s probe and rolls back. Terraform grants Key Vault Secrets Officer and AcrPush to
-     `deployerPrincipalId` (settings) only. Set it to the identity that runs the deploy, normally the GitHub OIDC
-     service principal's object id. If the first infra run is made by an operator's id and CI uses the OIDC identity,
-     CI cannot read or set secrets or push images. Operators who need data-plane access then need their own
-     assignments, scoped to the resources:
+   - On the state account, all three of: **Storage Account Contributor** (`17d1049b-9a84-46fb-8f53-869881c3d3ab`;
+     opening and closing a `state` lease runs `az storage account update` and `network-rule add`/`remove`),
+     **Tag Contributor** (`4a9ae827-6dc8-4573-8ac7-8239d42aa03f`; the lease is recorded with `az tag update` on the
+     account) and **Storage Blob Data Contributor** (`ba92f5b4-2d11-453d-a403-e96b0029c9fe`; Terraform state and the
+     `state` probe `az storage container list --auth-mode login`). Reader alone cannot open a `state` lease.
 
      ```bash
-     az role assignment create --assignee <operator object id> --role "Key Vault Secrets Officer" \
-       --scope $(az keyvault show -n <kv> --query id -o tsv)
-     az role assignment create --assignee <operator object id> --role AcrPush \
-       --scope $(az acr show -n <acr> --query id -o tsv)
+     SA=$(az storage account show -n <sa> -g <state rg> --query id -o tsv)
+     for role in "Storage Account Contributor" "Tag Contributor" "Storage Blob Data Contributor"; do
+       az role assignment create --assignee <object id> --role "$role" --scope "$SA"
+     done
      ```
 
-     (use `Key Vault Secrets User` for read-only). Sharing one security group id between CI and operators as
-     `deployerPrincipalId` should work, since role assignments accept groups, but it is untested (section 12).
+   - The CLI's probes read the data plane: Key Vault secret list and ACR repository list. Without those roles every
+     `open` waits out its 180 s probe and rolls back. Terraform grants Key Vault Secrets Officer and AcrPush to
+     `deployerPrincipalId` and to every object id in `operatorPrincipalIds` (settings, default `[]`). Set
+     `deployerPrincipalId` to the GitHub OIDC service principal's object id, and list in `operatorPrincipalIds` every
+     person or group who runs the CLI themselves, including whoever runs the first infra phase from a laptop
+     (section 6). An id in neither cannot read or set secrets or push images. A group id should work in either field,
+     since role assignments accept groups, but it is untested (section 12). Grant `Key Vault Secrets User` by hand to
+     someone who only reads secrets.
 
    - An operator who opens `blob` also needs a Blob data role on the originals account.
 
@@ -161,9 +166,11 @@ One JSON file per environment. `infra/azure/environments/example.json` is the co
 - `apiExternal` (default off), `mcpExternal` (default on) and `mcpAllowedOrigins` set exposure. See section 10 for what
   an empty origin list does.
 - `features` switches Application Insights, the Teams bot, Graph, the content scanner and signed download URLs.
+- `deployerPrincipalId` and `operatorPrincipalIds` name who gets Key Vault Secrets Officer and AcrPush (section 2).
 - `env` and `secretEnv`, per service (`shared`, `api`, `mcp`, `worker`, `web`, `teamsBot`), add variables. `env`
   refuses secret-bearing names and any name the deployment already sets; `secretEnv` maps a variable to a Key Vault
-  secret name that you set yourself.
+  secret name that you set yourself. That name must be valid in both Key Vault and Container Apps: 1 to 127 lowercase
+  letters, digits and `-`, starting and ending with a letter or digit.
 
 Keep the file out of git. In CI it is the `AZURE_DEPLOY_SETTINGS` variable of the GitHub Environment (it holds no
 secret values).
@@ -217,9 +224,18 @@ Targets: `keyvault`, `acr`, `postgres`, `blob`, `openai`, `state`. Behaviour, fr
   same cleanup first. Do not rely on manual firewall exceptions.
 - `status` exits 1 on drift (public access on with no live lease), on an invalid or far-future lease tag, and when the
   infra outputs cannot be read (it then reports every target except `state` as unreadable rather than clean).
+  `close-expired` without readable outputs still sweeps and reconciles `state`, then exits 1 naming every target it
+  could not reach.
 
 The deploy CLI opens its own leases and closes them in a `finally`: 120 minutes in the infra phase and 240 in the
-apps phase (`INFRA_LEASE_MINUTES`, `APPS_LEASE_MINUTES`).
+apps phase (`INFRA_LEASE_MINUTES`, `APPS_LEASE_MINUTES`). The workflow's job timeouts (infra 150, apps 300 minutes)
+are longer, so a slow run ends in the CLI's `finally`, not in the runner stopping it.
+
+On SIGINT or SIGTERM (Ctrl-C, a cancelled or timed-out job) both CLIs close every lease the process still holds,
+print `close --lease <id>` for any they could not close, and exit 130 or 143
+(`infra/azure/src/access/open-leases.ts`). A hard kill (SIGKILL, a runner that dies, or a cancellation that escalates
+to SIGKILL before the closes finish) skips that: the lease then stays open until it expires and the hourly sweep
+closes it. A Terraform state lock left by such a kill needs `force-unlock` (section 9).
 
 ### Recipes
 
@@ -270,7 +286,10 @@ public exposure during a lease are unacceptable.
 
 ## 6. First deploy
 
-1. Write the settings file (section 4) and sign in: `az login`, `az account set --subscription <id>`.
+1. Write the settings file (section 4) and sign in: `az login`, `az account set --subscription <id>`. The first
+   infra phase can be run by the workflow (step 5 runs it) or by you. If you run it, your object id (or a group you
+   are in) must be in `operatorPrincipalIds`; otherwise Terraform grants you no Key Vault role and the CLI cannot seed
+   the secrets.
 2. Roll out the infrastructure. This creates every Azure resource, then writes the generated Key Vault secrets
    (`postgres-admin-password`, `parser-secret`, `api-tokens`, the two scope secrets, `auth-secret`) and derives
    `database-url` and `internal-scope-jwt-secrets`:
@@ -282,13 +301,20 @@ public exposure during a lease are unacceptable.
 
    `--plan` plans without applying and writes no secret. On an empty resource group it should list only creates.
 
+   On the first run the Key Vault and your Secrets Officer assignment are created by the same apply, and the
+   assignment may not have propagated when the CLI opens its `keyvault` lease. If that ends in `AccessNotReadyError`,
+   run `--phase infra` again. That is safe: it seeds only the generated secrets that are missing, and the Postgres
+   password is re-versioned as described under secret rotation (section 9).
+
 3. The Container Apps domain now exists. Read it with
    `az containerapp env show -n cae-rag-<name> -g <rg> --query properties.defaultDomain -o tsv`. Register the web
    redirect URI from section 3 and create the bot OAuth connection.
 4. Set the operator secrets inside a `keyvault` lease: `auth-entra-client-secret` always, `ms-client-secret`
    with `features.msGraph`, `microsoft-app-password` with `features.teamsBot`, the two compliance files under strict
    mode, and every Key Vault name you referenced in `settings.secretEnv`. The apps phase stops before changing
-   anything, naming any that are missing (`MissingSecretsError`).
+   anything, naming every secret an app references that is missing (`MissingSecretsError`): operator secrets with the
+   command to set each, and generated or derived ones (`database-url`, `parser-secret`, `api-tokens`, the scope
+   secrets) with a pointer to `--phase infra`, which seeds them.
 5. Run the **Azure deploy** workflow (`.github/workflows/azure-deploy.yml`, `workflow_dispatch`, input
    `environment`). Per GitHub Environment, set the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
    `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOY_SETTINGS`; set the one repo-level variable `AZURE_ENVIRONMENTS` (a JSON array of
@@ -297,7 +323,9 @@ public exposure during a lease are unacceptable.
    - `build`: one image per matrix row, one at a time (`max-parallel: 1`, because `close acr` closes every lease the
      identity holds on the registry), each pushed inside an `acr` lease as `<acr>/<image>:<git sha>`. The scanner image
      (`docker/ollama-scanner/Dockerfile`, about 3.4 GB plus the baked model) is skipped when
-     `features.contentScanner` is off and is slow to push.
+     `features.contentScanner` is off and is slow to push. It bakes `contentScanner.model` from the settings (the
+     `SCAN_MODEL` build argument), so the model the worker asks for (`CONTENT_SCAN_MODEL`) is the one in the image.
+     Each row's `acr` lease is 90 minutes, as is the job timeout.
    - `apps`: `--phase apps --tag <git sha>`, then `status`, which fails on drift.
 
    The apps phase rolls out in stages (sidecars, `rag-migrate`, worker, backends, frontends), waits for each revision
@@ -330,7 +358,9 @@ differs) and leaves Terraform with no changes.
   `openai.deploymentType`. The record format and checks are in
   [AZURE-OPENAI-EMBEDDINGS.md](AZURE-OPENAI-EMBEDDINGS.md#7-client-data).
 - **Content scanner.** Required. Settings validation refuses strict without `features.contentScanner`.
-- **Application Insights.** The ingestion host receives telemetry and is covered by the Microsoft DPA.
+- **Application Insights.** The ingestion host receives telemetry. Whether your data processing agreement with
+  Microsoft covers Application Insights for this data is for you to confirm against your own agreement before turning
+  it on under strict; this runbook does not establish it. If it does not, set `features.appInsights: false`.
 - **What the egress check covers.** At boot, `initMonitoring` (`packages/runtime/src/monitoring.ts`) asserts that the
   configured ingestion host is on `EGRESS_ALLOWED_HOSTS`. The exporter's own HTTP calls do not pass through
   `EgressPolicy`, so the allow-list does not constrain them. Statsbeat is switched off in code
@@ -372,15 +402,21 @@ across one means a point-in-time restore of Postgres (35-day retention), not an 
 (`<name>/infra.tfstate`, `<name>/apps-<stage>.tfstate`). Blob versioning is the state backup. After an interrupted run,
 a stale lock shows as `Error acquiring the state lock`. Unlock inside a `state` lease:
 
-The backend is configured by `-backend-config` pairs built in `backendConfigArgs` (`infra/azure/src/tf.ts`):
-`resource_group_name`, `storage_account_name` and `container_name` from `terraformState`, `use_azuread_auth=true`, and
-`key=<name>/infra.tfstate` or `key=<name>/apps-<stage>.tfstate` (stages: `sidecars`, `migrate`, `worker`, `backends`,
-`frontends`).
+The backend is configured by the `-backend-config` pairs built in `backendConfigArgs` (`infra/azure/src/tf.ts`). Fill
+in `terraformState` and `subscriptionId` from your settings file, and the state key: `<name>/infra.tfstate` for the
+infra root, or `<name>/apps-<stage>.tfstate` for the apps root (stages: `sidecars`, `migrate`, `worker`, `backends`,
+`frontends`):
 
 ```bash
 pnpm azure:access --settings <file> open state
 cd infra/azure/terraform/<infra|apps>
-terraform init <the -backend-config pairs above>
+terraform init \
+  -backend-config=resource_group_name=<terraformState.resourceGroup> \
+  -backend-config=storage_account_name=<terraformState.storageAccount> \
+  -backend-config=container_name=<terraformState.container> \
+  -backend-config=key=<name>/infra.tfstate \
+  -backend-config=subscription_id=<subscriptionId> \
+  -backend-config=use_azuread_auth=true
 terraform force-unlock <lock id>
 pnpm azure:access --settings <file> close state
 ```
@@ -468,8 +504,8 @@ password file) and deletes afterwards, so it cannot be repeated by hand. Then:
   Also list executions: `az containerapp job execution list -n rag-migrate -g <rg> -o table`.
 
 - **Egress refused at boot.** A service names the host it refused. `EGRESS_ALLOWED_HOSTS` is built in
-  `infra/azure/src/egress.ts` (OpenAI, Blob, and the Application Insights hosts); add others with
-  `extraEgressHosts`.
+  `infra/azure/src/egress.ts` (OpenAI, Blob, the Application Insights hosts, and `rag-ollama-scanner` when the content
+  scanner is on); add others with `extraEgressHosts`.
 - **Admin pages fail.** See section 3: the admin-group check needs Graph credentials.
 
 ## 11. Cost
@@ -537,7 +573,17 @@ Assumptions _proven at the first sandbox deploy_ (none has been run against Azur
   job-execution status strings the CLI matches.
 - That the infra apply needs no Blob, OpenAI or Postgres data-plane access (only `state` and `keyvault` leases are open).
 - That console logs land in `AzureDiagnostics` with category `ContainerAppConsoleLogs`.
-- That a shared security group works as `deployerPrincipalId` for CI and operators.
+- That a security group id works in `deployerPrincipalId` or `operatorPrincipalIds`.
+- RBAC propagation of the Key Vault Secrets Officer assignment created in the same apply as the vault, against the
+  CLI's 180 s `keyvault` probe. If the first infra run ends in `AccessNotReadyError`, re-running `--phase infra` is
+  safe (section 6).
+- That leased IP rules on the state account (and the Blob account) match GitHub-hosted runners. Azure Storage
+  firewall IP rules do not apply to requests from Azure services in the same region as the account, and
+  GitHub-hosted runners run in Azure. If a runner shares the state account's region, its leased IP rule never matches
+  and CI fails closed at the `state` probe (`AccessNotReadyError`). Test it with the first CI run. The fallbacks are a
+  self-hosted runner outside Azure, or a state account in a region the runners do not use.
+- That a cancelled or timed-out job's signal reaches the CLI through `pnpm` and `tsx`, and that the runner's grace
+  period before SIGKILL is long enough to close the open leases. Anything left is closed by the hourly sweep.
 - The Application Insights loader (`--import @azure/monitor-opentelemetry/loader`) inside the real images; it could not
   be built locally because of an existing pnpm catalog error in the app Dockerfiles.
 - That the exporter tolerates a blocked OneSettings host (not verified).
