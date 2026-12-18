@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DeploySettingsSchema } from "./settings.js";
 import { exampleSettings } from "./test-fixtures.js";
 
 const dockerfile = readFileSync(
@@ -16,9 +17,13 @@ describe("docker/ollama-scanner/Dockerfile", () => {
     );
   });
 
-  it("bakes the default scan model", () => {
+  it("bakes the settings schema's default scan model", () => {
     const arg = /^ARG SCAN_MODEL=(.+)$/m.exec(dockerfile);
-    expect(arg?.[1]).toBe(exampleSettings().contentScanner.model);
+    const schemaDefault = DeploySettingsSchema.parse({
+      ...exampleSettings(),
+      contentScanner: undefined,
+    }).contentScanner.model;
+    expect(arg?.[1]).toBe(schemaDefault);
   });
 
   it("listens on all interfaces on the scanner port", () => {

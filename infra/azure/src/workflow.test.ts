@@ -2,6 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { APPS_LEASE_MINUTES } from "./deploy-apps.js";
+import { INFRA_LEASE_MINUTES } from "./deploy-infra.js";
+import { DeploySettingsSchema } from "./settings.js";
+import { exampleSettings } from "./test-fixtures.js";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const read = (p: string): string => readFileSync(join(ROOT, p), "utf8");
@@ -15,6 +19,7 @@ type Step = {
 };
 type Job = {
   needs?: string | string[];
+  "timeout-minutes"?: number;
   environment?: string;
   env?: Record<string, string>;
   steps: Step[];
@@ -22,7 +27,12 @@ type Job = {
     "fail-fast"?: boolean;
     matrix: {
       environment?: string;
-      include?: { image: string; dockerfile: string; context: string }[];
+      include?: {
+        image: string;
+        dockerfile: string;
+        context: string;
+        "build-args"?: string;
+      }[];
     };
   };
 };
@@ -147,5 +157,41 @@ describe("azure workflows", () => {
     const r = runs(job);
     expect(r).toContain("close-expired");
     expect(r.indexOf("status")).toBeGreaterThan(r.indexOf("close-expired"));
+  });
+
+  it("gives each job more time than its longest access lease, so leases close before the runner gives up", () => {
+    const t = (j: string) => deploy.jobs[j]!["timeout-minutes"] ?? 0;
+    expect(t("infra")).toBe(150);
+    expect(t("infra")).toBeGreaterThan(INFRA_LEASE_MINUTES);
+    expect(t("apps")).toBe(300);
+    expect(t("apps")).toBeGreaterThan(APPS_LEASE_MINUTES);
+    expect(t("build")).toBe(90);
+  });
+
+  it("opens the registry for the whole multi-GB scanner build (90 minutes)", () => {
+    const open = deploy.jobs.build!.steps.find((s) =>
+      /azure:access .*open acr/.test(s.run ?? ""),
+    );
+    expect(open?.run).toMatch(/--minutes 90$/);
+    expect(deploy.jobs.build!["timeout-minutes"]).toBeGreaterThanOrEqual(90);
+  });
+
+  it("bakes the configured scan model into the scanner image, and passes build args to no other row", () => {
+    const rows = deploy.jobs.build!.strategy!.matrix.include!;
+    const scanner = rows.find((r) => r.image === "rag-ollama-scanner");
+    const schemaDefault = DeploySettingsSchema.parse({
+      ...exampleSettings(),
+      contentScanner: undefined,
+    }).contentScanner.model;
+    expect(scanner?.["build-args"]).toBe(
+      `SCAN_MODEL=\${{ fromJSON(vars.AZURE_DEPLOY_SETTINGS).contentScanner.model || '${schemaDefault}' }}`,
+    );
+    for (const r of rows.filter((r) => r !== scanner)) {
+      expect(r["build-args"], r.image).toBeUndefined();
+    }
+    const push = deploy.jobs.build!.steps.find((s) =>
+      s.uses?.startsWith("docker/build-push"),
+    );
+    expect(push?.with?.["build-args"]).toBe("${{ matrix.build-args }}");
   });
 });

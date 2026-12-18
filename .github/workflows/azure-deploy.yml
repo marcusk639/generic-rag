@@ -25,7 +25,8 @@ permissions:
 jobs:
   infra:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Above the 120-minute infra lease, so the CLI closes it before a timeout.
+    timeout-minutes: 150
     environment: ${{ inputs.environment }}
     env:
       ARM_USE_OIDC: "true"
@@ -53,7 +54,7 @@ jobs:
   build:
     needs: infra
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     environment: ${{ inputs.environment }}
     env:
       ARM_USE_OIDC: "true"
@@ -91,6 +92,8 @@ jobs:
           - image: rag-ollama-scanner
             dockerfile: docker/ollama-scanner/Dockerfile
             context: docker/ollama-scanner
+            # The model baked into the image follows settings (schema default as fallback).
+            build-args: SCAN_MODEL=${{ fromJSON(vars.AZURE_DEPLOY_SETTINGS).contentScanner.model || 'llama3.2:3b' }}
     steps:
       - uses: actions/checkout@v7
         if: env.BUILD_IMAGE == 'true'
@@ -117,7 +120,7 @@ jobs:
 
       - name: Open registry access
         if: env.BUILD_IMAGE == 'true'
-        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" open acr --minutes 30
+        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" open acr --minutes 90
 
       - name: Log in to ACR
         if: env.BUILD_IMAGE == 'true'
@@ -132,6 +135,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
+          build-args: ${{ matrix.build-args }}
           push: true
           tags: ${{ needs.infra.outputs.acr_login_server }}/${{ matrix.image }}:${{ github.sha }}
 
@@ -143,7 +147,8 @@ jobs:
   apps:
     needs: [infra, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Above the 240-minute apps lease, so the CLI closes it before a timeout.
+    timeout-minutes: 300
     environment: ${{ inputs.environment }}
     env:
       ARM_USE_OIDC: "true"
