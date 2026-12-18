@@ -74,8 +74,8 @@ run "the_bot_is_single_tenant_with_the_teams_channel_and_the_api_messages_endpoi
   }
 
   assert {
-    condition     = azurerm_bot_service_azure_bot.this[0].name == "bot-rag-test"
-    error_message = "the bot is named bot-rag-<name>"
+    condition     = azurerm_bot_service_azure_bot.this[0].name == "bot-rag-test-${substr(sha256("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/"), 0, 6)}"
+    error_message = "the bot is named bot-rag-<name>-<uniq> from the resource group id and salt"
   }
 
   assert {
@@ -99,9 +99,32 @@ run "the_bot_is_single_tenant_with_the_teams_channel_and_the_api_messages_endpoi
   }
 
   assert {
-    condition     = length(azurerm_bot_channel_ms_teams.this) == 1
-    error_message = "the Teams channel is enabled"
+    condition     = length(azurerm_bot_channel_ms_teams.this) == 1 && azurerm_bot_channel_ms_teams.this[0].bot_name == azurerm_bot_service_azure_bot.this[0].name
+    error_message = "the Teams channel is enabled on that bot"
   }
+}
+
+run "a_different_name_salt_changes_the_bot_name" {
+  command = plan
+
+  variables {
+    name_salt = "b"
+  }
+
+  assert {
+    condition     = azurerm_bot_service_azure_bot.this[0].name == "bot-rag-test-${substr(sha256("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/b"), 0, 6)}" && azurerm_bot_service_azure_bot.this[0].name != "bot-rag-test-${substr(sha256("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/"), 0, 6)}"
+    error_message = "name_salt changes the globally unique bot name"
+  }
+}
+
+run "an_enabled_bot_without_an_app_id_or_tenant_is_refused" {
+  command = plan
+
+  variables {
+    bot_app_id = ""
+  }
+
+  expect_failures = [azurerm_bot_service_azure_bot.this]
 }
 
 run "no_bot_exists_when_teams_bot_enabled_is_false" {

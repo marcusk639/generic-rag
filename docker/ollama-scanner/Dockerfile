@@ -7,7 +7,9 @@ ARG SCAN_MODEL=llama3.2:3b
 
 # `pkill` is not guaranteed in the base image, so stop the server with `kill $!`.
 RUN ollama serve & \
-    until ollama list >/dev/null 2>&1; do sleep 1; done; \
+    ready=1; \
+    for _ in $(seq 60); do ollama list >/dev/null 2>&1 && ready=0 && break; sleep 1; done; \
+    if [ "$ready" -ne 0 ]; then echo "ollama serve did not become ready" >&2; exit 1; fi; \
     ollama pull "${SCAN_MODEL}"; \
     status=$?; \
     kill $!; \
