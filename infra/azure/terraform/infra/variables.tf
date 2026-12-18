@@ -48,3 +48,71 @@ variable "app_insights_enabled" {
   description = "Create Application Insights behind an Azure Monitor Private Link Scope."
   type        = bool
 }
+
+variable "openai_sku_name" {
+  description = "Azure OpenAI deployment SKU: Standard, DataZoneStandard or GlobalStandard."
+  type        = string
+
+  validation {
+    condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.openai_sku_name)
+    error_message = "openai_sku_name must be Standard, DataZoneStandard or GlobalStandard."
+  }
+}
+
+variable "embedding_capacity_k" {
+  description = "text-embedding-3-large capacity in thousands of tokens per minute."
+  type        = number
+}
+
+variable "generation_enabled" {
+  description = "Create the generation deployment (false for search-only)."
+  type        = bool
+}
+
+variable "generation_model" {
+  description = "Generation model and deployment name; empty when generation is disabled."
+  type        = string
+}
+
+variable "generation_version" {
+  description = "Generation model version; empty when generation is disabled."
+  type        = string
+}
+
+variable "generation_capacity_k" {
+  description = "Generation capacity in thousands of tokens per minute; 0 when disabled."
+  type        = number
+}
+
+variable "postgres_sku_name" {
+  description = "azurerm Flexible Server SKU, for example GP_Standard_D2ds_v5."
+  type        = string
+}
+
+variable "postgres_storage_mb" {
+  description = "Postgres storage in MB."
+  type        = number
+}
+
+variable "postgres_high_availability" {
+  description = "Zone-redundant high availability."
+  type        = bool
+}
+
+variable "postgres_geo_redundant_backup" {
+  description = "Geo-redundant backups."
+  type        = bool
+}
+
+variable "postgres_admin_password_version" {
+  description = "Bump to rotate the write-only administrator password."
+  type        = number
+  default     = 1
+}
+
+variable "postgres_admin_password" {
+  description = "Postgres administrator password; write-only, never stored in state."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+}

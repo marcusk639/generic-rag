@@ -48,6 +48,18 @@ variables {
   address_space         = "10.40.0.0/16"
   deployer_principal_id = "00000000-0000-0000-0000-000000000001"
   app_insights_enabled  = true
+
+  openai_sku_name               = "DataZoneStandard"
+  embedding_capacity_k          = 100
+  generation_enabled            = true
+  generation_model              = "gpt-6-astra"
+  generation_version            = "2026-09-03"
+  generation_capacity_k         = 100
+  postgres_sku_name             = "GP_Standard_D2ds_v5"
+  postgres_storage_mb           = 131072
+  postgres_high_availability    = false
+  postgres_geo_redundant_backup = false
+  postgres_admin_password       = "Aa1-test-password-not-real"
 }
 
 run "the_container_apps_subnet_is_delegated_and_the_endpoint_subnet_allows_private_endpoints" {

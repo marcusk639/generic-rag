@@ -42,3 +42,47 @@ output "app_insights_connection_string" {
   value     = var.app_insights_enabled ? azurerm_application_insights.this[0].connection_string : ""
   sensitive = true
 }
+
+output "openai_endpoint" {
+  value = trimsuffix(azurerm_cognitive_account.openai.endpoint, "/")
+}
+
+output "openai_account_name" {
+  value = azurerm_cognitive_account.openai.name
+}
+
+output "openai_embedding_deployment" {
+  value = azurerm_cognitive_deployment.embedding.name
+}
+
+output "openai_generation_deployment" {
+  value = var.generation_enabled ? azurerm_cognitive_deployment.generation[0].name : ""
+}
+
+output "postgres_fqdn" {
+  value = azurerm_postgresql_flexible_server.this.fqdn
+}
+
+output "postgres_server_name" {
+  value = azurerm_postgresql_flexible_server.this.name
+}
+
+output "postgres_admin_user" {
+  value = azurerm_postgresql_flexible_server.this.administrator_login
+}
+
+output "postgres_database" {
+  value = azurerm_postgresql_flexible_server_database.rag.name
+}
+
+output "blob_account_url" {
+  value = trimsuffix(azurerm_storage_account.this.primary_blob_endpoint, "/")
+}
+
+output "blob_account_name" {
+  value = azurerm_storage_account.this.name
+}
+
+output "blob_container" {
+  value = azurerm_storage_container.originals.name
+}
