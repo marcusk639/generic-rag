@@ -26,4 +26,9 @@ describeTerraform("terraform", () => {
     const { code, output } = runTerraformTests("infra");
     expect(code, output).toBe(0);
   }, 300_000);
+
+  it("apps root terraform tests pass", () => {
+    const { code, output } = runTerraformTests("apps");
+    expect(code, output).toBe(0);
+  }, 300_000);
 });
