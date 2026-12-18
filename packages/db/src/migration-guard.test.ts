@@ -283,7 +283,7 @@ describe("drizzle migration guard — 0026 sensitivity labels", () => {
 
   it("drops, renames and deletes nothing", async () => {
     const text = await sqlText();
-    expect(text).not.toMatch(/\b(DROP|RENAME|TRUNCATE)\b/i);
+    expect(text).not.toMatch(/\b(DROP|RENAME|TRUNCATE|DELETE)\b/i);
     expect(text).not.toMatch(/ALTER COLUMN/i);
   });
 
