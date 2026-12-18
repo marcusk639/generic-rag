@@ -5,7 +5,9 @@ import { exampleOutputs, exampleSettings } from "./test-fixtures.js";
 describe("egressHosts", () => {
   it("includes the Azure OpenAI and blob hosts", () => {
     const hosts = egressHosts(
-      exampleSettings({ features: { appInsights: false } }),
+      exampleSettings({
+        features: { appInsights: false, contentScanner: false },
+      }),
       exampleOutputs({ appInsightsConnectionString: "" }),
     );
     expect(hosts).toEqual([
@@ -21,6 +23,19 @@ describe("egressHosts", () => {
     );
     expect(hosts).toContain("eastus2-3.in.applicationinsights.azure.com");
     expect(hosts).toContain("settings.sdk.monitor.azure.com");
+  });
+
+  it("adds the content scanner app host when the scanner is on", () => {
+    const on = egressHosts(
+      exampleSettings({ features: { contentScanner: true } }),
+      exampleOutputs(),
+    );
+    expect(on).toContain("rag-ollama-scanner");
+    const off = egressHosts(
+      exampleSettings({ features: { contentScanner: false } }),
+      exampleOutputs(),
+    );
+    expect(off).not.toContain("rag-ollama-scanner");
   });
 
   it("appends extraEgressHosts and dedupes", () => {
