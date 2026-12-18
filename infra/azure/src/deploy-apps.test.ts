@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { START } from "../test/access-deps.js";
 import { azFailure } from "../test/fake-az.js";
 import { deployHarness, type DeployHarness } from "../test/fake-tf.js";
 import { targetResource } from "./access/targets.js";
@@ -88,17 +89,34 @@ describe("deployApps", () => {
       "init",
       "apply",
     ]);
+    const migrateInit = h.events.findIndex((e) => e.includes("apps-migrate"));
     const migrateApply = h.events.findIndex(
-      (e) => e.startsWith("tf:apps apply"),
-      h.events.findIndex((e) => e.includes("apps-migrate")),
+      (e, i) => i > migrateInit && e.startsWith("tf:apps apply"),
     );
     const jobStart = h.events.findIndex((e) =>
       e.startsWith("az:containerapp job start"),
     );
     const workerInit = h.events.findIndex((e) => e.includes("apps-worker"));
+    expect(migrateInit).toBeGreaterThan(-1);
+    expect(migrateApply).toBe(migrateInit + 1);
     expect(jobStart).toBeGreaterThan(migrateApply);
     expect(workerInit).toBeGreaterThan(jobStart);
     for (const f of h.files.values()) expect(f.removed).toBe(true);
+  });
+
+  it("names every stage var file *.tfvars.json and opens the leases for 240 minutes", async () => {
+    const h = deployHarness();
+    ready(h);
+    await deployApps(s, h.outputs, TAG, h.deps);
+    const paths = h.tfx.calls
+      .flatMap((c) => c.args)
+      .filter((a) => a.startsWith("-var-file="));
+    expect(paths).toHaveLength(5);
+    for (const p of paths) expect(p.endsWith(".tfvars.json")).toBe(true);
+    const until = new Date(START.getTime() + 240 * 60_000).toISOString();
+    const opens = h.logs.filter((l) => l.includes(" open for "));
+    expect(opens).toHaveLength(3);
+    for (const l of opens) expect(l).toContain(`until ${until}`);
   });
 
   it("applies an empty stage so a disabled app is removed", async () => {

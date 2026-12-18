@@ -39,6 +39,11 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
   if (phase !== "infra" && !values.tag) {
     throw new Error("--tag <git sha> is required unless --phase infra");
   }
+  if (values.tag && !/^[0-9a-f]{7,40}$/.test(values.tag)) {
+    throw new Error(
+      "--tag must be a git SHA (7-40 hex characters), never latest",
+    );
+  }
   if (values.plan && phase !== "infra") {
     throw new Error("--plan only applies to --phase infra");
   }

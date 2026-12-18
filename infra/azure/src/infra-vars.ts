@@ -26,7 +26,10 @@ export function postgresSkuName(p: DeploySettings["postgres"]): string {
 }
 
 /** The non-secret `infra` variables, written as one JSON var file. */
-export function buildInfraVars(s: DeploySettings): Record<string, unknown> {
+export function buildInfraVars(
+  s: DeploySettings,
+  passwordVersion = 1,
+): Record<string, unknown> {
   const g = s.openai.generation;
   return {
     name: s.name,
@@ -49,7 +52,7 @@ export function buildInfraVars(s: DeploySettings): Record<string, unknown> {
     postgres_storage_mb: s.postgres.storageGb * 1024,
     postgres_high_availability: s.postgres.highAvailability,
     postgres_geo_redundant_backup: s.postgres.geoRedundantBackup,
-    postgres_admin_password_version: 1,
+    postgres_admin_password_version: passwordVersion,
   };
 }
 

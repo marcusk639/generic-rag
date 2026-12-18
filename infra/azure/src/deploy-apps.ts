@@ -2,7 +2,7 @@ import { withAccess } from "./access/jit.js";
 import type { AppSpec } from "./app-spec.js";
 import { buildAppSpecs } from "./app-specs/index.js";
 import { buildAppsVars } from "./apps-vars.js";
-import type { DeployDeps } from "./deploy-infra.js";
+import { VAR_FILE_SUFFIX, type DeployDeps } from "./deploy-infra.js";
 import type { InfraOutputs } from "./infra-outputs.js";
 import { requiredOperatorSecrets } from "./secrets.js";
 import type { DeploySettings } from "./settings.js";
@@ -47,6 +47,7 @@ export const STAGES: readonly { name: string; apps: readonly string[] }[] = [
   { name: "frontends", apps: ["rag-web", "rag-teams-bot"] },
 ];
 
+export const APPS_LEASE_MINUTES = 240;
 const POLL_MS = 10_000;
 const REVISION_TIMEOUT_MS = 10 * 60_000;
 const MIGRATION_TIMEOUT_MS = 30 * 60_000;
@@ -161,6 +162,7 @@ async function applyStage(
 ): Promise<void> {
   const vars = await deps.tempFile(
     JSON.stringify(buildAppsVars(specs, o, s.location)),
+    VAR_FILE_SUFFIX,
   );
   try {
     await deps.tf("apps", [
@@ -298,11 +300,19 @@ export async function deployApps(
   deps: DeployDeps,
 ): Promise<void> {
   const specs = buildAppSpecs(s, o, imageTag);
-  await withAccess(["state", "keyvault", "acr"], s, o, deps, async () => {
-    await deps.az(["account", "set", "--subscription", s.subscriptionId]);
-    await checkOperatorSecrets(s, o, deps);
-    await checkImages(o, specs, deps);
-    await applyStages(s, o, specs, deps);
-  });
+  await withAccess(
+    ["state", "keyvault", "acr"],
+    s,
+    o,
+    deps,
+    async () => {
+      await deps.az(["account", "set", "--subscription", s.subscriptionId]);
+      await checkOperatorSecrets(s, o, deps);
+      await checkImages(o, specs, deps);
+      await applyStages(s, o, specs, deps);
+    },
+    // Longer than the worst-case rollout, so the hourly sweep cannot close access mid-apply.
+    { minutes: APPS_LEASE_MINUTES },
+  );
   await smokeCheck(o, specs, deps);
 }

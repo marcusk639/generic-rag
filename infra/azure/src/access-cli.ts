@@ -6,6 +6,7 @@ import {
   type Lease,
   type TargetStatus,
 } from "./access/leases.js";
+
 import { ALL_TARGETS, type AccessTarget } from "./access/targets.js";
 import { readInfraOutputs, type DeployDeps } from "./deploy-infra.js";
 import { createDeployDeps, resolveSettingsPath } from "./deps.js";
@@ -98,19 +99,42 @@ async function outputsFor(
   return readInfraOutputs(s, deps);
 }
 
-/** Like `outputsFor`, but falls back to state-only inspection so a stuck lease can still be closed. */
-async function outputsOrNull(
+/**
+ * Every target's status. Without readable outputs only `state` can be
+ * inspected, so each other target is reported as unreadable (never as clean):
+ * the caller then fails instead of claiming success.
+ */
+async function inspect(
   s: DeploySettings,
   deps: DeployDeps,
-): Promise<InfraOutputs | null> {
+): Promise<TargetStatus[]> {
+  let o: InfraOutputs | null = null;
+  let reason = "";
   try {
-    return await outputsFor(s, deps);
+    o = await outputsFor(s, deps);
   } catch (e) {
+    reason = message(e);
     deps.log(
-      `azure:access: could not read the infra outputs (${message(e)}); inspecting the state target only`,
+      `azure:access: could not read the infra outputs (${reason}); only the state target can be inspected`,
     );
-    return null;
   }
+  const statuses = await accessStatus(s, o, deps);
+  if (o) return statuses;
+  const unknown = { name: "", resourceGroup: "", resourceId: "" };
+  return [
+    ...statuses,
+    ...ALL_TARGETS.filter((target) => target !== "state").map(
+      (target): TargetStatus => ({
+        target,
+        resource: unknown,
+        publicAccess: false,
+        leases: [],
+        invalidTags: [],
+        drift: false,
+        error: `infra outputs unreadable: ${reason}`,
+      }),
+    ),
+  ];
 }
 
 function recipe(o: InfraOutputs, write: Write): void {
@@ -178,8 +202,7 @@ async function close(
   deps: DeployDeps,
   write: Write,
 ): Promise<number> {
-  const o = await outputsOrNull(s, deps);
-  const statuses = await accessStatus(s, o, deps);
+  const statuses = await inspect(s, deps);
   const unreadable = statuses.filter((st) => st.error);
   const all: LiveLease[] = statuses.flatMap((st) => st.leases);
   let chosen: LiveLease[];
@@ -239,9 +262,8 @@ async function status(
   deps: DeployDeps,
   write: Write,
 ): Promise<number> {
-  const o = await outputsOrNull(s, deps);
   let problems = 0;
-  for (const st of await accessStatus(s, o, deps)) {
+  for (const st of await inspect(s, deps)) {
     if (st.error) {
       write(`UNREADABLE ${st.target}: ${st.error}\n`);
       problems++;

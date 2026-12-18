@@ -18,10 +18,29 @@ export interface DeployDeps extends AccessDeps {
   tf: Tf;
   httpStatus: (url: string) => Promise<number>;
   randomBytes: (n: number) => Buffer;
-  /** Writes `content` to a new file with mode 0600. */
+  /** Writes `content` to a new file with mode 0600, its name ending in `suffix`. */
   tempFile: (
     content: string,
+    suffix?: string,
   ) => Promise<{ path: string; remove: () => Promise<void> }>;
+}
+
+/** Terraform reads a var file as JSON only when its name ends in `.json`. */
+export const VAR_FILE_SUFFIX = ".tfvars.json";
+/** Deploy leases outlive the longest rollout; the access cap is 480. */
+export const INFRA_LEASE_MINUTES = 120;
+
+/** Values written during one run; scrubbed from errors before they leave. */
+type Redactions = Set<string>;
+
+function redact(e: unknown, secrets: Redactions): unknown {
+  if (!(e instanceof Error)) return e;
+  let text = e.message;
+  for (const v of secrets) {
+    if (v.length >= 8) text = text.split(v).join("***");
+  }
+  if (text !== e.message) e.message = text;
+  return e;
 }
 
 export { backendConfigArgs } from "./tf.js";
@@ -58,7 +77,44 @@ async function readSecret(
     return out.replace(/\r?\n$/, "");
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    if (/SecretNotFound|not found/i.test(message)) return null;
+    if (message.includes("SecretNotFound")) return null;
+    throw e;
+  }
+}
+
+interface StoredPassword {
+  value: string;
+  version: number;
+}
+
+/** The stored Postgres password and the `pwver` tag Terraform last received it under. */
+async function readPassword(
+  vault: string,
+  deps: DeployDeps,
+): Promise<StoredPassword | null> {
+  try {
+    const out = await deps.az([
+      "keyvault",
+      "secret",
+      "show",
+      "--vault-name",
+      vault,
+      "-n",
+      POSTGRES_PASSWORD_SECRET,
+      "--query",
+      "{value:value,version:tags.pwver}",
+      "-o",
+      "json",
+    ]);
+    const parsed = JSON.parse(out) as { value: string; version?: string };
+    const version = Number(parsed.version);
+    return {
+      value: parsed.value,
+      version: Number.isInteger(version) && version > 0 ? version : 1,
+    };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (message.includes("SecretNotFound")) return null;
     throw e;
   }
 }
@@ -68,6 +124,7 @@ async function writeSecret(
   name: string,
   value: string,
   deps: DeployDeps,
+  tags: string[] = [],
 ): Promise<void> {
   const file = await deps.tempFile(value);
   try {
@@ -83,6 +140,7 @@ async function writeSecret(
       file.path,
       "--encoding",
       "utf-8",
+      ...(tags.length > 0 ? ["--tags", ...tags] : []),
       "-o",
       "none",
     ]);
@@ -150,12 +208,17 @@ async function runInfraRoot(
   s: DeploySettings,
   deps: DeployDeps,
   password: string,
+  version: number,
   planOnly: boolean,
 ): Promise<void> {
-  const vars = await deps.tempFile(JSON.stringify(buildInfraVars(s)));
+  const vars = await deps.tempFile(
+    JSON.stringify(buildInfraVars(s, version)),
+    VAR_FILE_SUFFIX,
+  );
   try {
     const secretVars = await deps.tempFile(
       JSON.stringify(buildInfraSecretVars(password)),
+      VAR_FILE_SUFFIX,
     );
     try {
       await deps.tf("infra", [
@@ -187,9 +250,17 @@ async function runInfraRoot(
 async function seedSecrets(
   o: InfraOutputs,
   password: string,
+  version: number,
+  stored: StoredPassword | null,
   deps: DeployDeps,
 ): Promise<void> {
   const vault = o.keyVaultName;
+  // First: a later failure must not lose the password the server was given.
+  if (!stored || stored.value !== password || stored.version !== version) {
+    await writeSecret(vault, POSTGRES_PASSWORD_SECRET, password, deps, [
+      `pwver=${version}`,
+    ]);
+  }
   const present = new Set(
     lines(
       await deps.az([
@@ -218,13 +289,6 @@ async function seedSecrets(
     const value = generateSecret(name, deps.randomBytes);
     await writeSecret(vault, name, value, deps);
     if (isScope) scope.set(name, value);
-  }
-
-  const stored = present.has(POSTGRES_PASSWORD_SECRET)
-    ? await readSecret(vault, POSTGRES_PASSWORD_SECRET, deps)
-    : null;
-  if (stored !== password) {
-    await writeSecret(vault, POSTGRES_PASSWORD_SECRET, password, deps);
   }
 
   const derived: [string, string][] = [
@@ -257,42 +321,102 @@ async function rollout(
   opts: { planOnly: boolean },
   vault: string | null,
   keyVaultOpen: boolean,
+  secrets: Redactions,
 ): Promise<InfraOutputs | null> {
-  const stored = vault
-    ? await readSecret(vault, POSTGRES_PASSWORD_SECRET, deps)
-    : null;
+  const stored = vault ? await readPassword(vault, deps) : null;
+  // A fresh password always travels with a fresh version, or Terraform would
+  // never send it to a server that already exists.
   const password =
-    stored ?? generateSecret(POSTGRES_PASSWORD_SECRET, deps.randomBytes);
+    stored?.value ?? generateSecret(POSTGRES_PASSWORD_SECRET, deps.randomBytes);
+  const version = stored?.version ?? Math.floor(deps.now().getTime() / 1000);
+  secrets.add(password);
 
-  await runInfraRoot(s, deps, password, opts.planOnly);
+  await runInfraRoot(s, deps, password, version, opts.planOnly);
   if (opts.planOnly) return null;
 
   const outputs = await readOutputs(deps);
-  const seed = () => seedSecrets(outputs, password, deps);
+  if (vault && outputs.keyVaultName !== vault) {
+    throw new Error(
+      `Key Vault ${vault} was opened, but the infra outputs name ${outputs.keyVaultName}`,
+    );
+  }
+  const seed = () => seedSecrets(outputs, password, version, stored, deps);
   if (keyVaultOpen) await seed();
-  else await withAccess(["keyvault"], s, outputs, deps, seed);
+  else {
+    await withAccess(["keyvault"], s, outputs, deps, seed, {
+      minutes: INFRA_LEASE_MINUTES,
+    });
+  }
   return outputs;
+}
+
+const TARGET_NAME_FIELDS = new Set([
+  "acrName",
+  "postgresServerName",
+  "blobAccountName",
+  "openaiAccountName",
+]);
+
+/** Only `keyVaultName` is known before the outputs are read; any other read throws. */
+function vaultOnlyOutputs(keyVaultName: string): InfraOutputs {
+  const known: Record<string, unknown> = { keyVaultName };
+  return new Proxy(known, {
+    get(target, key) {
+      if (typeof key === "string" && key in target) return target[key];
+      // targetResource builds a lookup of every target name before picking one.
+      if (typeof key === "string" && TARGET_NAME_FIELDS.has(key)) {
+        return undefined;
+      }
+      throw new Error(
+        `infra outputs are not available yet (read ${String(key)})`,
+      );
+    },
+  }) as unknown as InfraOutputs;
 }
 
 /**
  * Preflight, then the infra root, then the Key Vault secrets. Returns the
- * outputs (null for `planOnly`). Every access lease is closed on the way out.
+ * outputs (null for `planOnly`). Every access lease is closed on the way out,
+ * and no secret written during the run appears in a thrown error.
  */
 export async function deployInfra(
   s: DeploySettings,
   deps: DeployDeps,
   opts: { planOnly: boolean },
 ): Promise<InfraOutputs | null> {
-  await preflight(s, deps);
-  return withAccess(["state"], s, null, deps, async () => {
-    const vault = await findVault(s, deps);
-    if (!vault) return rollout(s, deps, opts, null, false);
-    // Only the vault name is known before the first read of the outputs.
-    const known = { keyVaultName: vault } as InfraOutputs;
-    return withAccess(["keyvault"], s, known, deps, () =>
-      rollout(s, deps, opts, vault, true),
+  const secrets: Redactions = new Set();
+  const tracked: DeployDeps = {
+    ...deps,
+    tempFile: (content, suffix) => {
+      if (!suffix) secrets.add(content);
+      return deps.tempFile(content, suffix);
+    },
+  };
+  const lease = { minutes: INFRA_LEASE_MINUTES };
+  try {
+    await preflight(s, tracked);
+    return await withAccess(
+      ["state"],
+      s,
+      null,
+      tracked,
+      async () => {
+        const vault = await findVault(s, tracked);
+        if (!vault) return rollout(s, tracked, opts, null, false, secrets);
+        return withAccess(
+          ["keyvault"],
+          s,
+          vaultOnlyOutputs(vault),
+          tracked,
+          () => rollout(s, tracked, opts, vault, true, secrets),
+          lease,
+        );
+      },
+      lease,
     );
-  });
+  } catch (e) {
+    throw redact(e, secrets);
+  }
 }
 
 /** Reads `terraform output` for the infra root inside a state lease that is closed afterwards. */

@@ -12,14 +12,23 @@ describe("deploy CLI", () => {
     expect(
       parseCliArgs(["--settings", "x.json", "--phase", "infra"]).phase,
     ).toBe("infra");
-    expect(parseCliArgs(["--settings", "x.json", "--tag", "abc"]).phase).toBe(
-      "all",
-    );
+    expect(
+      parseCliArgs(["--settings", "x.json", "--tag", "abc1234"]).phase,
+    ).toBe("all");
+  });
+
+  it("rejects a tag that is not a git SHA", () => {
+    expect(() =>
+      parseCliArgs(["--settings", "x.json", "--tag", "latest"]),
+    ).toThrow("git SHA");
+    expect(() =>
+      parseCliArgs(["--settings", "x.json", "--phase", "infra", "--tag", "v1"]),
+    ).toThrow("git SHA");
   });
 
   it("allows --plan only for the infra phase", () => {
     expect(() =>
-      parseCliArgs(["--settings", "x.json", "--tag", "abc", "--plan"]),
+      parseCliArgs(["--settings", "x.json", "--tag", "abc1234", "--plan"]),
     ).toThrow("--plan");
     expect(
       parseCliArgs(["--settings", "x.json", "--phase", "infra", "--plan"]).plan,

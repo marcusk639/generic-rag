@@ -76,6 +76,8 @@ export interface DeployHarness extends Harness {
   files: Map<string, { content: string; mode: number; removed: boolean }>;
   /** Key Vault secrets as the fake vault holds them. */
   secrets: Map<string, string>;
+  /** Tags the fake vault holds per secret. */
+  secretTags: Map<string, Record<string, string>>;
   /** Names `az keyvault list` answers. */
   vaults: { value: string[] };
   /** Status `httpStatus` answers per URL (default 200). */
@@ -93,6 +95,7 @@ export function deployHarness(
   const events: string[] = [];
   const files: DeployHarness["files"] = new Map();
   const secrets: DeployHarness["secrets"] = new Map();
+  const secretTags: DeployHarness["secretTags"] = new Map();
   const vaults = { value: [] as string[] };
   const httpStatuses: DeployHarness["httpStatuses"] = new Map();
   const httpCalls: string[] = [];
@@ -109,12 +112,19 @@ export function deployHarness(
     args.includes("--maxresults") ? "[]" : [...secrets.keys()].join("\n"),
   );
   h.fake.on(["keyvault", "secret", "show"], (args) => {
-    const value = secrets.get(flag(args, "--name") || flag(args, "-n"));
+    const name = flag(args, "--name") || flag(args, "-n");
+    const value = secrets.get(name);
     if (value === undefined) {
       throw azFailure(
         args,
         "(SecretNotFound) A secret with that name was not found",
       );
+    }
+    if (flag(args, "--query").includes("tags.pwver")) {
+      return JSON.stringify({
+        value,
+        version: secretTags.get(name)?.pwver ?? null,
+      });
     }
     return `${value}\n`;
   });
@@ -122,7 +132,16 @@ export function deployHarness(
     const file = files.get(flag(args, "--file"));
     if (!file || file.removed)
       throw new Error("secret file missing or removed");
-    secrets.set(flag(args, "--name"), file.content);
+    const name = flag(args, "--name");
+    secrets.set(name, file.content);
+    const tags: Record<string, string> = {};
+    const at = args.indexOf("--tags");
+    for (const pair of at < 0 ? [] : args.slice(at + 1)) {
+      if (pair.startsWith("-")) break;
+      const eq = pair.indexOf("=");
+      tags[pair.slice(0, eq)] = pair.slice(eq + 1);
+    }
+    secretTags.set(name, tags);
     return "";
   });
   h.fake.on(["containerapp", "show"], (args) => {
@@ -153,8 +172,8 @@ export function deployHarness(
       return httpStatuses.get(url) ?? 200;
     },
     randomBytes: (n) => Buffer.alloc(n, ++byteCount),
-    tempFile: async (content) => {
-      const path = `/fake-tmp/file-${++fileCount}`;
+    tempFile: async (content, suffix = "") => {
+      const path = `/fake-tmp/file-${++fileCount}${suffix}`;
       files.set(path, { content, mode: 0o600, removed: false });
       return {
         path,
@@ -174,6 +193,7 @@ export function deployHarness(
     events,
     files,
     secrets,
+    secretTags,
     vaults,
     httpStatuses,
     httpCalls,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { START } from "../test/access-deps.js";
 import { azFailure } from "../test/fake-az.js";
 import { deployHarness } from "../test/fake-tf.js";
 import { targetResource } from "./access/targets.js";
@@ -22,6 +23,7 @@ function seededVault(
   h.vaults.value = [h.outputs.keyVaultName];
   for (const n of GENERATED_SECRETS) h.secrets.set(n, `keep-${n}`);
   h.secrets.set("postgres-admin-password", password);
+  h.secretTags.set("postgres-admin-password", { pwver: "1700000000" });
   h.secrets.set(
     "database-url",
     databaseUrl("ragadmin", password, h.outputs.postgresFqdn),
@@ -198,6 +200,118 @@ describe("deployInfra", () => {
     expect(verbs).not.toContain("output");
     expect(setNames(h.events)).toEqual([]);
     for (const f of h.files.values()) expect(f.removed).toBe(true);
+  });
+});
+
+/** The two `-var-file=` files of the first infra apply, parsed. */
+function applyVarFiles(h: ReturnType<typeof deployHarness>) {
+  const apply = h.tfx.calls.find((c) => c.args[0] === "apply");
+  const paths = (apply?.args ?? [])
+    .filter((a) => a.startsWith("-var-file="))
+    .map((a) => a.slice("-var-file=".length));
+  return paths.map((p) => ({
+    path: p,
+    json: JSON.parse(h.files.get(p)?.content ?? "{}") as Record<
+      string,
+      unknown
+    >,
+  }));
+}
+
+describe("deployInfra password versioning, redaction and leases", () => {
+  it("names every var file *.tfvars.json so Terraform parses it as JSON", async () => {
+    const h = deployHarness();
+    await deployInfra(s, h.deps, { planOnly: false });
+    const paths = h.tfx.calls
+      .flatMap((c) => c.args)
+      .filter((a) => a.startsWith("-var-file="));
+    expect(paths).toHaveLength(2);
+    for (const p of paths) expect(p.endsWith(".tfvars.json")).toBe(true);
+  });
+
+  it("a re-run with no stored password sends a new version", async () => {
+    const h = deployHarness();
+    h.vaults.value = [h.outputs.keyVaultName];
+    await deployInfra(s, h.deps, { planOnly: false });
+    const [plain] = applyVarFiles(h);
+    expect(plain?.json.postgres_admin_password_version).toBe(
+      Math.floor(START.getTime() / 1000),
+    );
+    expect(h.secretTags.get("postgres-admin-password")).toEqual({
+      pwver: String(Math.floor(START.getTime() / 1000)),
+    });
+  });
+
+  it("a re-run with a stored password reuses its stored version", async () => {
+    const h = deployHarness();
+    seededVault(h);
+    await deployInfra(s, h.deps, { planOnly: false });
+    const [plain] = applyVarFiles(h);
+    expect(plain?.json.postgres_admin_password_version).toBe(1700000000);
+  });
+
+  it("writes the Postgres password before any other secret", async () => {
+    const h = deployHarness();
+    await deployInfra(s, h.deps, { planOnly: false });
+    const sets = h.events.filter((e) => e.startsWith("az:keyvault secret set"));
+    expect(sets[0]).toContain("--name postgres-admin-password");
+    expect(sets[0]).toContain(
+      `--tags pwver=${Math.floor(START.getTime() / 1000)}`,
+    );
+  });
+
+  it("only SecretNotFound means regenerate; any other read error aborts", async () => {
+    const h = deployHarness();
+    seededVault(h);
+    h.fake.on(
+      ["keyvault", "secret", "show"],
+      azFailure(
+        ["keyvault", "secret", "show"],
+        "Forbidden: secret not found for you",
+      ),
+    );
+    await expect(deployInfra(s, h.deps, { planOnly: false })).rejects.toThrow(
+      "Forbidden",
+    );
+    expect(h.tfx.calls).toHaveLength(0);
+  });
+
+  it("scrubs the password from a Terraform error", async () => {
+    const h = deployHarness();
+    h.tfx.on("infra", ["apply"], (args) => {
+      const secretFile = args
+        .filter((a) => a.startsWith("-var-file="))
+        .map((a) => h.files.get(a.slice("-var-file=".length))?.content ?? "")
+        .find((c) => c.includes('"postgres_admin_password":'));
+      const pw = (
+        JSON.parse(secretFile ?? "{}") as { postgres_admin_password: string }
+      ).postgres_admin_password;
+      throw new Error(`Error: 1: {"p":"${pw}"}`);
+    });
+    const err = (await deployInfra(s, h.deps, { planOnly: false }).catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(err.message).toContain("***");
+    expect(err.message).not.toMatch(/Aa1-/);
+  });
+
+  it("opens the deploy leases for 120 minutes", async () => {
+    const h = deployHarness();
+    h.vaults.value = [h.outputs.keyVaultName];
+    await deployInfra(s, h.deps, { planOnly: false });
+    const until = new Date(START.getTime() + 120 * 60_000).toISOString();
+    const opens = h.logs.filter((l) => l.includes(" open for "));
+    expect(opens).toHaveLength(2);
+    for (const l of opens) expect(l).toContain(`until ${until}`);
+  });
+
+  it("fails clearly when the outputs name a different vault than the one opened", async () => {
+    const h = deployHarness();
+    h.vaults.value = ["some-other-vault"];
+    await expect(deployInfra(s, h.deps, { planOnly: false })).rejects.toThrow(
+      "some-other-vault",
+    );
+    expect(h.secrets.size).toBe(0);
   });
 });
 

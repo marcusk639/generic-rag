@@ -185,3 +185,43 @@ describe("access CLI", () => {
     expect(tagsOf(h, "state")).toEqual([]);
   });
 });
+
+describe("access CLI without readable infra outputs", () => {
+  function noOutputs(h: DeployHarness): void {
+    h.tfx.on("infra", ["output", "-json"], new Error("no state yet"));
+  }
+
+  it("status exits 1 and reports every non-state target as unreadable", async () => {
+    const h = deployHarness();
+    noOutputs(h);
+    const { code, out } = await run(h, ["status"]);
+    expect(code).toBe(1);
+    for (const t of ["keyvault", "acr", "postgres", "blob", "openai"]) {
+      expect(out).toContain(`UNREADABLE ${t}: infra outputs unreadable`);
+    }
+  });
+
+  it("close <target> does not claim success", async () => {
+    const h = deployHarness();
+    noOutputs(h);
+    await expect(run(h, ["close", "keyvault"])).rejects.toThrow(
+      "target unreadable",
+    );
+  });
+
+  it("close --all does not claim success", async () => {
+    const h = deployHarness();
+    noOutputs(h);
+    await expect(run(h, ["close", "--all"])).rejects.toThrow(
+      "target unreadable",
+    );
+  });
+
+  it("close --lease for a lease that is not on state says 'target unreadable'", async () => {
+    const h = deployHarness();
+    noOutputs(h);
+    await expect(run(h, ["close", "--lease", "jit-0000dead"])).rejects.toThrow(
+      "target unreadable",
+    );
+  });
+});
