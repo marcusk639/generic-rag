@@ -11,18 +11,30 @@ import { backendConfigArgs } from "./tf.js";
 export class MissingSecretsError extends Error {
   readonly names: string[];
 
-  constructor(vault: string, names: string[]) {
-    super(
-      [
-        `Key Vault ${vault} is missing ${names.length} operator secret(s): ${names.join(", ")}.`,
-        "Open access, then set each one from a file (never on the command line):",
+  /** `operator`: the subset of `names` a person must set; the rest the infra phase seeds. */
+  constructor(vault: string, names: string[], operator: readonly string[]) {
+    const manual = names.filter((n) => operator.includes(n));
+    const seeded = names.filter((n) => !operator.includes(n));
+    const lines = [
+      `Key Vault ${vault} is missing ${names.length} secret(s): ${names.join(", ")}.`,
+    ];
+    if (manual.length > 0) {
+      lines.push(
+        "Operator secrets: open access, then set each one from a file (never on the command line):",
         "  pnpm azure:access --settings <file> open keyvault",
-        ...names.map(
+        ...manual.map(
           (n) =>
             `  az keyvault secret set --vault-name ${vault} --name ${n} --file <path>`,
         ),
-      ].join("\n"),
-    );
+      );
+    }
+    if (seeded.length > 0) {
+      lines.push(
+        `Generated and derived secrets (${seeded.join(", ")}) are seeded by the infra phase; run it first:`,
+        "  pnpm azure:deploy --settings <file> --phase infra",
+      );
+    }
+    super(lines.join("\n"));
     this.name = "MissingSecretsError";
     this.names = names;
   }
@@ -211,9 +223,11 @@ export async function applyStages(
   }
 }
 
-async function checkOperatorSecrets(
+/** Every secret the rollout needs: the operator rows plus every secretRef any spec uses. */
+async function checkSecrets(
   s: DeploySettings,
   o: InfraOutputs,
+  specs: AppSpec[],
   deps: DeployDeps,
 ): Promise<void> {
   const present = new Set(
@@ -231,9 +245,15 @@ async function checkOperatorSecrets(
       ]),
     ),
   );
-  const missing = requiredOperatorSecrets(s).filter((n) => !present.has(n));
-  if (missing.length > 0)
-    throw new MissingSecretsError(o.keyVaultName, missing);
+  const operator = requiredOperatorSecrets(s);
+  const required = new Set([
+    ...operator,
+    ...specs.flatMap((a) => a.secrets.map((x) => x.name)),
+  ]);
+  const missing = [...required].filter((n) => !present.has(n));
+  if (missing.length > 0) {
+    throw new MissingSecretsError(o.keyVaultName, missing, operator);
+  }
 }
 
 async function checkImages(
@@ -289,7 +309,7 @@ async function smokeCheck(
 }
 
 /**
- * Preflight (operator secrets, images), the staged Terraform rollout, then an
+ * Preflight (every referenced secret, images), the staged Terraform rollout, then an
  * HTTP smoke check of every external app. Access leases are closed before the
  * smoke check starts.
  */
@@ -307,7 +327,7 @@ export async function deployApps(
     deps,
     async () => {
       await deps.az(["account", "set", "--subscription", s.subscriptionId]);
-      await checkOperatorSecrets(s, o, deps);
+      await checkSecrets(s, o, specs, deps);
       await checkImages(o, specs, deps);
       await applyStages(s, o, specs, deps);
     },

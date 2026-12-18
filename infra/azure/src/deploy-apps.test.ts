@@ -16,8 +16,16 @@ import { exampleSettings } from "./test-fixtures.js";
 const s = exampleSettings();
 const TAG = "abc123";
 
+/** Every secret the specs reference: generated and derived rows the infra phase seeds. */
+function specSecrets(settings = s): string[] {
+  return buildAppSpecs(settings, deployHarness().outputs, TAG).flatMap((a) =>
+    a.secrets.map((x) => x.name),
+  );
+}
+
 function ready(h: DeployHarness, settings = s): void {
   for (const n of requiredOperatorSecrets(settings)) h.secrets.set(n, "x");
+  for (const n of specSecrets(settings)) h.secrets.set(n, "x");
 }
 
 const applyKeys = (h: DeployHarness): string[] =>
@@ -28,6 +36,10 @@ const applyKeys = (h: DeployHarness): string[] =>
 describe("deployApps", () => {
   it("stops before any apply, naming every missing operator secret", async () => {
     const h = deployHarness();
+    const operator = requiredOperatorSecrets(s);
+    for (const n of specSecrets()) {
+      if (!operator.includes(n)) h.secrets.set(n, "x");
+    }
     h.secrets.set("auth-entra-client-secret", "x");
     const err = await deployApps(s, h.outputs, TAG, h.deps).catch(
       (e: unknown) => e,
@@ -47,6 +59,36 @@ describe("deployApps", () => {
       );
     }
     expect(h.tfx.calls).toHaveLength(0);
+  });
+
+  it("stops before any apply, naming missing generated and derived secrets and pointing at --phase infra", async () => {
+    const h = deployHarness();
+    ready(h);
+    for (const n of ["database-url", "parser-secret", "api-tokens"]) {
+      h.secrets.delete(n);
+    }
+    const err = await deployApps(s, h.outputs, TAG, h.deps).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(MissingSecretsError);
+    expect([...(err as MissingSecretsError).names].sort()).toEqual([
+      "api-tokens",
+      "database-url",
+      "parser-secret",
+    ]);
+    const message = (err as Error).message;
+    expect(message).toContain("--phase infra");
+    expect(message).not.toContain("--name database-url");
+    expect(h.tfx.calls).toHaveLength(0);
+  });
+
+  it("checks every secret any spec references, operator and generated alike", async () => {
+    const h = deployHarness();
+    const err = await deployApps(s, h.outputs, TAG, h.deps).catch(
+      (e: unknown) => e,
+    );
+    const expected = new Set([...requiredOperatorSecrets(s), ...specSecrets()]);
+    expect(new Set((err as MissingSecretsError).names)).toEqual(expected);
   });
 
   it("refuses to roll out when an image tag is missing from the registry", async () => {
