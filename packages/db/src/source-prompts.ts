@@ -3,6 +3,7 @@ import type { Db } from "./client.js";
 import {
   ifMatchSatisfied,
   isActivePromptConflict,
+  promptWriteFailure,
   type ConsumerPromptName,
   type IfMatch,
 } from "./consumer-prompts.js";
@@ -150,7 +151,7 @@ export async function putSourcePrompt(
     if (isActivePromptConflict(err, ACTIVE_CONSTRAINT)) {
       return { status: "conflict" };
     }
-    throw err;
+    throw promptWriteFailure("source_prompts", err);
   }
 }
 
@@ -169,18 +170,22 @@ export async function revokeSourcePrompt(
     ifMatch?: IfMatch;
   },
 ): Promise<RevokeSourcePromptResult> {
-  return db.transaction(async (tx) => {
-    await lockSourcePrompt(tx, input.sourceId, input.promptName);
-    const active = await activeRow(tx, input.sourceId, input.promptName);
-    // Nothing active is 404 whatever the precondition says.
-    if (!active) return { status: "not_found" } as const;
-    if (!ifMatchSatisfied(input.ifMatch, active.id)) {
-      return { status: "precondition_failed", currentId: active.id } as const;
-    }
-    await tx
-      .update(sourcePrompts)
-      .set({ revokedAt: sql`now()`, revokedBy: input.actor })
-      .where(eq(sourcePrompts.id, active.id));
-    return { status: "ok", id: active.id } as const;
-  });
+  try {
+    return await db.transaction(async (tx) => {
+      await lockSourcePrompt(tx, input.sourceId, input.promptName);
+      const active = await activeRow(tx, input.sourceId, input.promptName);
+      // Nothing active is 404 whatever the precondition says.
+      if (!active) return { status: "not_found" } as const;
+      if (!ifMatchSatisfied(input.ifMatch, active.id)) {
+        return { status: "precondition_failed", currentId: active.id } as const;
+      }
+      await tx
+        .update(sourcePrompts)
+        .set({ revokedAt: sql`now()`, revokedBy: input.actor })
+        .where(eq(sourcePrompts.id, active.id));
+      return { status: "ok", id: active.id } as const;
+    });
+  } catch (err) {
+    throw promptWriteFailure("source_prompts", err);
+  }
 }

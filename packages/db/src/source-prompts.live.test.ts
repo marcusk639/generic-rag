@@ -326,4 +326,25 @@ maybe("source_prompts (live Postgres)", () => {
       sql`DELETE FROM audit_log WHERE question_hash = ${`q-${run}`}`,
     );
   });
+
+  it("a non-conflict write failure rejects with an error that carries no prompt content", async () => {
+    const secret = `SECRET-PROMPT-${randomUUID()}`;
+    const err = await putSourcePrompt(
+      db,
+      input(randomUUID(), { content: secret, actor: `actor-${secret}` }),
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    const e = err as Error;
+    expect(e.message).toContain("23503");
+    expect(e.cause).toBeUndefined();
+    for (const form of [e.message, String(e), JSON.stringify(e)]) {
+      expect(form).not.toContain(secret);
+    }
+    expect(JSON.stringify(e, Object.getOwnPropertyNames(e))).not.toContain(
+      secret,
+    );
+  });
 });
