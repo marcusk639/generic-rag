@@ -11,7 +11,16 @@ export interface Harness {
   /** Advance the fake clock. */
   advance: (ms: number) => void;
   /** Resource state the simulated management plane answers with, by resource id. */
-  store: Map<string, { tags: Record<string, string>; publicAccess: string }>;
+  store: Map<
+    string,
+    {
+      tags: Record<string, string>;
+      publicAccess: string;
+      ipRules: string[];
+    }
+  >;
+  /** Names of the Postgres firewall rules the fake server reports. */
+  pgRules: { value: string[] };
   /** Configure the data-plane probe answers. */
   probesFail: { value: boolean };
 }
@@ -27,12 +36,13 @@ export function harness(ip = "203.0.113.7"): Harness {
   const logs: string[] = [];
   const sleeps: number[] = [];
   const probesFail = { value: false };
+  const pgRules = { value: [] as string[] };
   let t = START.getTime();
 
   const entry = (id: string) => {
     let e = store.get(id);
     if (!e) {
-      e = { tags: {}, publicAccess: "Disabled" };
+      e = { tags: {}, publicAccess: "Disabled", ipRules: [] };
       store.set(id, e);
     }
     return e;
@@ -58,11 +68,17 @@ export function harness(ip = "203.0.113.7"): Harness {
   });
   fake.on(["resource", "show"], (args) => {
     const e = entry(flag(args, "--ids"));
+    if (flag(args, "--query").includes("ipRules")) {
+      return JSON.stringify(e.ipRules);
+    }
     return JSON.stringify({
       tags: e.tags,
       publicNetworkAccess: e.publicAccess,
     });
   });
+  fake.on(["postgres", "flexible-server", "firewall-rule", "list"], () =>
+    JSON.stringify(pgRules.value),
+  );
   const probe = (args: readonly string[]) => {
     if (probesFail.value) throw new Error(`probe failed: ${args[0]}`);
     return "[]";
@@ -92,5 +108,6 @@ export function harness(ip = "203.0.113.7"): Harness {
     },
     store,
     probesFail,
+    pgRules,
   };
 }

@@ -1,18 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { AzError } from "../az.js";
 import type { InfraOutputs } from "../infra-outputs.js";
-import { isIPv4 } from "../public-ip.js";
+import { isPublicUnicastIPv4 } from "../public-ip.js";
 import type { DeploySettings } from "../settings.js";
 import {
   encodeLeaseTag,
   isExpired,
   LEASE_TAG_PREFIX,
+  accessStatus,
   leasesOf,
-  listLeases,
   readResourceState,
   type AccessDeps,
   type Lease,
 } from "./leases.js";
+import { ignoringNotFound, reconcileTarget } from "./rules.js";
 import {
   allowIpArgs,
   disableArgs,
@@ -57,13 +57,6 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function isNotFound(e: unknown): boolean {
-  return (
-    e instanceof AzError &&
-    /not\s?found|does not exist|ResourceNotFound/i.test(e.stderr)
-  );
-}
-
 async function waitUntilReady(
   t: AccessTarget,
   r: TargetResource,
@@ -101,7 +94,9 @@ export async function openAccess(
   }
   const r = targetResource(t, s, o);
   const ip = opts.ip ?? (await deps.publicIp());
-  if (!isIPv4(ip)) throw new Error(`Not an IPv4 address: ${ip}`);
+  if (!isPublicUnicastIPv4(ip)) {
+    throw new Error(`Not a public unicast IPv4 address: ${ip}`);
+  }
 
   const openedBy = (
     await deps.az([
@@ -124,8 +119,7 @@ export async function openAccess(
   };
 
   try {
-    await deps.az(enableArgs(t, r));
-    await deps.az(allowIpArgs(t, r, ip, lease.id));
+    // Record the lease first: anything opened after this is findable by close and the sweep.
     const tag = encodeLeaseTag(lease);
     await deps.az([
       "tag",
@@ -138,6 +132,8 @@ export async function openAccess(
       `${tag.name}=${tag.value}`,
       ...QUIET,
     ]);
+    await deps.az(enableArgs(t, r));
+    await deps.az(allowIpArgs(t, r, ip, lease.id));
     await waitUntilReady(t, r, deps);
   } catch (e) {
     // A lease that never became usable must not leave the firewall open.
@@ -154,14 +150,6 @@ export async function openAccess(
     `azure:access: ${t} open for ${ip} until ${lease.expiresAt} (lease ${lease.id})`,
   );
   return lease;
-}
-
-async function ignoringNotFound(run: () => Promise<unknown>): Promise<void> {
-  try {
-    await run();
-  } catch (e) {
-    if (!isNotFound(e)) throw e;
-  }
 }
 
 export async function closeAccess(
@@ -194,6 +182,16 @@ export async function closeAccess(
     );
   }
 
+  // This lease's own tag is still present, so its id is excluded explicitly.
+  const after = await readResourceState(deps.az, lease.resourceId);
+  const stillLeased = leasesOf(lease.target, lease.resourceId, after.tags).some(
+    (other) => other.id !== lease.id && !isExpired(other, now),
+  );
+  if (!stillLeased) {
+    await deps.az(disableArgs(lease.target, r));
+  }
+
+  // The record goes last: any failure above leaves it for `close` or the sweep to retry.
   await deps.az([
     "tag",
     "update",
@@ -205,19 +203,11 @@ export async function closeAccess(
     `${LEASE_TAG_PREFIX}${lease.id}`,
     ...QUIET,
   ]);
-
-  const after = await readResourceState(deps.az, lease.resourceId);
-  const stillLeased = leasesOf(lease.target, lease.resourceId, after.tags).some(
-    (other) => other.id !== lease.id && !isExpired(other, now),
+  deps.log(
+    stillLeased
+      ? `azure:access: ${lease.target} lease ${lease.id} closed; other leases keep access on`
+      : `azure:access: ${lease.target} closed; public access disabled`,
   );
-  if (!stillLeased) {
-    await deps.az(disableArgs(lease.target, r));
-    deps.log(`azure:access: ${lease.target} closed; public access disabled`);
-  } else {
-    deps.log(
-      `azure:access: ${lease.target} lease ${lease.id} closed; other leases keep access on`,
-    );
-  }
 }
 
 export async function withAccess<T>(
@@ -269,29 +259,55 @@ export async function withAccess<T>(
   return result as T;
 }
 
+/**
+ * The hourly sweep: close every expired lease, then restore the closed
+ * baseline on each target (orphaned IP rules removed, public access off when
+ * no live lease remains). Targets are handled independently; failures are
+ * collected and thrown at the end.
+ */
 export async function closeExpired(
   s: DeploySettings,
   o: InfraOutputs | null,
   deps: AccessDeps,
 ): Promise<Lease[]> {
-  const expired = (await listLeases(s, o, deps)).filter((l) => l.expired);
   const closed: Lease[] = [];
-  const failed: Lease[] = [];
-  for (const { expired: _flag, ...lease } of expired) {
+  const failures: string[] = [];
+
+  for (const status of await accessStatus(s, o, deps)) {
+    if (status.error) {
+      failures.push(`could not read ${status.target}: ${status.error}`);
+      continue;
+    }
+    let stuck = false;
+    for (const { expired, ...lease } of status.leases) {
+      if (!expired) continue;
+      try {
+        await closeAccess(lease, s, deps);
+        closed.push(lease);
+      } catch (e) {
+        stuck = true;
+        failures.push(
+          `could not close ${lease.target} lease ${lease.id} (${errorText(e)}); finish with: ${closeCommand(lease)}`,
+        );
+      }
+    }
+    if (stuck) continue;
     try {
-      await closeAccess(lease, s, deps);
-      closed.push(lease);
+      for (const action of await reconcileTarget(
+        status.target,
+        status.resource,
+        deps,
+      )) {
+        deps.log(`azure:access: reconcile: ${action}`);
+      }
     } catch (e) {
-      failed.push(lease);
-      deps.log(
-        `azure:access: FAILED to close expired ${lease.target} lease ${lease.id}: ${errorText(e)}`,
-      );
+      failures.push(`could not reconcile ${status.target}: ${errorText(e)}`);
     }
   }
-  if (failed.length > 0) {
-    throw new Error(
-      `Could not close ${failed.length} expired lease(s). Finish with: ${failed.map(closeCommand).join("; ")}`,
-    );
+
+  for (const failure of failures) deps.log(`azure:access: FAILED ${failure}`);
+  if (failures.length > 0) {
+    throw new Error(`Sweep incomplete: ${failures.join("; ")}`);
   }
   return closed;
 }

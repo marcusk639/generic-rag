@@ -118,7 +118,7 @@ describe("listLeases and accessStatus", () => {
     const h = harness();
     const kvId = targetResource("keyvault", settings, outputs).resourceId;
     const acrId = targetResource("acr", settings, outputs).resourceId;
-    h.store.set(kvId, { tags: {}, publicAccess: "Enabled" });
+    h.store.set(kvId, { tags: {}, publicAccess: "Enabled", ipRules: [] });
     // ACR is open with a live lease.
     const lease = await openAccess("acr", settings, outputs, h.deps, {
       minutes: 30,

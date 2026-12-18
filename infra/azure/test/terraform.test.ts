@@ -21,23 +21,54 @@ it("never declares azurerm_storage_account (its keys and connection strings woul
   expect(sources).not.toMatch(/resource\s+"azurerm_storage_account"/);
 });
 
+/** Every bracket-balanced `ignore_changes = [ ... ]` list in a file (may span lines). */
+function ignoreChangesLists(src: string): string[] {
+  const lists: string[] = [];
+  const re = /ignore_changes\s*=\s*\[/g;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    let depth = 1;
+    let i = re.lastIndex;
+    while (i < src.length && depth > 0) {
+      if (src[i] === "[") depth += 1;
+      if (src[i] === "]") depth -= 1;
+      i += 1;
+    }
+    lists.push(src.slice(re.lastIndex, i - 1));
+  }
+  return lists;
+}
+
 // `terraform test` cannot inspect `lifecycle`, so the rule is asserted on the source.
 it("JIT-managed resources ignore tags and public network access", () => {
-  const ignored = (file: string): string => {
-    const src = readFileSync(join(infraDir, file), "utf8");
-    // The whole `ignore_changes = [ ... ]` line (each list is on one line).
-    return /^\s*ignore_changes\s*=\s*(.*)$/m.exec(src)?.[1] ?? "";
-  };
-  for (const [file, publicProp] of [
-    ["keyvault.tf", "public_network_access_enabled"],
-    ["registry.tf", "public_network_access_enabled"],
-    ["openai.tf", "public_network_access_enabled"],
-    ["postgres.tf", "public_network_access_enabled"],
-    ["storage.tf", "body.properties.publicNetworkAccess"],
+  const word = (list: string, name: string) =>
+    new RegExp(`(^|[\\s,])${name.replace(/\./g, "\\.")}(?=[\\s,]|$)`).test(
+      list,
+    );
+  // [file, public-access attribute, network-rule block (null: firewall rules are separate resources)]
+  for (const [file, publicProp, networkBlock] of [
+    ["keyvault.tf", "public_network_access_enabled", "network_acls"],
+    ["registry.tf", "public_network_access_enabled", "network_rule_set"],
+    ["openai.tf", "public_network_access_enabled", "network_acls"],
+    ["postgres.tf", "public_network_access_enabled", null],
+    [
+      "storage.tf",
+      "body.properties.publicNetworkAccess",
+      "body.properties.networkAcls",
+    ],
   ] as const) {
-    const list = ignored(file);
-    expect(list, `${file} ignores ${publicProp}`).toContain(publicProp);
-    expect(list, `${file} ignores tags`).toMatch(/[[\s,]tags[\],\s]/);
+    const lists = ignoreChangesLists(
+      readFileSync(join(infraDir, file), "utf8"),
+    );
+    const required = [
+      publicProp,
+      "tags",
+      ...(networkBlock ? [networkBlock] : []),
+    ];
+    const ok = lists.some((list) => required.every((n) => word(list, n)));
+    expect(
+      ok,
+      `${file}: some ignore_changes list must include ${required.join(", ")}`,
+    ).toBe(true);
   }
 });
 

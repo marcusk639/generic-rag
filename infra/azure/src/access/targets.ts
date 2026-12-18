@@ -214,6 +214,7 @@ export function allowIpArgs(
   r: TargetResource,
   ip: string,
   leaseId: string,
+  raw = false,
 ): string[] {
   const id = ["--name", r.name, "--resource-group", r.resourceGroup];
   switch (t) {
@@ -224,7 +225,7 @@ export function allowIpArgs(
         "add",
         ...id,
         "--ip-address",
-        `${ip}/32`,
+        raw || ip.includes("/") ? ip : `${ip}/32`,
         ...NOISE,
       ];
     case "acr":
@@ -290,6 +291,7 @@ export function removeIpArgs(
   r: TargetResource,
   ip: string,
   leaseId: string,
+  raw = false,
 ): string[] {
   if (t === "postgres") {
     return [
@@ -307,7 +309,7 @@ export function removeIpArgs(
       ...NOISE,
     ];
   }
-  const add = allowIpArgs(t, r, ip, leaseId);
+  const add = allowIpArgs(t, r, ip, leaseId, raw);
   // Same command shape with `remove` in place of `add`.
   return add.map((word, i) =>
     i > 0 && add[i - 1] === "network-rule" && word === "add" ? "remove" : word,

@@ -1,5 +1,6 @@
 import type { Az } from "../az.js";
 import type { InfraOutputs } from "../infra-outputs.js";
+import { isPublicUnicastIPv4 } from "../public-ip.js";
 import type { DeploySettings } from "../settings.js";
 import {
   ALL_TARGETS,
@@ -26,6 +27,8 @@ export interface AccessDeps {
 }
 
 export const LEASE_TAG_PREFIX = "rag-jit-";
+export const MAX_LEASE_MINUTES = 480;
+const LEASE_ID = /^jit-[0-9a-f]{8}$/;
 
 /** `rag-jit-<lease id>` = `<ip>|<expiresAt epoch seconds>|<openedBy>`. */
 export function encodeLeaseTag(lease: Lease): { name: string; value: string } {
@@ -46,7 +49,14 @@ export function decodeLeaseTag(
   if (!name.startsWith(LEASE_TAG_PREFIX)) return null;
   const [ip, epoch, ...owner] = value.split("|");
   const seconds = Number(epoch);
-  if (!ip || !epoch || !Number.isFinite(seconds) || owner.length === 0) {
+  if (
+    !LEASE_ID.test(name.slice(LEASE_TAG_PREFIX.length)) ||
+    !ip ||
+    !isPublicUnicastIPv4(ip) ||
+    !epoch ||
+    !Number.isFinite(seconds) ||
+    owner.length === 0
+  ) {
     return null;
   }
   return {
@@ -59,8 +69,30 @@ export function decodeLeaseTag(
   };
 }
 
+/**
+ * Not live: past its expiry, or an expiry beyond the 480 minute cap (a
+ * hand-edited tag must not keep public access on forever).
+ */
 export function isExpired(lease: Lease, now: Date): boolean {
-  return Date.parse(lease.expiresAt) <= now.getTime();
+  const expires = Date.parse(lease.expiresAt);
+  return (
+    expires <= now.getTime() ||
+    expires > now.getTime() + MAX_LEASE_MINUTES * 60_000
+  );
+}
+
+/** `rag-jit-*` tags that do not decode to a valid lease (bad id, IP or expiry). */
+export function invalidLeaseTags(
+  target: AccessTarget,
+  tags: Record<string, string>,
+): string[] {
+  return Object.entries(tags)
+    .filter(
+      ([name, value]) =>
+        name.startsWith(LEASE_TAG_PREFIX) &&
+        decodeLeaseTag(target, "", name, value) === null,
+    )
+    .map(([name]) => name);
 }
 
 export interface ResourceState {
@@ -114,41 +146,29 @@ export function inspectableTargets(
   return o ? ALL_TARGETS : ["state"];
 }
 
-export async function listLeases(
-  s: DeploySettings,
-  o: InfraOutputs | null,
-  deps: AccessDeps,
-): Promise<(Lease & { expired: boolean })[]> {
-  const now = deps.now();
-  const perTarget = await Promise.all(
-    inspectableTargets(o).map(async (t) => {
-      const r = targetResource(t, s, o);
-      const state = await readResourceState(deps.az, r.resourceId);
-      return leasesOf(t, r.resourceId, state.tags);
-    }),
-  );
-  return perTarget
-    .flat()
-    .map((lease) => ({ ...lease, expired: isExpired(lease, now) }));
-}
-
 export interface TargetStatus {
   target: AccessTarget;
   resource: TargetResource;
   publicAccess: boolean;
   leases: (Lease & { expired: boolean })[];
-  /** Public access is on but no unexpired lease justifies it. */
+  /** `rag-jit-*` tags that are not a valid lease (treated as not live). */
+  invalidTags: string[];
+  /** Public access is on but no live lease justifies it. */
   drift: boolean;
+  /** Set when this target could not be read; the other fields are then empty. */
+  error?: string;
 }
 
+/** Reads every inspectable target independently; one unreadable resource does not hide the rest. */
 export async function accessStatus(
   s: DeploySettings,
   o: InfraOutputs | null,
   deps: AccessDeps,
 ): Promise<TargetStatus[]> {
   const now = deps.now();
-  return Promise.all(
-    inspectableTargets(o).map(async (t) => {
+  const targets = inspectableTargets(o);
+  const settled = await Promise.allSettled(
+    targets.map(async (t): Promise<TargetStatus> => {
       const resource = targetResource(t, s, o);
       const state = await readResourceState(deps.az, resource.resourceId);
       const leases = leasesOf(t, resource.resourceId, state.tags).map((l) => ({
@@ -160,8 +180,40 @@ export async function accessStatus(
         resource,
         publicAccess: state.publicAccess,
         leases,
+        invalidTags: invalidLeaseTags(t, state.tags),
         drift: state.publicAccess && !leases.some((l) => !l.expired),
       };
     }),
   );
+  return settled.map((result, i) => {
+    if (result.status === "fulfilled") return result.value;
+    const target = targets[i] as AccessTarget;
+    return {
+      target,
+      resource: targetResource(target, s, o),
+      publicAccess: false,
+      leases: [],
+      invalidTags: [],
+      drift: false,
+      error:
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason),
+    };
+  });
+}
+
+/** Leases from every readable target; unreadable targets are logged, not fatal. */
+export async function listLeases(
+  s: DeploySettings,
+  o: InfraOutputs | null,
+  deps: AccessDeps,
+): Promise<(Lease & { expired: boolean })[]> {
+  const status = await accessStatus(s, o, deps);
+  for (const st of status) {
+    if (st.error) {
+      deps.log(`azure:access: could not read ${st.target}: ${st.error}`);
+    }
+  }
+  return status.flatMap((st) => st.leases);
 }
