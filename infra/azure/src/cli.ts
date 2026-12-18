@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { installLeaseSignalHandlers } from "./access/open-leases.js";
 import { deployApps } from "./deploy-apps.js";
 import {
   deployInfra,
@@ -78,6 +79,11 @@ export async function runDeploy(
 }
 
 async function main(): Promise<void> {
+  // A cancelled or timed-out job closes its open leases before exiting.
+  installLeaseSignalHandlers(process, {
+    write: (text) => process.stderr.write(text),
+    exit: (code) => process.exit(code),
+  });
   const args = parseCliArgs(process.argv.slice(2));
   const s = loadSettings(resolveSettingsPath(args.settings));
   await runDeploy(args, s, createDeployDeps(s), process.env.GITHUB_OUTPUT);

@@ -13,6 +13,11 @@ import {
   type Lease,
 } from "./leases.js";
 import {
+  closeCommand,
+  registerOpenLease,
+  unregisterOpenLease,
+} from "./open-leases.js";
+import {
   ignoringNotFound,
   reconcileTarget,
   removeUnbackedRules,
@@ -31,6 +36,7 @@ import {
 
 export type { AccessDeps, Lease } from "./leases.js";
 export { accessStatus, listLeases } from "./leases.js";
+export { closeCommand } from "./open-leases.js";
 export type { AccessTarget } from "./targets.js";
 export { targetResource } from "./targets.js";
 
@@ -50,11 +56,6 @@ export class AccessNotReadyError extends Error {
     this.name = "AccessNotReadyError";
     this.target = target;
   }
-}
-
-/** The exact command that finishes closing a lease by hand. */
-export function closeCommand(lease: Lease): string {
-  return `pnpm azure:access close --lease ${lease.id}`;
 }
 
 function errorText(e: unknown): string {
@@ -136,6 +137,8 @@ export async function openAccess(
       `${tag.name}=${tag.value}`,
       ...QUIET,
     ]);
+    // From here a signal handler can close it (see open-leases.ts).
+    registerOpenLease(lease, () => closeAccess(lease, s, deps));
     if (t === "postgres") {
       // A lease must never re-activate a hand-made rule (0.0.0.0 means all of Azure):
       // remove every firewall rule no live lease backs before public access goes on.
@@ -212,6 +215,7 @@ export async function closeAccess(
     `${LEASE_TAG_PREFIX}${lease.id}`,
     ...QUIET,
   ]);
+  unregisterOpenLease(lease.id);
   deps.log(
     stillLeased
       ? `azure:access: ${lease.target} lease ${lease.id} closed; other leases keep access on`

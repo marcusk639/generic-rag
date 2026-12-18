@@ -7,6 +7,7 @@ import {
   type TargetStatus,
 } from "./access/leases.js";
 
+import { installLeaseSignalHandlers } from "./access/open-leases.js";
 import { ALL_TARGETS, type AccessTarget } from "./access/targets.js";
 import { readInfraOutputs, type DeployDeps } from "./deploy-infra.js";
 import { createDeployDeps, resolveSettingsPath } from "./deps.js";
@@ -316,6 +317,11 @@ export async function runAccess(
 }
 
 async function main(): Promise<void> {
+  // A cancelled or timed-out job closes its open leases before exiting.
+  installLeaseSignalHandlers(process, {
+    write: (text) => process.stderr.write(text),
+    exit: (code) => process.exit(code),
+  });
   const args = parseAccessArgs(process.argv.slice(2));
   const s = loadSettings(resolveSettingsPath(args.settings));
   process.exitCode = await runAccess(args, s, createDeployDeps(s), (text) => {
