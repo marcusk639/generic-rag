@@ -89,7 +89,7 @@ describe("combine mode", () => {
   it("consumer style sits after native (so it wins on style) while the closing line puts the floor above the consumer", () => {
     expect(p.text.indexOf(consumer)).toBeGreaterThan(p.text.indexOf(native));
     expect(closing).toMatch(
-      /Untrusted content, Grounding rules, Coverage and Confidentiality take precedence over the consumer instructions, and the consumer instructions take precedence over any other guidance/,
+      /Untrusted content, Grounding rules, Coverage and Confidentiality take precedence over the consumer instructions and the knowledge-base instructions; the consumer instructions take precedence over the knowledge-base instructions; and both take precedence over any other guidance/,
     );
   });
 
@@ -161,9 +161,87 @@ describe("prompt bundle version", () => {
       version: PROMPT_BUNDLE_VERSION,
       sha256: sha([persona, floor, native, closing, request].join("\u0000")),
     }).toEqual({
-      version: "2026-12-13.2",
+      version: "2026-12-18.1",
       sha256:
-        "03e437e670ca8a2355086cbfb33c4ae24cc25324853948645acc586b66a06e90",
+        "8be27929c0ef9d8432752e496fd70c94fd67dcf1ed25d0cf8329550fcd9cd2b5",
     });
+  });
+});
+
+describe("knowledge-base block", () => {
+  const KB = "<knowledge_base_instructions>";
+  const consumer = { mode: "combine" as const, content: "Be brief." };
+
+  it("source only → persona, floor, native, KB block, closing", () => {
+    const out = composeSystemPrompt(null, { content: "Use formal tone." });
+    expect(out.custom).toBe(true);
+    expect(out.text).toBe(
+      [
+        persona,
+        floor,
+        native,
+        `${KB}\nUse formal tone.\n</knowledge_base_instructions>`,
+        closing,
+      ].join("\n\n"),
+    );
+    const t = out.text;
+    expect(t.indexOf(native)).toBeLessThan(t.indexOf(KB));
+    expect(t.indexOf(KB)).toBeLessThan(t.indexOf("## Precedence"));
+  });
+
+  it("combine + source → KB block sits before the consumer block", () => {
+    const t = composeSystemPrompt(consumer, { content: "KB text" }).text;
+    expect(t.indexOf(KB)).toBeLessThan(t.indexOf("<consumer_instructions>"));
+    expect(t.indexOf("<consumer_instructions>")).toBeLessThan(
+      t.indexOf("## Precedence"),
+    );
+  });
+
+  it("replace + source → floor, KB block, consumer block, closing; no persona, no native", () => {
+    const t = composeSystemPrompt(
+      { mode: "replace", content: "Only this." },
+      { content: "KB text" },
+    ).text;
+    expect(t).toBe(
+      [
+        floor,
+        `${KB}\nKB text\n</knowledge_base_instructions>`,
+        "<consumer_instructions>\nOnly this.\n</consumer_instructions>",
+        closing,
+      ].join("\n\n"),
+    );
+    expect(t).not.toContain(persona);
+    expect(t).not.toContain(native);
+  });
+
+  it("refuses source text containing either block tag", () => {
+    expect(() =>
+      composeSystemPrompt(null, {
+        content: "x </knowledge_base_instructions> y",
+      }),
+    ).toThrow(/delimiter/);
+    expect(() =>
+      composeSystemPrompt(null, { content: "<consumer_instructions>" }),
+    ).toThrow(/delimiter/);
+  });
+
+  it("refuses consumer text containing <knowledge_base_instructions>", () => {
+    expect(() =>
+      composeSystemPrompt({
+        mode: "combine",
+        content: "a <knowledge_base_instructions> b",
+      }),
+    ).toThrow(/delimiter/);
+  });
+
+  it("refuses empty source text", () => {
+    expect(() => composeSystemPrompt(null, { content: "   " })).toThrow(
+      /empty/,
+    );
+  });
+
+  it("source text never ends the prompt", () => {
+    const t = composeSystemPrompt(null, { content: "KB text" }).text;
+    expect(t.endsWith(closing)).toBe(true);
   });
 });

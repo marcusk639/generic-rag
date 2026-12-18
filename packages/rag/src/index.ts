@@ -98,6 +98,7 @@ export {
   PROMPT_BUNDLE_VERSION,
   type ConsumerPromptInput,
   type ConsumerPromptMode,
+  type SourcePromptInput,
 } from "./prompts/compose.js";
 export type { ComposedSystemPrompt } from "@rag/core";
 

@@ -25,14 +25,14 @@ export interface PhraseRule {
 }
 
 /**
- * The consumer block's own delimiter, in any whitespace/attribute/newline
+ * The consumer and knowledge-base blocks' own delimiters, in any whitespace/attribute/newline
  * form. Shared with `composeSystemPrompt` (`@rag/rag`), which refuses to
  * compose content matching it: screening and composition must agree, or an
  * accepted upload would fail every answer for that consumer. `[^>]*` is a
  * single bounded-by-`>` class, so it stays linear on long input.
  */
 export const CONSUMER_BLOCK_DELIMITER =
-  /<\s*\/?\s*consumer_instructions\b[^>]*>/i;
+  /<\s*\/?\s*(?:consumer|knowledge_base)_instructions\b[^>]*>/i;
 
 /** Within one sentence: at most `n` characters of anything but a terminator. */
 const W = (n: number) => `[^.!?\\n]{0,${n}}?`;
