@@ -224,4 +224,25 @@ describe("access CLI without readable infra outputs", () => {
       "target unreadable",
     );
   });
+
+  it("close-expired still sweeps state, then fails naming every unswept target", async () => {
+    const h = deployHarness();
+    seedLease(h, "state", "jit-00000003", "ops@example.com", -60_000);
+    noOutputs(h);
+    const err = await run(h, ["close-expired"]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    const msg = (err as Error).message;
+    expect(msg).toContain("infra outputs unreadable");
+    for (const t of ["keyvault", "acr", "postgres", "blob", "openai"]) {
+      expect(msg).toContain(t);
+    }
+    expect(/not swept: ([^;]*)/.exec(msg)?.[1]).not.toContain("state");
+    expect(tagsOf(h, "state")).toEqual([]);
+    // The expired lease was swept, not merely read: its tag is gone and the
+    // last state update turned public access off.
+    const updates = h.fake
+      .callsTo("storage", "account", "update")
+      .map((c) => c.join(" "));
+    expect(updates.at(-1)).toContain("--public-network-access Disabled");
+  });
 });

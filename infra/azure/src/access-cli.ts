@@ -291,6 +291,47 @@ async function status(
   return problems > 0 ? 1 : 0;
 }
 
+/**
+ * The hourly sweep. The state lease is opened and closed inside
+ * readInfraOutputs, before the sweep reads anything, so the sweep never races
+ * its own lease. Without readable outputs it still sweeps `state`, then fails
+ * naming every target it could not reach.
+ */
+async function sweep(
+  s: DeploySettings,
+  deps: DeployDeps,
+  write: Write,
+): Promise<number> {
+  let o: InfraOutputs | null = null;
+  let reason = "";
+  try {
+    o = await outputsFor(s, deps);
+  } catch (e) {
+    reason = message(e);
+    deps.log(
+      `azure:access: could not read the infra outputs (${reason}); sweeping the state target only`,
+    );
+  }
+  let sweepError: unknown = null;
+  try {
+    const closed = await closeExpired(s, o, deps);
+    write(`Closed ${closed.length} expired lease(s).\n`);
+  } catch (e) {
+    sweepError = e;
+  }
+  if (o) {
+    if (sweepError) throw sweepError;
+    return 0;
+  }
+  const unswept = ALL_TARGETS.filter((t) => t !== "state");
+  throw new Error(
+    [
+      `Sweep incomplete: infra outputs unreadable (${reason}); not swept: ${unswept.join(", ")}`,
+      ...(sweepError ? [message(sweepError)] : []),
+    ].join("; "),
+  );
+}
+
 /** Runs one access command; resolves with the process exit code. */
 export async function runAccess(
   args: AccessArgs,
@@ -305,14 +346,8 @@ export async function runAccess(
       return close(args, s, deps, write);
     case "status":
       return status(s, deps, write);
-    case "close-expired": {
-      // The state lease is opened and closed inside readInfraOutputs, before the
-      // sweep reads anything, so the sweep never races its own lease.
-      const o = await outputsFor(s, deps);
-      const closed = await closeExpired(s, o, deps);
-      write(`Closed ${closed.length} expired lease(s).\n`);
-      return 0;
-    }
+    case "close-expired":
+      return sweep(s, deps, write);
   }
 }
 
