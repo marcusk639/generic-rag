@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { InfraOutputs } from "./infra-outputs.js";
 import { DeploySettingsSchema, type DeploySettings } from "./settings.js";
 
 export type DeepPartial<T> = T extends readonly unknown[]
@@ -29,4 +30,40 @@ export function exampleSettings(
 ): DeploySettings {
   const base: unknown = JSON.parse(readFileSync(examplePath, "utf8"));
   return DeploySettingsSchema.parse(merge(base, overrides));
+}
+
+const RG =
+  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-example";
+
+const exampleOutputsBase: InfraOutputs = {
+  acrLoginServer: "acrragexample.azurecr.io",
+  acrName: "acrragexample",
+  keyVaultName: "kv-rag-example-abc123",
+  keyVaultUri: "https://kv-rag-example-abc123.vault.azure.net/",
+  coreIdentityId: `${RG}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-rag-example-core`,
+  coreIdentityClientId: "00000000-0000-0000-0000-00000000000c",
+  edgeIdentityId: `${RG}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-rag-example-edge`,
+  edgeIdentityClientId: "00000000-0000-0000-0000-00000000000e",
+  containerAppsEnvironmentId: `${RG}/providers/Microsoft.App/managedEnvironments/cae-rag-example`,
+  containerAppsDefaultDomain: "example.eastus2.azurecontainerapps.io",
+  appInsightsConnectionString:
+    "InstrumentationKey=00000000-0000-0000-0000-0000000000aa;IngestionEndpoint=https://eastus2-3.in.applicationinsights.azure.com/;LiveEndpoint=https://eastus2.livediagnostics.monitor.azure.com/",
+  openaiEndpoint: "https://oai-rag-example-abc123.openai.azure.com",
+  openaiAccountName: "oai-rag-example-abc123",
+  openaiEmbeddingDeployment: "text-embedding-3-large",
+  openaiGenerationDeployment: "gpt-6-astra",
+  postgresFqdn: "psql-rag-example-abc123.postgres.database.azure.com",
+  postgresServerName: "psql-rag-example-abc123",
+  postgresAdminUser: "ragadmin",
+  postgresDatabase: "rag",
+  blobAccountUrl: "https://stragexampleabcdef12.blob.core.windows.net",
+  blobAccountName: "stragexampleabcdef12",
+  blobContainer: "originals",
+};
+
+/** Realistic `InfraOutputs` (Application Insights and generation on). */
+export function exampleOutputs(
+  overrides: Partial<InfraOutputs> = {},
+): InfraOutputs {
+  return { ...exampleOutputsBase, ...overrides };
 }
