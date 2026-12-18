@@ -1,9 +1,5 @@
-import { createHash } from "node:crypto";
 import {
   PROMPT_SCREENER_VERSION,
-  screenConsumerPrompt,
-  type ContentScreen,
-  type PromptFinding,
   type PromptScreeningReport,
   type SensitivePatternSetName,
 } from "@rag/core";
@@ -23,6 +19,7 @@ import {
   type ConsumerPromptMode,
 } from "@rag/rag";
 import type { ServiceDeps } from "./deps.js";
+import { ruleIds, screenPromptUpload, sha256 } from "./prompt-upload-screen.js";
 
 /**
  * Per-consumer generation prompts: admin operations (screen, store, revoke)
@@ -108,47 +105,6 @@ export interface ConsumerPromptView {
   promptBundleVersion: string;
 }
 
-export type ScreenedUpload =
-  | { ok: true; content: string; report: PromptScreeningReport }
-  | { ok: false; report: PromptScreeningReport };
-
-async function screen(
-  upload: ConsumerPromptUpload,
-  patternSets: readonly SensitivePatternSetName[],
-  contentScreen?: ContentScreen,
-): Promise<ScreenedUpload> {
-  const { content, report } = screenConsumerPrompt(upload.content, {
-    patternSets,
-  });
-  // The generation pre-flight hard-blocks any protected term or identifier
-  // in the composed system prompt, so a prompt that carries one must be
-  // refused here, at upload, rather than stored and then failing every answer
-  // for this consumer. Spans only; the screen never returns matched text. A
-  // hit without a character span (`screen-failed`) covers the whole prompt.
-  const hits = contentScreen ? await contentScreen.screen(content) : [];
-  const clientFindings: PromptFinding[] = hits.map((h) => {
-    const m = /^chars:(\d+)-(\d+)$/.exec(h.locator);
-    return {
-      ruleId: `client-screen.${h.category}`,
-      category: "sensitive-data",
-      span: m
-        ? { start: Number(m[1]), end: Number(m[2]) }
-        : { start: 0, end: content.length },
-    };
-  });
-  const merged: PromptScreeningReport =
-    clientFindings.length === 0
-      ? report
-      : {
-          ...report,
-          ok: false,
-          findings: [...report.findings, ...clientFindings],
-        };
-  return merged.ok
-    ? { ok: true, content, report: merged }
-    : { ok: false, report: merged };
-}
-
 function view(
   consumerId: string,
   mode: ConsumerPromptMode,
@@ -182,14 +138,6 @@ function composes(mode: ConsumerPromptMode, content: string): boolean {
   }
 }
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-function ruleIds(report: PromptScreeningReport): string[] {
-  return [...new Set(report.findings.map((f) => f.ruleId))];
-}
-
 /** The active prompt, or `null`. */
 export async function getConsumerPrompt(
   deps: Pick<ServiceDeps, "db">,
@@ -221,7 +169,11 @@ export async function previewConsumerPrompt(
   upload: ConsumerPromptUpload,
   patternSets: readonly SensitivePatternSetName[],
 ): Promise<PreviewResult> {
-  const screened = await screen(upload, patternSets, deps.contentScreen);
+  const screened = await screenPromptUpload(
+    upload.content,
+    patternSets,
+    deps.contentScreen,
+  );
   if (!screened.ok) {
     deps.logger.info(
       {
@@ -263,7 +215,11 @@ export async function putConsumerPrompt(
   patternSets: readonly SensitivePatternSetName[],
 ): Promise<PutResult> {
   const { consumerId, upload, actor, ifMatch } = input;
-  const screened = await screen(upload, patternSets, deps.contentScreen);
+  const screened = await screenPromptUpload(
+    upload.content,
+    patternSets,
+    deps.contentScreen,
+  );
   if (screened.ok && !composes(upload.mode, screened.content)) {
     // Unreachable while screening and composition share the delimiter rule;
     // kept so a future divergence rejects the upload instead of storing a
