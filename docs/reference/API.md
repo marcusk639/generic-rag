@@ -19,7 +19,7 @@ code:
 
 # HTTP API reference
 
-The `@rag/api` server (Fastify, default port 3000) exposes 18 routes: two unauthenticated probes, source management, document fetch and download, retrieval (`/search`), grounded answers (`/ask`, `/ask/stream`), answer feedback, and the admin API for per-consumer generation prompts. Every route except `/health` and `/ready` needs `Authorization: Bearer <credential>`. A global rate limit of 60 requests per minute applies per credential, with tighter per-route limits on `/ask`, `/ask/stream`, sync and purge. Every error uses the envelope `{ "error": { "code", "message" } }`.
+The `@rag/api` server (Fastify, default port 3000) exposes 44 routes: two unauthenticated probes, source management, document fetch and download, retrieval (`/search`), grounded answers (`/ask`, `/ask/stream`), answer feedback, the admin API for per-consumer and per-source generation prompts, access groups, sensitivity labels and protected-term lists. Every route except `/health` and `/ready` needs `Authorization: Bearer <credential>`. A global rate limit of 60 requests per minute applies per credential, with tighter per-route limits on `/ask`, `/ask/stream`, sync and purge. Every error uses the envelope `{ "error": { "code", "message" } }`.
 
 Each route is a thin adapter over `@rag/services`. The MCP server calls the same service functions; see [MCP.md](./MCP.md). How to run the server is in the root [`AGENTS.md`](../../AGENTS.md) (`pnpm dev:api`).
 
@@ -45,6 +45,10 @@ Each route is a thin adapter over `@rag/services`. The MCP server calls the same
 | PUT    | `/admin/consumers/:consumerId/prompts/generation-system`         | prompt admin | **20/min** | Screen and store (or replace) it                         |
 | POST   | `/admin/consumers/:consumerId/prompts/generation-system/preview` | prompt admin | **20/min** | Screen and compose without saving                        |
 | DELETE | `/admin/consumers/:consumerId/prompts/generation-system`         | prompt admin | **20/min** | Revoke it; the consumer falls back to native             |
+| GET    | `/admin/sources/:sourceId/prompts/generation-system`             | prompt admin | 60/min     | Read a source's active generation prompt                 |
+| PUT    | `/admin/sources/:sourceId/prompts/generation-system`             | prompt admin | **20/min** | Screen and store (or replace) it                         |
+| POST   | `/admin/sources/:sourceId/prompts/generation-system/preview`     | prompt admin | **20/min** | Screen and compose without saving                        |
+| DELETE | `/admin/sources/:sourceId/prompts/generation-system`             | prompt admin | **20/min** | Revoke it; the source adds no instructions               |
 | GET    | `/admin/access-groups`                                           | admin only   | 60/min     | List access groups with active member and source counts  |
 | POST   | `/admin/access-groups`                                           | admin only   | **30/min** | Create an access group                                   |
 | GET    | `/admin/access-groups/:groupId`                                  | admin only   | 60/min     | Get one access group                                     |
@@ -63,7 +67,7 @@ Each route is a thin adapter over `@rag/services`. The MCP server calls the same
 | POST   | `/admin/label-policy`                                            | label admin  | **30/min** | Append a policy version                                  |
 | PUT    | `/admin/sources/:sourceId/label`                                 | label admin  | **30/min** | Set a source's declared label and label source           |
 
-"Prompt admin" means the principal may manage the prompt of the `:consumerId` in the path: a global prompt admin for any consumer, a client admin for its own consumer only (see [Consumer prompts](#consumer-prompts-admin)); every other caller gets 403. "In scope" means the caller is admin or the source is in its allowed set. Otherwise the route returns 404, never 403, so the caller can't learn that the source exists. "Any (scoped)" means retrieval is confined to the caller's allowed sources.
+"Prompt admin" means the principal may manage the prompt in the path. On a consumer route that is a global prompt admin for any consumer, or a client admin for its own consumer only (see [Consumer prompts](#consumer-prompts-admin)). On a source route it is a global prompt admin only (see [Source prompts](#source-prompts-admin)). Every other caller gets 403. "In scope" means the caller is admin or the source is in its allowed set. Otherwise the route returns 404, never 403, so the caller can't learn that the source exists. "Any (scoped)" means retrieval is confined to the caller's allowed sources.
 
 ## Conventions
 
@@ -434,7 +438,7 @@ Response **200**, with header `ETag: "<prompt id>"`:
   "createdAt": "2026-10-26T12:00:00.000Z",
   "composedSystemPrompt": "You are the knowledge-base assistant … <consumer_instructions>\nAnswer in a friendly tone and use British spelling.\n</consumer_instructions>\n\n## Precedence\n…",
   "composedSystemPromptSha256": "<hex>",
-  "promptBundleVersion": "2026-10-26.1"
+  "promptBundleVersion": "2026-12-18.1"
 }
 ```
 
@@ -442,7 +446,32 @@ Response **200**, with header `ETag: "<prompt id>"`:
 
 **GET** returns the same shape for the active prompt (with its ETag), or 404 `NOT_FOUND`. **POST …/preview** screens and composes the body without saving (`id`, `createdBy` and `createdAt` are null), returning 200 or 422. **DELETE** revokes the active prompt and returns 204, or 404 when there is none; the consumer's next request uses the native prompt.
 
-`/ask` resolves the consumer's prompt once per request, before retrieval. A database error fails the request rather than falling back to the native prompt. The audit row records `consumer_id`, `consumer_prompt_id` and `system_prompt_sha256` (null when no model was called); none of them appear in the `/ask` response or the stream's `done` event.
+`/ask` resolves the consumer's prompt once per request, before retrieval. A database error fails the request rather than falling back to the native prompt. The audit row records `consumer_id`, `consumer_prompt_id`, `source_prompt_id` and `system_prompt_sha256` (null when no model was called); none of them appear in the `/ask` response or the stream's `done` event. A composed prompt is reproducible from `PROMPT_BUNDLE_VERSION` + `consumer_prompt_id` + `source_prompt_id`.
+
+### Source prompts (admin)
+
+A source (a knowledge base) can carry its own generation instructions, such as "cite the policy section number". They add to the prompt and never replace it, so there is no `mode`. The text goes in a `<knowledge_base_instructions>` block placed before the consumer block, which means the consumer wins on style. The closing line states that the safety floor outranks the consumer text, which outranks the knowledge-base text, which outranks the native guidance. Like a consumer prompt, a source prompt is not an access control.
+
+| Composition | Order                                                                      |
+| ----------- | -------------------------------------------------------------------------- |
+| `combine`   | persona → floor → native → knowledge-base block → consumer block → closing |
+| `replace`   | floor → knowledge-base block → consumer block → closing                    |
+| source only | persona → floor → native → knowledge-base block → closing                  |
+
+A source prompt applies to an `/ask` only when the request's `sourceIds` deduplicate to exactly one id and the caller may read that source. Naming a source the caller can't see never pulls its instructions.
+
+All four routes take `:sourceId` (a UUID) in the path and need a **global** prompt admin (`canManagePrompts`). A source is shared across consumers, so a client admin (`canManageOwnPrompt`) is refused: one client must not change another client's answers. The 403 is checked before the path or body is validated and before any read, so a malformed `sourceId` still gets 403 from a caller without the capability. Only then is `sourceId` validated (400). The routes log the source id, row ids and screening rule ids only, never prompt content.
+
+| Route                                      | Body                    | Success                        | Errors                                                                                |
+| ------------------------------------------ | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------- |
+| `GET …/prompts/generation-system`          |                         | 200 view with `ETag: "<id>"`   | 404 `SOURCE_NOT_FOUND` (unknown source); 404 `NOT_FOUND` (no active source prompt)    |
+| `PUT …/prompts/generation-system`          | `{ "content": string }` | 200 view with `ETag: "<id>"`   | 400 (unknown keys such as `mode` are rejected); 404 `SOURCE_NOT_FOUND`; 412; 422; 409 |
+| `POST …/prompts/generation-system/preview` | `{ "content": string }` | 200 view (`id` is null)        | 404 `SOURCE_NOT_FOUND`; 422                                                           |
+| `DELETE …/prompts/generation-system`       |                         | 200 `{ "id": "<revoked id>" }` | 404 `NOT_FOUND` (nothing active); 412                                                 |
+
+Screening, canonicalization, the 8,000 code point limit, `If-Match` compare-and-swap and the 422 `PROMPT_REJECTED` envelope are the same as for consumer prompts, with `source prompt rejected by screening` as the message. The view has the consumer shape without `mode` and with `sourceId` in place of `consumerId`; its `composedSystemPrompt` is the source-only composition, which shows what this knowledge base adds.
+
+`/ask` resolves the source's prompt once per request, before retrieval, together with the consumer's. A database error fails the request rather than falling back to a prompt without the source's instructions. See the note under [Consumer prompts](#consumer-prompts-admin) for the audit columns and reproducibility.
 
 ### Access groups (admin)
 
