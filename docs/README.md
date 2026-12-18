@@ -36,6 +36,7 @@ repeating it.
 | Add or configure a connector                    | [reference/CONNECTORS.md](reference/CONNECTORS.md)                                                           |
 | Run generation without sending data to a vendor | [operations/LOCAL-GENERATION.md](operations/LOCAL-GENERATION.md)                                             |
 | Embed with Azure OpenAI                         | [operations/AZURE-OPENAI-EMBEDDINGS.md](operations/AZURE-OPENAI-EMBEDDINGS.md)                               |
+| Deploy to Azure                                 | [operations/AZURE-DEPLOYMENT.md](operations/AZURE-DEPLOYMENT.md)                                             |
 | Measure retrieval or answer quality             | [evaluation/EVALUATION.md](evaluation/EVALUATION.md)                                                         |
 
 ## All live docs
@@ -65,10 +66,11 @@ repeating it.
 
 ### Operations
 
-| Doc                                                                 | Answers                                                                                                       |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| [LOCAL-GENERATION.md](operations/LOCAL-GENERATION.md)               | Running answer generation on a self-hosted, OpenAI-compatible model.                                          |
-| [AZURE-OPENAI-EMBEDDINGS.md](operations/AZURE-OPENAI-EMBEDDINGS.md) | Setting up Azure OpenAI embeddings: Azure resource, env, eval, corpus switch, strict approval record, errors. |
+| Doc                                                                 | Answers                                                                                                        |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [LOCAL-GENERATION.md](operations/LOCAL-GENERATION.md)               | Running answer generation on a self-hosted, OpenAI-compatible model.                                           |
+| [AZURE-OPENAI-EMBEDDINGS.md](operations/AZURE-OPENAI-EMBEDDINGS.md) | Setting up Azure OpenAI embeddings: Azure resource, env, eval, corpus switch, strict approval record, errors.  |
+| [AZURE-DEPLOYMENT.md](operations/AZURE-DEPLOYMENT.md)               | Deploying to Azure: prerequisites, private access leases, first deploy, strict mode, rollback, rotation, cost. |
 
 ### Evaluation
 

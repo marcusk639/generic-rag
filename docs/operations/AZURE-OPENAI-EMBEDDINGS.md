@@ -147,7 +147,8 @@ count as unset. For client data on compose, see the checklist in section 7.
 
 **On another container platform:** set the same variables on the api, mcp and worker services. Keep
 `AZURE_OPENAI_API_KEY` and any `GENERATION_API_KEY` as secrets. With `AZURE_OPENAI_AUTH=managed-identity`, assign the
-identity to all three services and grant it the role above.
+identity to all three services and grant it the role above. On Azure Container Apps, the deploy CLI sets all of this; see
+[AZURE-DEPLOYMENT.md](AZURE-DEPLOYMENT.md).
 
 ## 4. Smoke check
 

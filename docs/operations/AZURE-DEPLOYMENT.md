@@ -1,0 +1,510 @@
+---
+title: Azure deployment runbook
+status: current
+last_verified: 2026-12-18
+answers: How to deploy rag-system to Azure (Container Apps, Flexible Server, Azure OpenAI, Terraform), reach its private resources, roll out, roll back, rotate secrets, move a corpus in, and what it costs.
+read_when: Standing up, changing, debugging or tearing down an Azure environment, or opening private access to one.
+code:
+  [
+    infra/azure/src/cli.ts,
+    infra/azure/src/access-cli.ts,
+    infra/azure/src/app-specs/index.ts,
+    infra/azure/terraform/infra/main.tf,
+  ]
+---
+
+# Azure deployment
+
+This runbook deploys the repo's seven services to one Azure resource group per environment. Settings, flags, secret
+names and app rules live in code; this page says what to do with them and links to the code instead of restating it.
+Azure OpenAI setup, the strict approval record and the corpus re-embed are in
+[AZURE-OPENAI-EMBEDDINGS.md](AZURE-OPENAI-EMBEDDINGS.md). The decision record is
+[D-38](../architecture/DECISIONS.md#d-38-azure-reference-deployment-container-apps-flexible-server-terraform-private-endpoints).
+
+**Not yet proven against a real subscription.** The code and its tests are done, but no environment has been
+deployed from it. Items marked _proven at the first sandbox deploy_ are assumptions until then (list at the end of
+section 12). Do the first deploy in a throwaway resource group.
+
+## 1. What gets deployed
+
+One resource group per environment (D-05), created by you. Terraform has two roots, `infra/azure/terraform/infra`
+(network, identities, Key Vault, ACR, Postgres, Azure OpenAI, Blob, monitoring, the Container Apps environment, the
+bot) and `infra/azure/terraform/apps` (the Container Apps and the migrate job). The deploy CLI
+(`infra/azure/src/cli.ts`) runs them in order and writes the Key Vault secrets between them.
+
+| Container App        | Image                | Ingress                                       | Replicas | Size             | Role                                               |
+| -------------------- | -------------------- | --------------------------------------------- | -------- | ---------------- | -------------------------------------------------- |
+| `rag-parser`         | `rag-parser`         | internal                                      | 1 to 2   | 2 vCPU / 4 GiB   | Python document parser                             |
+| `rag-api`            | `rag-api`            | internal (external if `apiExternal`)          | 1 to 3   | 1 vCPU / 2 GiB   | HTTP API                                           |
+| `rag-mcp`            | `rag-mcp`            | external (internal if `mcpExternal` is false) | 1        | 1 vCPU / 2 GiB   | MCP server over HTTP                               |
+| `rag-worker`         | `rag-worker`         | none                                          | 1        | 1 vCPU / 2 GiB   | Ingestion jobs (pg-boss)                           |
+| `rag-web`            | `rag-web`            | external                                      | 1 to 3   | 0.5 vCPU / 1 GiB | Next.js UI and BFF                                 |
+| `rag-teams-bot`      | `rag-teams-bot`      | external                                      | 1        | 0.5 vCPU / 1 GiB | Teams bot (`features.teamsBot`)                    |
+| `rag-ollama-scanner` | `rag-ollama-scanner` | internal                                      | 1        | 4 vCPU / 8 GiB   | Layer 1.5 content scan (`features.contentScanner`) |
+| `rag-migrate` (job)  | `rag-worker`         | none                                          | manual   | 0.5 vCPU / 1 GiB | Runs migrations before the worker rolls out        |
+
+The table mirrors `buildCoreSpecs` and `buildEdgeSpecs` in `infra/azure/src/app-specs/`; those files win.
+
+Around them: Azure Container Registry (Premium), Key Vault (RBAC), Postgres Flexible Server 16 (pgvector), one Azure
+OpenAI account (embedding deployment, plus a generation deployment when `openai.generation` is set), a Blob account
+with an `originals` container, Log Analytics, optional Application Insights, a VNet with private endpoints, and the
+Azure Bot. Images are built on the GitHub runner and pushed to ACR inside a just-in-time lease. The identities,
+secret catalogue and rollout stages are in `infra/azure/src/secrets.ts` and `infra/azure/src/deploy-apps.ts`
+(`STAGES`).
+
+## 2. Prerequisites
+
+Create these yourself; the CLI refuses to run without the first two (`preflight` in `infra/azure/src/deploy-infra.ts`).
+
+1. **Resource group** for the environment (`resourceGroup` in the settings file).
+2. **Terraform state account.** One per subscription is enough. It predates the VNet, so it is reached only through
+   leases (`state` target).
+
+   ```bash
+   az storage account create -n <sa> -g <state rg> --sku Standard_ZRS --kind StorageV2 \
+     --min-tls-version TLS1_2 --allow-blob-public-access false --allow-shared-key-access false \
+     --public-network-access Disabled
+   az storage account blob-service-properties update --account-name <sa> -g <state rg> \
+     --enable-versioning true --enable-delete-retention true --delete-retention-days 30
+   ```
+
+   Create the `tfstate` container (the name in `terraformState.container`) during a lease:
+   `pnpm azure:access --settings <file> open state`, then
+   `az storage container create --account-name <sa> --name tfstate --auth-mode login`, then
+   `pnpm azure:access --settings <file> close state`.
+
+3. **Roles for the deployer.** The deploying principal needs:
+   - Owner on the resource group, or Contributor plus User Access Administrator (Terraform creates role assignments).
+   - Reader on the state resource group and Storage Blob Data Contributor on the state account.
+   - The CLI's probes read the data plane: Key Vault secret list, ACR repository list and
+     `az storage container list --auth-mode login` on the state account. Without those read roles every `open`
+     waits out its 180 s probe and rolls back. Terraform grants Key Vault Secrets Officer and AcrPush to
+     `deployerPrincipalId` (settings), so set that to the principal that deploys. A security group's object id also
+     works as a role-assignment principal, which lets the GitHub identity and the operators share one id.
+   - An operator who opens `blob` also needs a Blob data role on the originals account.
+
+   The same roles go to the GitHub OIDC identity (section 3).
+
+4. **Resource providers** registered on the subscription: `Microsoft.App`, `Microsoft.CognitiveServices`,
+   `Microsoft.DBforPostgreSQL`, `Microsoft.BotService`, `Microsoft.OperationalInsights`, `Microsoft.Insights`,
+   `Microsoft.ContainerRegistry`, `Microsoft.KeyVault`, `Microsoft.Network`, `Microsoft.Storage`
+   (`az provider register -n <namespace>`).
+5. **Model quota** in the region for the embedding model and the generation model, at the deployment type you chose.
+6. **Tools** locally: Terraform 1.11 or newer, Azure CLI 2.90 or newer, Node 22, pnpm.
+7. **GHCR warm base.** The app Dockerfiles pull a base image from `ghcr.io`; that package must be readable by the
+   workflow's `GITHUB_TOKEN`.
+
+## 3. Entra app registrations
+
+Create these in the tenant before writing the settings file. Redirect URIs and the bot OAuth connection need
+values that exist only after the first infra run (section 6).
+
+| Registration       | Settings field                                        | Notes                                                                                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web sign-in        | `auth.webClientId`, secret `auth-entra-client-secret` | Delegated, authorization code + PKCE. Redirect URI `https://rag-web.<domain>/api/auth/callback/microsoft-entra-id` (`<domain>` is the Container Apps default domain). Manifest `groupMembershipClaims: "SecurityGroup"` so the `groups` claim is filled. |
+| API / MCP audience | `auth.oidcAudience` (optional)                        | The app id the API expects as `aud`. Setting it turns on `OIDC_ISSUER` / `OIDC_AUDIENCE` on api and mcp. Without it only static `API_TOKENS` authenticate. The `OIDC_*` variables are described in `env.example`.                                        |
+| Graph connector    | `auth.graphClientId`, secret `ms-client-secret`       | Application permissions with admin consent, as listed under "Microsoft (SharePoint + Outlook)" in `env.example`. Required when `features.msGraph` is on.                                                                                                 |
+| Bot                | `auth.bot.*`, secret `microsoft-app-password`         | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO. Required when `features.teamsBot` is on.                                                                                     |
+| GitHub OIDC        | repo variable `AZURE_CLIENT_ID`                       | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
+
+`RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin-group check calls Microsoft Graph
+(`apps/web/src/lib/graph-client.ts`), which throws without `MS_TENANT_ID`, `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
+Admin sign-in therefore needs `features.msGraph` (or those three variables set through `settings.env.web` and
+`settings.secretEnv.web`).
+
+After the first infra run, create the bot's OAuth connection. Read the bot name from Azure, because it carries a
+unique suffix (`bot-rag-<name>-<suffix>`):
+
+```bash
+az bot list -g <rg> --query "[].name" -o tsv
+az bot authsetting create -g <rg> -n <botName> -c <oauthConnectionName> \
+  --client-id <bot appId> --client-secret <secret> --service Aadv2 \
+  --provider-scope-string <ssoScope> --parameters tenantId=<tenant> tokenExchangeUrl=<appIdUri>
+```
+
+`<oauthConnectionName>` is `auth.bot.oauthConnectionName`. The secret goes in a file or an env var of your shell,
+not on a shared terminal.
+
+## 4. Settings file
+
+One JSON file per environment. `infra/azure/environments/example.json` is the committed template; real files in
+`environments/*.json` are gitignored. The schema and every cross-field rule are in `infra/azure/src/settings.ts`
+(`DeploySettingsSchema`); a violation names the field. Fields worth knowing:
+
+- `name` (2 to 8 lowercase alphanumerics) prefixes every resource. `nameSalt` (up to 4 characters) changes the
+  generated suffix; change it to recreate an environment whose Key Vault is still in its soft-delete period (section 9).
+- `terraformState` names the state resource group, account and container from section 2.
+- `complianceMode: "strict"` requires `features.contentScanner`, a US `location` and a deployment type other than
+  `global`. Section 7 covers the rest.
+- `openai.generation` is `{ model, version, capacityK }` or `null` for search-only. The example uses `gpt-6-astra`
+  `2026-09-03`, deployed as DataZoneStandard with `NoAutoUpgrade`. Look up the versions available in your region:
+
+  ```bash
+  az cognitiveservices model list -l <location> --query "[?model.name=='gpt-6-astra'].model.version" -o tsv
+  ```
+
+- `postgres` takes the SKU, tier, storage, `highAvailability` and `geoRedundantBackup`.
+- `apiExternal` (default off), `mcpExternal` (default on) and `mcpAllowedOrigins` set exposure. See section 10 for what
+  an empty origin list does.
+- `features` switches Application Insights, the Teams bot, Graph, the content scanner and signed download URLs.
+- `env` and `secretEnv`, per service (`shared`, `api`, `mcp`, `worker`, `web`, `teamsBot`), add variables. `env`
+  refuses secret-bearing names and any name the deployment already sets; `secretEnv` maps a variable to a Key Vault
+  secret name that you set yourself.
+
+Keep the file out of git. In CI it is the `AZURE_DEPLOY_SETTINGS` variable of the GitHub Environment (it holds no
+secret values).
+
+## 5. Private access
+
+### What is private, what is public
+
+Private, each with a private endpoint and public network access off: Key Vault, ACR, Postgres, Blob, Azure OpenAI
+and Application Insights ingestion (through an Azure Monitor private link scope). That is six private endpoints
+(five without Application Insights), in `infra/azure/terraform/infra`. The Terraform state account is the exception:
+it predates the VNet, so it is closed and reached by lease only.
+
+Public, because it has to be:
+
+- Container Apps ingress for `rag-web` and `rag-teams-bot` (users and the Bot Framework service must reach them) and
+  for `rag-mcp` while `mcpExternal` is on. `rag-api`, `rag-parser`, `rag-ollama-scanner` and `rag-worker` have
+  internal ingress or none.
+- Log Analytics ingestion. The Container Apps platform ships console logs from outside the VNet.
+- The Azure Bot channel, Entra, and the ARM management plane.
+- The Application Insights exporter's poll of `settings.sdk.monitor.azure.com` for SDK configuration. It has no off
+  switch (see the Application Insights note in `env.example`), so it is on the egress allow-list when Application
+  Insights is on.
+
+### Getting in: leases
+
+From outside the VNet (your laptop, a CI runner) every data-plane call needs a lease:
+
+```bash
+pnpm azure:access --settings <file> open <target...> [--ip <addr>] [--minutes <n>]
+pnpm azure:access --settings <file> close <target...> | --all | --lease <id>
+pnpm azure:access --settings <file> status
+pnpm azure:access --settings <file> close-expired
+```
+
+Targets: `keyvault`, `acr`, `postgres`, `blob`, `openai`, `state`. Behaviour, from
+`infra/azure/src/access/` and `infra/azure/src/access-cli.ts`:
+
+- `open` enables public access with default action Deny and allows one IPv4 address (yours, or `--ip`). Only public
+  unicast addresses are accepted. The default is 60 minutes; the cap is 480 (longer requests are capped). It waits up
+  to 180 s for the data plane to answer; on failure it closes what it opened and raises `AccessNotReadyError`.
+  Opening several targets is all or nothing.
+- The lease is recorded first, as a resource tag `rag-jit-<id>` = `<ip>|<expiry epoch>|<opened by>`, and the tag is
+  removed last on `close`, so an interrupted run always leaves something the sweep can find.
+- `close <target>` closes every lease you opened on that target. `--all` closes everything, `--lease <id>` one lease.
+  Two closes running at once can leave public access on with no IP rules until the next sweep.
+- The hourly workflow `.github/workflows/azure-access-sweep.yml` runs `close-expired` then `status` for each name in
+  the repo variable `AZURE_ENVIRONMENTS`. The sweep restores the closed baseline: it turns public access off on any
+  target with no live lease and removes every IP rule or Postgres firewall rule that no live lease backs, including
+  rules added by hand (such as `AllowAllAzureServicesAndResourcesWithinAzureIps`). Opening a Postgres lease does the
+  same cleanup first. Do not rely on manual firewall exceptions.
+- `status` exits 1 on drift (public access on with no live lease), on an invalid or far-future lease tag, and when the
+  infra outputs cannot be read (it then reports every target except `state` as unreadable rather than clean).
+
+The deploy CLI opens its own leases and closes them in a `finally`: 120 minutes in the infra phase and 240 in the
+apps phase (`INFRA_LEASE_MINUTES`, `APPS_LEASE_MINUTES`).
+
+### Recipes
+
+Open only what you need and close it afterwards. Find names with `az keyvault list -g <rg>`, `az acr list -g <rg>`,
+`az postgres flexible-server list -g <rg>` and `az storage account list -g <rg>`.
+
+- **Read or set a Key Vault secret.** `open keyvault`, then
+  `az keyvault secret show --vault-name <kv> --name <name> --query value -o tsv`, or
+  `az keyvault secret set --vault-name <kv> --name <name> --file <path>`. Always set from a file, never on the command
+  line. The portal's secret blade needs a lease for the browser's IP too.
+- **Push an image by hand.** `open acr`, `az acr login --name <acr>`, `docker push <acr>.azurecr.io/<image>:<sha>`,
+  `close acr`. The images must be `linux/amd64`.
+- **`psql`.** `open keyvault postgres` (the password is in Key Vault). `open postgres` prints the command:
+
+  ```bash
+  psql "host=<fqdn> port=5432 dbname=rag user=ragadmin sslmode=verify-full"
+  az keyvault secret show --vault-name <kv> --name postgres-admin-password --query value -o tsv
+  ```
+
+  `verify-full` needs the CA bundle (`PGSSLROOTCERT=system` on libpq 16 or newer, or the Azure CA file). Use
+  `sslmode=require` for `pg_dump` and `pg_restore`.
+
+- **Browse blobs.** `open blob`, then
+  `az storage blob list --account-name <blob account> --container-name originals --auth-mode login`. The portal's blob
+  browser needs the lease too.
+- **Azure OpenAI from a laptop.** `open openai`. The account has key auth disabled, so every call needs an Entra
+  token. The repo's `AZURE_OPENAI_AUTH=managed-identity` mode uses `ManagedIdentityCredential`
+  (`packages/rag/src/azure-identity.ts`), which does not work outside Azure, so `pnpm eval:real` and the repo's own
+  embedder cannot authenticate from a laptop. A smoke call can use your own token (you need Cognitive Services OpenAI
+  User on the account):
+
+  ```bash
+  TOKEN=$(az account get-access-token --resource https://cognitiveservices.azure.com --query accessToken -o tsv)
+  curl -sS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d '{"input":"hello","dimensions":768}' \
+    "https://<account>.openai.azure.com/openai/deployments/text-embedding-3-large/embeddings?api-version=2024-10-21"
+  ```
+
+### DNS
+
+The `privatelink.*` zones resolve only inside the VNet. From outside, the resource's public name resolves to its
+public address, and that address answers only while a lease is open and only to the leased IP.
+
+### Not adopted
+
+A point-to-site VPN, Azure Bastion and self-hosted VNet runners. The owner chose leases. Revisit if the minutes of
+public exposure during a lease are unacceptable.
+
+## 6. First deploy
+
+1. Write the settings file (section 4) and sign in: `az login`, `az account set --subscription <id>`.
+2. Roll out the infrastructure. This creates every Azure resource, then writes the generated Key Vault secrets
+   (`postgres-admin-password`, `parser-secret`, `api-tokens`, the two scope secrets, `auth-secret`) and derives
+   `database-url` and `internal-scope-jwt-secrets`:
+
+   ```bash
+   pnpm azure:deploy --settings <file> --phase infra --plan   # terraform plan only
+   pnpm azure:deploy --settings <file> --phase infra
+   ```
+
+   `--plan` plans without applying and writes no secret. On an empty resource group it should list only creates.
+
+3. The Container Apps domain now exists. Read it with
+   `az containerapp env show -n cae-rag-<name> -g <rg> --query properties.defaultDomain -o tsv`. Register the web
+   redirect URI from section 3 and create the bot OAuth connection.
+4. Set the operator secrets inside a `keyvault` lease: `auth-entra-client-secret` always, `ms-client-secret`
+   with `features.msGraph`, `microsoft-app-password` with `features.teamsBot`, the two compliance files under strict
+   mode, and every Key Vault name you referenced in `settings.secretEnv`. The apps phase stops before changing
+   anything, naming any that are missing (`MissingSecretsError`).
+5. Run the **Azure deploy** workflow (`.github/workflows/azure-deploy.yml`, `workflow_dispatch`, input
+   `environment`). Per GitHub Environment, set the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+   `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOY_SETTINGS`; set the repo variable `AZURE_ENVIRONMENTS` (a JSON array of
+   environment names) for the sweep. There are no secrets. The workflow runs three jobs:
+   - `infra`: the infra phase again (a no-op when nothing changed).
+   - `build`: one image per matrix row, one at a time (`max-parallel: 1`, because `close acr` closes every lease the
+     identity holds on the registry), each pushed inside an `acr` lease as `<acr>/<image>:<git sha>`. The scanner image
+     (`docker/ollama-scanner/Dockerfile`, about 3.4 GB plus the baked model) is skipped when
+     `features.contentScanner` is off and is slow to push.
+   - `apps`: `--phase apps --tag <git sha>`, then `status`, which fails on drift.
+
+   The apps phase rolls out in stages (sidecars, `rag-migrate`, worker, backends, frontends), waits for each revision
+   to become ready, runs the migrate job and waits for it, and finally checks `/health` on every externally exposed app.
+
+6. Verify: `https://rag-web.<domain>/api/health` answers 200; sign in; ask a question. Then
+   `pnpm azure:access --settings <file> status` reports no lease and no drift, and
+   `az resource list -g <rg> --query "[?properties.publicNetworkAccess=='Enabled'].name"` is empty.
+
+Re-running with no changes writes no new Key Vault secret version (the CLI rewrites a secret only when its value
+differs) and leaves Terraform with no changes.
+
+## 7. Strict mode
+
+`complianceMode: "strict"` adds:
+
+- **Compliance files.** `compliance-vendor-dpa-azure-openai` (the DPA, markdown) and
+  `compliance-vendor-azure-openai` (the approval record, JSON) are Key Vault secrets, at most 25 KB each. Set them from
+  files:
+
+  ```bash
+  az keyvault secret set --vault-name <kv> --name compliance-vendor-dpa-azure-openai --file <dpa.md>
+  az keyvault secret set --vault-name <kv> --name compliance-vendor-azure-openai --file <record.json>
+  ```
+
+  api, mcp and worker mount each secret as one file under `/app/docs/compliance` by `sub_path`. _Proven at the first
+  sandbox deploy._ The fallback is an `azapi_update_resource` for the volume (see `terraform/apps/main.tf`).
+
+- **Approval record fields.** `region` must be the settings `location`, and `deploymentType` the settings
+  `openai.deploymentType`. The record format and checks are in
+  [AZURE-OPENAI-EMBEDDINGS.md](AZURE-OPENAI-EMBEDDINGS.md#7-client-data).
+- **Content scanner.** Required. Settings validation refuses strict without `features.contentScanner`.
+- **Application Insights.** The ingestion host receives telemetry and is covered by the Microsoft DPA.
+- **What the egress check covers.** At boot, `initMonitoring` (`packages/runtime/src/monitoring.ts`) asserts that the
+  configured ingestion host is on `EGRESS_ALLOWED_HOSTS`. The exporter's own HTTP calls do not pass through
+  `EgressPolicy`, so the allow-list does not constrain them. Statsbeat is switched off in code
+  (`APPLICATION_INSIGHTS_NO_STATSBEAT`). The OneSettings poll cannot be switched off. A strict deployment that cannot
+  accept it must turn Application Insights off (`features.appInsights: false`).
+
+## 8. Moving an existing corpus
+
+From a dump of the old database, into the new server:
+
+1. `pnpm azure:access --settings <file> open postgres keyvault --minutes 240`.
+2. Restore with libpq spelling (`sslmode=require`), without ownership, as the admin role:
+
+   ```bash
+   pg_restore --no-owner --role=ragadmin -d "host=<fqdn> port=5432 dbname=rag user=ragadmin sslmode=require" <dump>
+   ```
+
+   Do this after the infra phase and before the first apps rollout, so no app is writing while you restore.
+
+3. `pnpm azure:access --settings <file> close postgres keyvault`.
+4. Re-embed only if the old corpus used a different model or dimension
+   ([AZURE-OPENAI-EMBEDDINGS.md section 6](AZURE-OPENAI-EMBEDDINGS.md#6-switch-an-existing-corpus)). The script calls
+   Azure OpenAI with managed identity, which cannot authenticate from a laptop (section 5), and this deployment ships no
+   in-Azure place to run it. Prefer a dump from the same model so no re-embed is needed.
+5. Original files reach Blob on the next sync of each source.
+
+## 9. Routine deploys and rollback
+
+**Routine deploy.** Run the workflow. The image tag is the git SHA, so every deploy is reproducible and no `latest`
+tag exists (`--tag` must be a 7 to 40 character hex SHA).
+
+**Rollback.** Images stay in ACR. Redeploy the previous SHA: re-run the workflow from that commit, or
+`pnpm azure:deploy --settings <file> --phase apps --tag <old sha>`. The apps use single-revision mode, so
+`az containerapp revision list -n <app> -g <rg> -o table` is for inspection; `revision activate` on an older revision
+does not move traffic in that mode (not verified on this deployment). Migrations are forward-only, so rolling back
+across one means a point-in-time restore of Postgres (35-day retention), not an older image.
+
+**Terraform state.** One state file per root and per rollout stage under `<name>/` in the `tfstate` container
+(`<name>/infra.tfstate`, `<name>/apps-<stage>.tfstate`). Blob versioning is the state backup. After an interrupted run,
+a stale lock shows as `Error acquiring the state lock`. Unlock inside a `state` lease:
+
+```bash
+pnpm azure:access --settings <file> open state
+# from infra/azure/terraform/<root>, after terraform init with the same backend settings
+terraform force-unlock <lock id>
+pnpm azure:access --settings <file> close state
+```
+
+**Secret rotation.** Container Apps read secret values when a revision starts, so after setting a new Key Vault
+version you must restart the apps that use it:
+
+```bash
+az containerapp show -n <app> -g <rg> --query properties.latestRevisionName -o tsv
+az containerapp revision restart -n <app> -g <rg> --revision <revision>
+```
+
+- Operator secrets and `api-tokens`, `parser-secret`, `auth-secret`: set a new version, restart the consumers listed
+  in the secret catalogue (`infra/azure/src/app-specs/`).
+- Scope secrets: set a new version of `scope-secret-web` and `scope-secret-teams-bot`, then run
+  `pnpm azure:deploy --settings <file> --phase infra`. The CLI re-derives `internal-scope-jwt-secrets` from the two
+  and rewrites it. Restart api, mcp, web and the bot together. The CLI never overwrites a generated secret itself.
+- Postgres admin password: inside a `keyvault` lease, set the new value with a fresh version tag, then run the infra
+  phase. The CLI reads the secret and its `pwver` tag, passes the tag as `postgres_admin_password_version` (so
+  Terraform's write-only password attribute is re-sent and the server password changes), and rewrites `database-url`.
+  Then restart every app that has `DATABASE_URL`.
+
+  ```bash
+  az keyvault secret set --vault-name <kv> --name postgres-admin-password --file <new password file> \
+    --tags pwver=$(date +%s)
+  pnpm azure:deploy --settings <file> --phase infra
+  ```
+
+  A value set without a newer `pwver` is not sent to the server. The password must meet Postgres complexity rules.
+
+**Revision overlap.** During a revision switch the single-replica Teams bot and MCP server briefly run as two
+instances. In-flight MCP sessions and pending bot SSO exchanges are dropped on every deploy.
+
+**Tearing down and recreating.** Run `terraform destroy` for each apps stage, then infra (or delete the resource
+group and the state blobs). Purge the soft-deleted Azure OpenAI account
+(`az cognitiveservices account purge -l <location> -g <rg> -n <account>`). The Key Vault has purge protection and
+cannot be purged for its 90-day retention, so set a new `nameSalt` before redeploying.
+
+## 10. Troubleshooting
+
+- **A Key Vault reference fails when an app starts.** The CLI retries each stage's apply once after 60 s, which covers
+  role propagation. A second failure is a missing role or a missing secret: check the secret exists
+  (`az keyvault secret list`, inside a lease) and that the identity has Key Vault Secrets User (Terraform grants it).
+- **`AccessNotReadyError`, or a lease left open.** The data plane did not answer within 180 s. Check the probe roles in
+  section 2. Then `pnpm azure:access --settings <file> status` and `close --all`; the error message names the exact
+  `close --lease <id>` command for a lease that did not close.
+- **`status` says a target is unreadable.** The infra outputs could not be read (state lease failed, or infra was
+  never applied). It exits 1 on purpose. Fix the state access first.
+- **Database TLS.** The apps set `DATABASE_SSL=require`, which the Node `pg` stack treats as `verify-full`
+  (see `env.example`). Whether the Flexible Server certificate verifies through the private endpoint is _proven at the
+  first sandbox deploy_: the `rag-migrate` execution reaching `Succeeded` proves it. If it fails with a certificate
+  error, the fallback is `no-verify` (encrypted, not verified), a code change in `infra/azure/src/app-specs/` and its
+  test, recorded here when made. Do not switch silently. libpq tools (`psql`, `pg_dump`) take `sslmode=require` or
+  `verify-full`, never `no-verify`.
+- **`MCP_ALLOWED_ORIGINS` is empty.** `mcpAllowedOrigins: []` emits no variable, so the allow-list is empty and
+  `apps/mcp/src/transports/http.ts` answers 403 `Forbidden: Origin not allowed` to every request that carries an
+  `Origin` header. Non-browser MCP clients (no `Origin`) are unaffected. Add the browser origins you expect to
+  `mcpAllowedOrigins`.
+- **A 301 on an internal call.** An app with `allowInsecure` false redirects plain HTTP to HTTPS. Internal apps allow
+  HTTP, external ones do not. The deployment already points web and the bot at `https://rag-api.<domain>` when
+  `apiExternal` is on; a hand-set `http://` URL to an external app gets the 301.
+- **The migrate job failed.** `MigrationFailedError` names the execution. Console logs reach Log Analytics through the
+  environment's diagnostic setting, in the `AzureDiagnostics` table (not `ContainerAppConsoleLogs_CL`):
+
+  ```kusto
+  AzureDiagnostics
+  | where Category == "ContainerAppConsoleLogs"
+  | where ContainerJobName_s == "rag-migrate" or ContainerAppName_s == "rag-migrate"
+  | project TimeGenerated, ContainerGroupName_s, Log_s
+  | order by TimeGenerated desc
+  ```
+
+  The column names are _proven at the first sandbox deploy_; if empty, run `AzureDiagnostics | take 20` and adjust.
+  Also list executions: `az containerapp job execution list -n rag-migrate -g <rg> -o table`.
+
+- **Egress refused at boot.** A service names the host it refused. `EGRESS_ALLOWED_HOSTS` is built in
+  `infra/azure/src/egress.ts` (OpenAI, Blob, and the Application Insights hosts); add others with
+  `extraEgressHosts`.
+- **Admin pages fail.** See section 3: the admin-group check needs Graph credentials.
+
+## 11. Cost
+
+Estimate for `infra/azure/environments/example.json` in `eastus2`, one environment, running all month (730 hours).
+Priced on 2026-12-18 from the Azure retail prices API (`https://prices.azure.com/api/retail/prices`): USD list prices,
+pay-as-you-go, no discounts, no free grants applied. Re-query before budgeting; prices move.
+
+| Resource                                                    | Basis                                                                                                           | Monthly (USD)          |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| Container Apps compute, all apps at one replica             | 10 vCPU, 20 GiB at $0.000003/s idle or $0.000024/s active per vCPU and $0.000003/GiB-s memory                   | 237 idle to 788 active |
+| of which `rag-ollama-scanner` (4 vCPU / 8 GiB)              | same rates                                                                                                      | 95 idle to 315 active  |
+| Postgres Flexible Server `Standard_D2ds_v5`                 | General Purpose Ddsv5, 2 vCore at $0.178/h                                                                      | 130                    |
+| Postgres storage, 128 GB                                    | $0.115 per GB-month                                                                                             | 15                     |
+| Postgres backup storage                                     | $0.095 per GB-month above the included amount (the included amount is not in the API)                           | 0 if within it         |
+| Container Registry Premium                                  | $1.6666 per day; storage over the included amount is $0.10 per GB-month (the included amount is not in the API) | 51                     |
+| Private endpoints, 6                                        | $0.01 per hour each; data processed is billed per GB in each direction (about $0.01 per GB)                     | 44 plus data           |
+| Private DNS zones, 9                                        | $0.50 per zone-month; queries $0.40 per million                                                                 | 5                      |
+| Log Analytics ingestion                                     | $2.76 per GB ingested, 30-day retention; depends entirely on log volume (10 GB would be $27.60)                 | not estimated          |
+| Blob storage, ZRS                                           | $0.023 per GB-month hot; 100 GB would be $2.30                                                                  | volume dependent       |
+| Key Vault                                                   | $0.03 per 10,000 operations                                                                                     | under 1                |
+| Azure OpenAI                                                | per token, no standing charge; the `gpt-6-astra` and embedding meters are in the API under Foundry Models       | not estimated          |
+| Azure Bot (F0), Application Insights, VNet                  | F0 is the free SKU; Application Insights bills as Log Analytics ingestion; the VNet has no charge               | 0                      |
+| **Fixed total (above, excluding the "not estimated" rows)** |                                                                                                                 | **about 480 to 1,030** |
+
+The retail API also lists "Environment Management Hour" at $0.10 for Container Apps. I could not tell whether it
+applies to a Consumption-only workload-profiles environment, so it is excluded; if it applies it adds about $73.
+Container Apps' monthly free grant is not applied.
+
+The largest lines are the always-on scanner, the Flexible Server, Container Registry Premium and the private
+endpoints. **Why the scanner keeps one minimum replica:** its image is multi-GB, and a cold start takes longer than the
+120 s `CONTENT_SCAN_TIMEOUT_MS` the worker allows per scan, so a scale-from-zero scan would time out and the document
+would be quarantined. To cut cost, turn the scanner off only outside strict mode (`features.contentScanner: false`),
+or shrink Postgres.
+
+## 12. Not in this deployment
+
+Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
+
+- **Azure AI Search.** D-06 keeps vectors in Postgres.
+- **Document Intelligence.** D-09 parses locally; it would also send document bytes to another service.
+- **Azure AI Content Safety as the Layer 1.5 scan.** It is a hosted API, which `content-safety.ts` refuses by design.
+- **Service Bus.** D-07 keeps pg-boss.
+- **Cohere Rerank on Foundry.** D-29 keeps the reranker off, and strict refuses hosted rerankers.
+- **Entra authentication to Postgres.** It touches seven connection sites, including libpq tools.
+- **Front Door, WAF, custom domains and IP restrictions on external apps.** The owner kept Container Apps public
+  ingress for web, the bot and MCP.
+- **Self-hosted VNet runners, a VPN or Bastion.** See section 5.
+- **Per-app identities.** Two shared identities (`core`: api, mcp, worker, migrate; `edge`: parser, web, bot, scanner)
+  keep role assignments few. Split them if a compromise of one app must not reach the others' roles.
+
+Follow-up for the operator before go-live:
+
+- **A non-admin Postgres role.** Every app connects as `ragadmin`, a member of `azure_pg_admin` (not a superuser).
+  Creating least-privilege roles per app is an explicit go-live decision.
+
+Assumptions _proven at the first sandbox deploy_ (none has been run against Azure):
+
+- `verify-full` TLS to Flexible Server through the private endpoint (fallback `no-verify`, section 10).
+- Secret-volume `sub_path` mounts for the compliance files (fallback `azapi_update_resource`).
+- The `allLogs` category group on a managed environment, no perpetual diff from the azapi workspace id casing, and
+  `infrastructure_resource_group_name` not forcing a recreate.
+- Live Azure behaviour of tag deletion by name, ACR and Cognitive Services exact-string IP rule removal,
+  `az resource update` on Cognitive Services, `az ... -o tsv` returning a null `latestReadyRevisionName`, and the
+  job-execution status strings the CLI matches.
+- That the infra apply needs no Blob, OpenAI or Postgres data-plane access (only `state` and `keyvault` leases are open).
+- The Application Insights loader (`--import @azure/monitor-opentelemetry/loader`) inside the real images; it could not
+  be built locally because of an existing pnpm catalog error in the app Dockerfiles.
+- That the exporter tolerates a blocked OneSettings host (not verified).

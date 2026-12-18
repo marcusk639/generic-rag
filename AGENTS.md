@@ -72,6 +72,7 @@ npx tsx scripts/reembed-chunks.ts                                          # re-
 | Auth providers (contract) | `packages/core/src/{auth,oidc-auth,auth-provider-factory}.ts`                                                                            |
 | Auth provider wiring      | `packages/runtime/src/index.ts` (`buildAuthProvider`); `apps/api/src/auth.ts`                                                            |
 | DB schema + migrations    | `packages/db/src/schema.ts`, `packages/db/drizzle/`                                                                                      |
+| Azure deployment          | `infra/azure/` (Terraform + deploy and access CLIs); runbook `docs/operations/AZURE-DEPLOYMENT.md`                                       |
 | Embedding providers       | `packages/rag/src/embeddings/`                                                                                                           |
 | Chunking strategies       | `packages/rag/src/chunking/`                                                                                                             |
 | Hybrid retrieval (RRF)    | `packages/rag/src/retrieval/`                                                                                                            |
