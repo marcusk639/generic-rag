@@ -1,5 +1,7 @@
 import {
+  isSourceAllowed,
   PROMPT_SCREENER_VERSION,
+  type AuthorizationScope,
   type PromptScreeningReport,
   type SensitivePatternSetName,
 } from "@rag/core";
@@ -234,4 +236,19 @@ export async function deleteSourcePrompt(
     "source prompt revoke",
   );
   return result;
+}
+
+/**
+ * The one source whose prompt applies to an ask, or null. Applies only when
+ * the caller's `sourceIds` deduplicate to exactly one id AND the scope allows
+ * it, so naming a source the caller can't see never pulls its instructions.
+ */
+export function promptSourceId(
+  sourceIds: readonly string[] | undefined,
+  scope: AuthorizationScope,
+): string | null {
+  const unique = new Set(sourceIds ?? []);
+  if (unique.size !== 1) return null;
+  const [id] = unique as Set<string>;
+  return id !== undefined && isSourceAllowed(scope, id) ? id : null;
 }

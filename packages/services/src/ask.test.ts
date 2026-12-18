@@ -10,6 +10,12 @@ import {
   DEFAULT_TOP_K,
 } from "./ask.test-harness.js";
 
+// A single-source ask reads source_prompts; the harness db is not a real one.
+vi.mock("@rag/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rag/db")>()),
+  getActiveSourcePrompt: vi.fn().mockResolvedValue(null),
+}));
+
 describe("askQuestion", () => {
   it("throws GenerationNotConfiguredError and never touches the retriever when no generator", async () => {
     const search = vi.fn();

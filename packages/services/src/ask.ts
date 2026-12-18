@@ -28,6 +28,7 @@ import {
 import type { ServiceDeps } from "./deps.js";
 import { GenerationNotConfiguredError } from "./errors.js";
 import { EMPTY_ANSWER, isRefusal } from "./refusal.js";
+import { promptSourceId } from "./source-prompts.js";
 
 export { capChunksPerDocument, dropDuplicateChunks } from "./ask-retrieval.js";
 
@@ -559,6 +560,7 @@ async function* askEvents(
   const { systemPrompt, provenance } = await resolveSystemPrompt(
     deps,
     consumerId,
+    promptSourceId(input.sourceIds, scope),
   );
   const retrieved = await screenForGeneration(
     deps,

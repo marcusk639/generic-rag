@@ -164,7 +164,7 @@ describe("recordRetrievalAudit", () => {
       provenance: {
         consumerId: "web",
         consumerPromptId: "prompt-1",
-        sourcePromptId: null,
+        sourcePromptId: "source-prompt-1",
         systemPromptSha256: "abc",
       },
       outcome: "ok",
@@ -193,7 +193,7 @@ describe("recordRetrievalAudit", () => {
         answerText: ANSWER,
         consumerId: "web",
         consumerPromptId: "prompt-1",
-        sourcePromptId: null,
+        sourcePromptId: "source-prompt-1",
         systemPromptSha256: "abc",
         outcome: "ok",
         errorCode: null,

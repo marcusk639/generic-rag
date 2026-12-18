@@ -29,7 +29,7 @@ import { loadPrompt } from "./index.js";
  * Bump it whenever any
  * of those files changes (a test pins the files' hash to this value): an
  * audit row reproduces its composed prompt from this version plus its
- * `consumer_prompt_id`.
+ * `consumer_prompt_id` and `source_prompt_id`.
  */
 export const PROMPT_BUNDLE_VERSION = "2026-12-18.1";
 

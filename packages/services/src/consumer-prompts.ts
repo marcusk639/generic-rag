@@ -5,6 +5,7 @@ import {
 } from "@rag/core";
 import {
   getActiveConsumerPrompt,
+  getActiveSourcePrompt,
   putConsumerPrompt as dbPutConsumerPrompt,
   revokeConsumerPrompt as dbRevokeConsumerPrompt,
   type ConsumerPromptName,
@@ -13,7 +14,6 @@ import {
 } from "@rag/db";
 import {
   composeSystemPrompt,
-  NATIVE_SYSTEM_PROMPT,
   PROMPT_BUNDLE_VERSION,
   type ComposedSystemPrompt,
   type ConsumerPromptMode,
@@ -39,12 +39,15 @@ export interface AnswerProvenance {
   consumerId: string | null;
   /** Null when the native prompt was used. */
   consumerPromptId: string | null;
+  /** Null when no knowledge-base prompt applied. */
+  sourcePromptId: string | null;
   systemPromptSha256: string | null;
 }
 
 export const NO_MODEL_PROVENANCE: AnswerProvenance = {
   consumerId: null,
   consumerPromptId: null,
+  sourcePromptId: null,
   systemPromptSha256: null,
 };
 
@@ -54,27 +57,35 @@ export interface ResolvedSystemPrompt {
 }
 
 /**
- * The system prompt for one request. Read ONCE, before retrieval, so the row
- * that shapes the answer is the row the audit records. No consumer → native,
- * without a database read. A database error propagates: falling back to the
- * native prompt would silently drop a consumer's instructions.
+ * The system prompt for one request. Read ONCE, before retrieval, so the rows
+ * that shape the answer are the rows the audit records. No consumer and no
+ * source → native, without a database read. A database error propagates:
+ * falling back would silently drop a consumer's or knowledge base's
+ * instructions.
  */
 export async function resolveSystemPrompt(
   deps: Pick<ServiceDeps, "db">,
   consumerId: string | null,
+  sourceId: string | null,
 ): Promise<ResolvedSystemPrompt> {
-  const row =
+  const [row, sourceRow] = await Promise.all([
     consumerId === null
       ? null
-      : await getActiveConsumerPrompt(deps.db, consumerId, GENERATION_SYSTEM);
-  const systemPrompt = row
-    ? composeSystemPrompt({ mode: row.mode, content: row.content })
-    : NATIVE_SYSTEM_PROMPT;
+      : getActiveConsumerPrompt(deps.db, consumerId, GENERATION_SYSTEM),
+    sourceId === null
+      ? null
+      : getActiveSourcePrompt(deps.db, sourceId, GENERATION_SYSTEM),
+  ]);
+  const systemPrompt = composeSystemPrompt(
+    row ? { mode: row.mode, content: row.content } : null,
+    sourceRow ? { content: sourceRow.content } : null,
+  );
   return {
     systemPrompt,
     provenance: {
       consumerId,
       consumerPromptId: row?.id ?? null,
+      sourcePromptId: sourceRow?.id ?? null,
       systemPromptSha256: systemPrompt.sha256,
     },
   };
