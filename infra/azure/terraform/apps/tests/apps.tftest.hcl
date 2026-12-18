@@ -143,6 +143,30 @@ run "each_compliance_file_is_mounted_by_sub_path_at_its_expected_filename" {
   }
 }
 
+run "probes_tolerate_cpu_bound_parsing" {
+  command = plan
+
+  assert {
+    condition = alltrue(flatten([
+      for a in azurerm_container_app.app : [
+        for p in concat(one(a.template).container[0].liveness_probe, one(a.template).container[0].readiness_probe) : (
+          p.timeout == 5 &&
+          p.failure_count_threshold == 5 &&
+          p.initial_delay == 30 &&
+          p.interval_seconds == 15 &&
+          p.path == "/health"
+        )
+      ]
+    ]))
+    error_message = "every probe must use the compose timings (30s start, 15s interval, 5s timeout, 5 failures)"
+  }
+
+  assert {
+    condition     = length(one(azurerm_container_app.app["rag-parser"].template).container[0].liveness_probe) == 1
+    error_message = "the parser must have a liveness probe"
+  }
+}
+
 run "the_migrate_job_is_manual_with_no_retries" {
   command = plan
 

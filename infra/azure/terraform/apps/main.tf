@@ -74,21 +74,32 @@ resource "azurerm_container_app" "app" {
         }
       }
 
+      # Timings mirror compose (30s start period, 15s interval, 5s timeout, 5
+      # retries). The parser answers /health on the threadpool that parses, so
+      # the provider's 1s timeout would restart a replica mid-parse.
       dynamic "liveness_probe" {
         for_each = each.value.probe_path != null && each.value.ingress != null ? [1] : []
         content {
-          transport = "HTTP"
-          path      = each.value.probe_path
-          port      = each.value.ingress.target_port
+          transport               = "HTTP"
+          path                    = each.value.probe_path
+          port                    = each.value.ingress.target_port
+          initial_delay           = 30
+          interval_seconds        = 15
+          timeout                 = 5
+          failure_count_threshold = 5
         }
       }
 
       dynamic "readiness_probe" {
         for_each = each.value.probe_path != null && each.value.ingress != null ? [1] : []
         content {
-          transport = "HTTP"
-          path      = each.value.probe_path
-          port      = each.value.ingress.target_port
+          transport               = "HTTP"
+          path                    = each.value.probe_path
+          port                    = each.value.ingress.target_port
+          initial_delay           = 30
+          interval_seconds        = 15
+          timeout                 = 5
+          failure_count_threshold = 5
         }
       }
 

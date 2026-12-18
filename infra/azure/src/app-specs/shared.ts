@@ -117,6 +117,11 @@ export function withOperatorEnv(
   };
   for (const key of keys) {
     for (const [name, value] of Object.entries(settings.env[key] ?? {})) {
+      if ((SECRET_ENV_KEYS as readonly string[]).includes(name)) {
+        throw new Error(
+          `settings.env.${key}.${name} is a secret; put it in settings.secretEnv as a Key Vault secret name`,
+        );
+      }
       add("env", key, name, plain(name, value));
     }
     for (const [name, ref] of Object.entries(settings.secretEnv[key] ?? {})) {

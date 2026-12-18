@@ -53,6 +53,11 @@ function sharedEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     plain("LOG_LEVEL", "info"),
   ];
   if (s.features.appInsights) {
+    if (!o.appInsightsConnectionString) {
+      throw new Error(
+        "features.appInsights is on but the infra outputs carry no Application Insights connection string",
+      );
+    }
     env.push(
       plain(
         "APPLICATIONINSIGHTS_CONNECTION_STRING",
@@ -82,6 +87,11 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   }
   const g = s.openai.generation;
   if (g) {
+    if (!o.openaiGenerationDeployment) {
+      throw new Error(
+        "openai.generation is set but the infra outputs carry no generation deployment",
+      );
+    }
     env.push(
       plain("GENERATION_PROVIDER", "azure-openai"),
       plain("GENERATION_MODEL", g.model),
@@ -104,9 +114,12 @@ function workerEnv(s: DeploySettings): EnvVar[] {
     );
   }
   if (s.features.msGraph) {
+    if (!s.auth.graphClientId) {
+      throw new Error("features.msGraph is on but auth.graphClientId is unset");
+    }
     env.push(
       plain("MS_TENANT_ID", s.auth.tenantId),
-      plain("MS_CLIENT_ID", s.auth.graphClientId ?? ""),
+      plain("MS_CLIENT_ID", s.auth.graphClientId),
       secret("MS_CLIENT_SECRET", "ms-client-secret"),
     );
   }

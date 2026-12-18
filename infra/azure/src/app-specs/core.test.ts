@@ -371,4 +371,22 @@ describe("core app specs", () => {
     expect(off.CONTENT_SCAN_PROVIDER).toBe("none");
     expect("CONTENT_SCAN_BASE_URL" in off).toBe(false);
   });
+
+  it("settings.env refuses a secret key and points at secretEnv", () => {
+    expect(() =>
+      specs({ env: { worker: { MS_CLIENT_SECRET: "literal" } } }),
+    ).toThrow(/settings\.env.*MS_CLIENT_SECRET.*secretEnv/);
+    expect(() =>
+      specs({ env: { api: { AUTH_ENTRA_CLIENT_SECRET: "literal" } } }),
+    ).toThrow(/settings\.env.*AUTH_ENTRA_CLIENT_SECRET/);
+  });
+
+  it("throws instead of emitting an empty value when an enabled feature has a blank output", () => {
+    expect(() =>
+      specs({}, exampleOutputs({ appInsightsConnectionString: "" })),
+    ).toThrow(/APPLICATIONINSIGHTS_CONNECTION_STRING|Application Insights/);
+    expect(() =>
+      specs({}, exampleOutputs({ openaiGenerationDeployment: "" })),
+    ).toThrow(/generation deployment/);
+  });
 });

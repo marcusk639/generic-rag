@@ -72,7 +72,18 @@ describe("buildAppsVars", () => {
     expect(vars.location).toBe("eastus2");
     expect(vars.key_vault_uri).toBe(outputs.keyVaultUri);
     expect(vars.core_identity_id).toBe(outputs.coreIdentityId);
-    expect(JSON.stringify(vars)).not.toContain(outputs.postgresAdminUser);
+    for (const app of vars.apps as {
+      name: string;
+      env: { name: string; value: string | null; secret_ref: string | null }[];
+    }[]) {
+      for (const e of app.env) {
+        expect(
+          (e.secret_ref === null) !== (e.value === null),
+          `${app.name}.${e.name} has exactly one of value / secret_ref`,
+        ).toBe(true);
+        if (e.secret_ref !== null) expect(e.value).toBeNull();
+      }
+    }
   });
 
   it("accepts an empty spec list", () => {
