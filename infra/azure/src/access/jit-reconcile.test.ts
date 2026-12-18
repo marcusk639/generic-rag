@@ -156,7 +156,7 @@ describe("closeExpired reconciliation", () => {
     expect(removed).toEqual(["198.51.100.60", "198.51.100.61/32"]);
   });
 
-  it("removes orphan jit-* Postgres firewall rules only", async () => {
+  it("removes every Postgres firewall rule no live lease backs, hand-made ones included", async () => {
     const h = harness(IP);
     const lease = await openAccess("postgres", settings, outputs, h.deps, {
       minutes: 60,
@@ -171,7 +171,73 @@ describe("closeExpired reconciliation", () => {
     const deleted = h.fake
       .callsTo("postgres", "flexible-server", "firewall-rule", "delete")
       .map((c) => c[c.indexOf("--name") + 1]);
-    expect(deleted).toEqual(["jit-deadbeef"]);
+    expect(deleted).toEqual([
+      "jit-deadbeef",
+      "AllowAllAzureServicesAndResourcesWithinAzureIps",
+      "office",
+    ]);
+  });
+
+  it("opening Postgres first removes hand-made firewall rules", async () => {
+    const h = harness(IP);
+    h.pgRules.value = ["AllowAll_0.0.0.0", "office"];
+    await openAccess("postgres", settings, outputs, h.deps, { minutes: 5 });
+    const order = mutations(h.fake.calls).map(
+      (c) =>
+        `${c[0]}:${c.find((w) => ["update", "delete", "create"].includes(w))}`,
+    );
+    expect(order).toEqual([
+      "tag:update",
+      "postgres:delete",
+      "postgres:delete",
+      "postgres:update",
+      "postgres:create",
+    ]);
+  });
+
+  it("does not remove the rule of an open that tagged its lease just before the listing", async () => {
+    const h = harness(IP);
+    const id = idOf("keyvault");
+    const epoch = (START.getTime() + HOUR) / 1000;
+    h.store.set(id, { tags: {}, publicAccess: "Enabled", ipRules: [] });
+    // The concurrent open writes its tag, then adds its rule; reconcile lists
+    // the rules after that, so the lease must be visible when tags are read.
+    h.fake.on(["resource", "show", "--ids", id], (args) => {
+      const e = h.store.get(id)!;
+      if ((args[args.indexOf("--query") + 1] ?? "").includes("ipRules")) {
+        e.tags["rag-jit-jit-0a0b0c0d"] =
+          `198.51.100.80|${epoch}|ops@example.com`;
+        return JSON.stringify(["198.51.100.80/32"]);
+      }
+      return JSON.stringify({ tags: e.tags, publicNetworkAccess: "Enabled" });
+    });
+    await closeExpired(settings, outputs, h.deps);
+    expect(h.fake.callsTo("keyvault", "network-rule", "remove")).toHaveLength(
+      0,
+    );
+    expect(h.fake.callsTo("keyvault", "update")).toHaveLength(0);
+  });
+
+  it("allows 5 minutes of clock skew on the 480 minute cap, no more", async () => {
+    const h = harness(IP);
+    const id = idOf("acr");
+    const tag = (minutes: number) =>
+      `${IP}|${(START.getTime() + minutes * 60_000) / 1000}|ops@example.com`;
+    h.store.set(id, {
+      tags: {
+        "rag-jit-jit-0a0a0a0a": tag(480 + 4),
+        "rag-jit-jit-0b0b0b0b": tag(480 + 6),
+      },
+      publicAccess: "Enabled",
+      ipRules: [],
+    });
+    const [status] = (await accessStatus(settings, outputs, h.deps)).filter(
+      (s) => s.target === "acr",
+    );
+    const expired = Object.fromEntries(
+      (status?.leases ?? []).map((l) => [l.id, l.expired]),
+    );
+    expect(expired).toEqual({ "jit-0a0a0a0a": false, "jit-0b0b0b0b": true });
   });
 
   it("treats a far-future expiry as not live and closes it", async () => {

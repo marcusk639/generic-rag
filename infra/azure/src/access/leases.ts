@@ -28,6 +28,8 @@ export interface AccessDeps {
 
 export const LEASE_TAG_PREFIX = "rag-jit-";
 export const MAX_LEASE_MINUTES = 480;
+/** Tolerance for the opening machine's clock running ahead of ours. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 const LEASE_ID = /^jit-[0-9a-f]{8}$/;
 
 /** `rag-jit-<lease id>` = `<ip>|<expiresAt epoch seconds>|<openedBy>`. */
@@ -77,7 +79,7 @@ export function isExpired(lease: Lease, now: Date): boolean {
   const expires = Date.parse(lease.expiresAt);
   return (
     expires <= now.getTime() ||
-    expires > now.getTime() + MAX_LEASE_MINUTES * 60_000
+    expires > now.getTime() + MAX_LEASE_MINUTES * 60_000 + CLOCK_SKEW_MS
   );
 }
 

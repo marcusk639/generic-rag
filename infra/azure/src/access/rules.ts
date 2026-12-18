@@ -82,36 +82,54 @@ export async function listRules(
 }
 
 /**
- * Restore the closed baseline: remove every IP rule (and `jit-*` Postgres
- * firewall rule) that no live lease backs, turn public access off when no
- * live lease remains, and drop unreadable `rag-jit-*` tags. Safe against an
- * in-flight open because leases are tagged before anything is opened.
- * Returns what it changed.
+ * Remove every rule no live lease backs. Rules are listed BEFORE the lease
+ * tags are read: an open tags its lease before adding its rule, so any rule
+ * seen in the list already has its tag by the time the tags are read.
+ * Postgres is treated like the other targets: only live `jit-*` lease rules
+ * survive (a hand-made or 0.0.0.0 rule would otherwise go live with a lease).
+ */
+export async function removeUnbackedRules(
+  t: AccessTarget,
+  r: TargetResource,
+  deps: AccessDeps,
+): Promise<string[]> {
+  const rules = await listRules(deps.az, t, r);
+  const state = await readResourceState(deps.az, r.resourceId);
+  const now = deps.now();
+  const live = leasesOf(t, r.resourceId, state.tags).filter(
+    (l) => !isExpired(l, now),
+  );
+  const backedIps = new Set(live.map((l) => normalizeIp(l.ip)));
+  const backedIds = new Set(live.map((l) => l.id));
+  const done: string[] = [];
+  for (const rule of rules) {
+    const backed =
+      t === "postgres" ? backedIds.has(rule) : backedIps.has(normalizeIp(rule));
+    if (backed) continue;
+    await ignoringNotFound(() => deps.az(removeIpArgs(t, r, rule, rule, true)));
+    done.push(`removed orphan rule ${rule} from ${t}`);
+  }
+  return done;
+}
+
+/**
+ * Restore the closed baseline: remove every rule no live lease backs, turn
+ * public access off when no live lease remains, and drop unreadable
+ * `rag-jit-*` tags. Returns what it changed.
  */
 export async function reconcileTarget(
   t: AccessTarget,
   r: TargetResource,
   deps: AccessDeps,
 ): Promise<string[]> {
-  const now = deps.now();
+  const done = await removeUnbackedRules(t, r, deps);
+
+  // Re-read just before acting: a lease may have been opened meanwhile.
   const state = await readResourceState(deps.az, r.resourceId);
+  const now = deps.now();
   const live = leasesOf(t, r.resourceId, state.tags).filter(
     (l) => !isExpired(l, now),
   );
-  const done: string[] = [];
-
-  const backedIps = new Set(live.map((l) => normalizeIp(l.ip)));
-  const backedIds = new Set(live.map((l) => l.id));
-  for (const rule of await listRules(deps.az, t, r)) {
-    const backed =
-      t === "postgres"
-        ? !rule.startsWith("jit-") || backedIds.has(rule)
-        : backedIps.has(normalizeIp(rule));
-    if (backed) continue;
-    await ignoringNotFound(() => deps.az(removeIpArgs(t, r, rule, rule, true)));
-    done.push(`removed orphan rule ${rule} from ${t}`);
-  }
-
   if (live.length === 0 && state.publicAccess) {
     await deps.az(disableArgs(t, r));
     done.push(`disabled public access on ${t} (no live lease)`);

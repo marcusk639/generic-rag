@@ -12,7 +12,11 @@ import {
   type AccessDeps,
   type Lease,
 } from "./leases.js";
-import { ignoringNotFound, reconcileTarget } from "./rules.js";
+import {
+  ignoringNotFound,
+  reconcileTarget,
+  removeUnbackedRules,
+} from "./rules.js";
 import {
   allowIpArgs,
   disableArgs,
@@ -132,6 +136,11 @@ export async function openAccess(
       `${tag.name}=${tag.value}`,
       ...QUIET,
     ]);
+    if (t === "postgres") {
+      // A lease must never re-activate a hand-made rule (0.0.0.0 means all of Azure):
+      // remove every firewall rule no live lease backs before public access goes on.
+      await removeUnbackedRules(t, r, deps);
+    }
     await deps.az(enableArgs(t, r));
     await deps.az(allowIpArgs(t, r, ip, lease.id));
     await waitUntilReady(t, r, deps);
