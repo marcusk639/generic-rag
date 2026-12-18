@@ -86,3 +86,7 @@ output "blob_account_name" {
 output "blob_container" {
   value = azapi_resource.originals.name
 }
+
+output "bot_name" {
+  value = var.teams_bot_enabled ? azurerm_bot_service_azure_bot.this[0].name : ""
+}

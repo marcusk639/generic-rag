@@ -60,6 +60,9 @@ variables {
   postgres_geo_redundant_backup   = false
   postgres_admin_password_version = 1
   postgres_admin_password         = "Aa1-test-password-not-real"
+  teams_bot_enabled               = false
+  tenant_id                       = ""
+  bot_app_id                      = ""
 }
 
 run "the_openai_account_disables_keys_and_public_access" {

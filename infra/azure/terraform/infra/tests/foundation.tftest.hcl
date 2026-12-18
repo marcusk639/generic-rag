@@ -60,6 +60,9 @@ variables {
   postgres_high_availability    = false
   postgres_geo_redundant_backup = false
   postgres_admin_password       = "Aa1-test-password-not-real"
+  teams_bot_enabled             = false
+  tenant_id                     = ""
+  bot_app_id                    = ""
 }
 
 run "the_container_apps_subnet_is_delegated_and_the_endpoint_subnet_allows_private_endpoints" {

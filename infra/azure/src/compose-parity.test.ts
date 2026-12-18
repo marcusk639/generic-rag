@@ -27,6 +27,8 @@ const MAP: Record<string, string> = {
   mcp: "rag-mcp",
   worker: "rag-worker",
   parser: "rag-parser",
+  web: "rag-web",
+  "teams-bot": "rag-teams-bot",
 };
 
 const specs = buildAppSpecs(

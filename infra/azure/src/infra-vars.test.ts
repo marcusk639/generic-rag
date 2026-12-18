@@ -49,6 +49,9 @@ describe("buildInfraVars", () => {
       address_space: "10.40.0.0/16",
       deployer_principal_id: "00000000-0000-0000-0000-000000000001",
       app_insights_enabled: true,
+      teams_bot_enabled: true,
+      tenant_id: "00000000-0000-0000-0000-000000000002",
+      bot_app_id: "00000000-0000-0000-0000-000000000006",
       openai_sku_name: "DataZoneStandard",
       embedding_capacity_k: 100,
       generation_enabled: true,
@@ -61,6 +64,13 @@ describe("buildInfraVars", () => {
       postgres_geo_redundant_backup: false,
       postgres_admin_password_version: 1,
     });
+  });
+
+  it("a deployment without the Teams bot passes empty bot variables", () => {
+    const vars = buildInfraVars(
+      exampleSettings({ features: { teamsBot: false } }),
+    );
+    expect(vars).toMatchObject({ teams_bot_enabled: false, bot_app_id: "" });
   });
 
   it("search-only settings disable the generation deployment", () => {

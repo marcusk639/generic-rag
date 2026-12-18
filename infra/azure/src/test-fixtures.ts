@@ -59,6 +59,7 @@ const exampleOutputsBase: InfraOutputs = {
   blobAccountUrl: "https://stragexampleabcdef12.blob.core.windows.net",
   blobAccountName: "stragexampleabcdef12",
   blobContainer: "originals",
+  botName: "bot-rag-example",
 };
 
 /** Realistic `InfraOutputs` (Application Insights and generation on). */

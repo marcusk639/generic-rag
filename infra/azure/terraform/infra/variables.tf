@@ -116,3 +116,18 @@ variable "postgres_admin_password" {
   sensitive   = true
   ephemeral   = true
 }
+
+variable "teams_bot_enabled" {
+  description = "Create the Azure Bot and its Teams channel."
+  type        = bool
+}
+
+variable "tenant_id" {
+  description = "Entra tenant of the bot app registration; empty when the bot is off."
+  type        = string
+}
+
+variable "bot_app_id" {
+  description = "Client id of the bot's single-tenant app registration; empty when the bot is off."
+  type        = string
+}

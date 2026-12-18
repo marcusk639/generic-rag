@@ -31,6 +31,7 @@ function raw(overrides: Record<string, unknown> = {}) {
     ),
     blob_account_name: out("stragexampleabcdef12"),
     blob_container: out("originals"),
+    bot_name: out("bot-rag-example"),
     ...overrides,
   };
 }
@@ -43,7 +44,11 @@ describe("parseInfraOutputs", () => {
     expect(o.appInsightsConnectionString).toBe("InstrumentationKey=abc");
     expect(o.postgresAdminUser).toBe("ragadmin");
     expect(o.blobContainer).toBe("originals");
-    expect(Object.keys(o)).toHaveLength(22);
+    expect(Object.keys(o)).toHaveLength(23);
+  });
+
+  it("accepts an empty bot name when the bot is off", () => {
+    expect(parseInfraOutputs(raw({ bot_name: out("") })).botName).toBe("");
   });
 
   it("strips trailing slashes from endpoints", () => {

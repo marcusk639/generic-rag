@@ -23,6 +23,7 @@ export interface InfraOutputs {
   blobAccountUrl: string; // https://<host>, no trailing slash
   blobAccountName: string;
   blobContainer: string;
+  botName: string; // "" when the Teams bot is off
 }
 
 const str = z.string();
@@ -75,6 +76,7 @@ const OutputsSchema = z.object({
   blobAccountUrl: originOnly,
   blobAccountName: nonEmpty,
   blobContainer: nonEmpty,
+  botName: str,
 });
 
 function camel(snake: string): string {
