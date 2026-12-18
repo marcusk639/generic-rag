@@ -79,11 +79,25 @@ Create these yourself; the CLI refuses to run without the first two (`preflight`
    - The CLI's probes read the data plane: Key Vault secret list, ACR repository list and
      `az storage container list --auth-mode login` on the state account. Without those read roles every `open`
      waits out its 180 s probe and rolls back. Terraform grants Key Vault Secrets Officer and AcrPush to
-     `deployerPrincipalId` (settings), so set that to the principal that deploys. A security group's object id also
-     works as a role-assignment principal, which lets the GitHub identity and the operators share one id.
+     `deployerPrincipalId` (settings) only. Set it to the identity that runs the deploy, normally the GitHub OIDC
+     service principal's object id. If the first infra run is made by an operator's id and CI uses the OIDC identity,
+     CI cannot read or set secrets or push images. Operators who need data-plane access then need their own
+     assignments, scoped to the resources:
+
+     ```bash
+     az role assignment create --assignee <operator object id> --role "Key Vault Secrets Officer" \
+       --scope $(az keyvault show -n <kv> --query id -o tsv)
+     az role assignment create --assignee <operator object id> --role AcrPush \
+       --scope $(az acr show -n <acr> --query id -o tsv)
+     ```
+
+     (use `Key Vault Secrets User` for read-only). Sharing one security group id between CI and operators as
+     `deployerPrincipalId` should work, since role assignments accept groups, but it is untested (section 12).
+
    - An operator who opens `blob` also needs a Blob data role on the originals account.
 
-   The same roles go to the GitHub OIDC identity (section 3).
+   The GitHub OIDC identity (section 3) needs the roles above on the resource group and state account. Terraform
+   grants it the Key Vault and ACR roles only when it is the `deployerPrincipalId`.
 
 4. **Resource providers** registered on the subscription: `Microsoft.App`, `Microsoft.CognitiveServices`,
    `Microsoft.DBforPostgreSQL`, `Microsoft.BotService`, `Microsoft.OperationalInsights`, `Microsoft.Insights`,
@@ -105,7 +119,7 @@ values that exist only after the first infra run (section 6).
 | API / MCP audience | `auth.oidcAudience` (optional)                        | The app id the API expects as `aud`. Setting it turns on `OIDC_ISSUER` / `OIDC_AUDIENCE` on api and mcp. Without it only static `API_TOKENS` authenticate. The `OIDC_*` variables are described in `env.example`.                                        |
 | Graph connector    | `auth.graphClientId`, secret `ms-client-secret`       | Application permissions with admin consent, as listed under "Microsoft (SharePoint + Outlook)" in `env.example`. Required when `features.msGraph` is on.                                                                                                 |
 | Bot                | `auth.bot.*`, secret `microsoft-app-password`         | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO. Required when `features.teamsBot` is on.                                                                                     |
-| GitHub OIDC        | repo variable `AZURE_CLIENT_ID`                       | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
+| GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
 
 `RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin-group check calls Microsoft Graph
 (`apps/web/src/lib/graph-client.ts`), which throws without `MS_TENANT_ID`, `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
@@ -277,7 +291,7 @@ public exposure during a lease are unacceptable.
    anything, naming any that are missing (`MissingSecretsError`).
 5. Run the **Azure deploy** workflow (`.github/workflows/azure-deploy.yml`, `workflow_dispatch`, input
    `environment`). Per GitHub Environment, set the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
-   `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOY_SETTINGS`; set the repo variable `AZURE_ENVIRONMENTS` (a JSON array of
+   `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOY_SETTINGS`; set the one repo-level variable `AZURE_ENVIRONMENTS` (a JSON array of
    environment names) for the sweep. There are no secrets. The workflow runs three jobs:
    - `infra`: the infra phase again (a no-op when nothing changed).
    - `build`: one image per matrix row, one at a time (`max-parallel: 1`, because `close acr` closes every lease the
@@ -358,9 +372,15 @@ across one means a point-in-time restore of Postgres (35-day retention), not an 
 (`<name>/infra.tfstate`, `<name>/apps-<stage>.tfstate`). Blob versioning is the state backup. After an interrupted run,
 a stale lock shows as `Error acquiring the state lock`. Unlock inside a `state` lease:
 
+The backend is configured by `-backend-config` pairs built in `backendConfigArgs` (`infra/azure/src/tf.ts`):
+`resource_group_name`, `storage_account_name` and `container_name` from `terraformState`, `use_azuread_auth=true`, and
+`key=<name>/infra.tfstate` or `key=<name>/apps-<stage>.tfstate` (stages: `sidecars`, `migrate`, `worker`, `backends`,
+`frontends`).
+
 ```bash
 pnpm azure:access --settings <file> open state
-# from infra/azure/terraform/<root>, after terraform init with the same backend settings
+cd infra/azure/terraform/<infra|apps>
+terraform init <the -backend-config pairs above>
 terraform force-unlock <lock id>
 pnpm azure:access --settings <file> close state
 ```
@@ -381,7 +401,8 @@ az containerapp revision restart -n <app> -g <rg> --revision <revision>
 - Postgres admin password: inside a `keyvault` lease, set the new value with a fresh version tag, then run the infra
   phase. The CLI reads the secret and its `pwver` tag, passes the tag as `postgres_admin_password_version` (so
   Terraform's write-only password attribute is re-sent and the server password changes), and rewrites `database-url`.
-  Then restart every app that has `DATABASE_URL`.
+  Running apps keep the old `DATABASE_URL` until restarted, and new connections with it fail once the server password
+  has changed, so restart every app that has `DATABASE_URL` (or run the apps phase) right after the infra phase.
 
   ```bash
   az keyvault secret set --vault-name <kv> --name postgres-admin-password --file <new password file> \
@@ -389,15 +410,24 @@ az containerapp revision restart -n <app> -g <rg> --revision <revision>
   pnpm azure:deploy --settings <file> --phase infra
   ```
 
-  A value set without a newer `pwver` is not sent to the server. The password must meet Postgres complexity rules.
+  Always add the tag. An untagged secret reads back as version 1, which differs from a prior epoch version and so is
+  still re-sent, but the tag stays absent and a later rotation to an equal version would not be. The password must meet
+  Postgres complexity rules.
 
 **Revision overlap.** During a revision switch the single-replica Teams bot and MCP server briefly run as two
 instances. In-flight MCP sessions and pending bot SSO exchanges are dropped on every deploy.
 
-**Tearing down and recreating.** Run `terraform destroy` for each apps stage, then infra (or delete the resource
-group and the state blobs). Purge the soft-deleted Azure OpenAI account
-(`az cognitiveservices account purge -l <location> -g <rg> -n <account>`). The Key Vault has purge protection and
-cannot be purged for its 90-day retention, so set a new `nameSalt` before redeploying.
+**Tearing down and recreating.** Delete the resource group: `az group delete -n <rg>`. This is the supported path.
+`terraform destroy` per root would need the var files the CLI builds in a temporary directory (including the ephemeral
+password file) and deletes afterwards, so it cannot be repeated by hand. Then:
+
+1. Open a `state` lease (the state account is reachable only inside one) and delete the environment's state blobs:
+   `az storage blob delete-batch --account-name <sa> --source tfstate --pattern "<name>/*" --auth-mode login`, then
+   close the lease. Blob versioning keeps old versions; delete them too if you want the state gone.
+2. Purge the soft-deleted Azure OpenAI account
+   (`az cognitiveservices account purge -l <location> -g <rg> -n <account>`).
+3. The Key Vault has purge protection and cannot be purged for its 90-day retention, so set a new `nameSalt` before
+   redeploying.
 
 ## 10. Troubleshooting
 
@@ -423,7 +453,8 @@ cannot be purged for its 90-day retention, so set a new `nameSalt` before redepl
   HTTP, external ones do not. The deployment already points web and the bot at `https://rag-api.<domain>` when
   `apiExternal` is on; a hand-set `http://` URL to an external app gets the 301.
 - **The migrate job failed.** `MigrationFailedError` names the execution. Console logs reach Log Analytics through the
-  environment's diagnostic setting, in the `AzureDiagnostics` table (not `ContainerAppConsoleLogs_CL`):
+  environment's diagnostic setting, in the `AzureDiagnostics` table with `Category == "ContainerAppConsoleLogs"` (not `ContainerAppConsoleLogs_CL`).
+  That is expected from the Terraform defaults (`logs_destination = "azure-monitor"`, no destination type) but unverified:
 
   ```kusto
   AzureDiagnostics
@@ -433,7 +464,7 @@ cannot be purged for its 90-day retention, so set a new `nameSalt` before redepl
   | order by TimeGenerated desc
   ```
 
-  The column names are _proven at the first sandbox deploy_; if empty, run `AzureDiagnostics | take 20` and adjust.
+  The table, category and column names are _proven at the first sandbox deploy_; if empty, run `AzureDiagnostics | take 20` and adjust.
   Also list executions: `az containerapp job execution list -n rag-migrate -g <rg> -o table`.
 
 - **Egress refused at boot.** A service names the host it refused. `EGRESS_ALLOWED_HOSTS` is built in
@@ -505,6 +536,8 @@ Assumptions _proven at the first sandbox deploy_ (none has been run against Azur
   `az resource update` on Cognitive Services, `az ... -o tsv` returning a null `latestReadyRevisionName`, and the
   job-execution status strings the CLI matches.
 - That the infra apply needs no Blob, OpenAI or Postgres data-plane access (only `state` and `keyvault` leases are open).
+- That console logs land in `AzureDiagnostics` with category `ContainerAppConsoleLogs`.
+- That a shared security group works as `deployerPrincipalId` for CI and operators.
 - The Application Insights loader (`--import @azure/monitor-opentelemetry/loader`) inside the real images; it could not
   be built locally because of an existing pnpm catalog error in the app Dockerfiles.
 - That the exporter tolerates a blocked OneSettings host (not verified).

@@ -554,9 +554,12 @@ Rejected alternatives for D-07:
 
 - **Date:** 2026-12-18 (owner decisions on Terraform and private access: 2026-12-16).
 - **Decision:** the reference Azure deployment runs the seven services on Azure Container Apps, with Postgres
-  Flexible Server 16, Azure OpenAI, Blob Storage, Key Vault and Container Registry. Terraform is the IaC tool. Every
-  PaaS resource has a private endpoint and public network access off, and is reached from outside the VNet by
-  just-in-time leases. Procedure: [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
+  Flexible Server 16, Azure OpenAI, Blob Storage, Key Vault and Container Registry. Terraform is the IaC tool. Key Vault, ACR,
+  Postgres, Blob, Azure OpenAI and Application Insights ingestion have private endpoints and public network access
+  off, and are reached from outside the VNet by just-in-time leases. The Terraform state account is closed with no
+  endpoint (leases only), and Log Analytics ingestion stays public
+  ([runbook section 5](../operations/AZURE-DEPLOYMENT.md#5-private-access)). Procedure:
+  [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
 - **Why:** managed point-in-time restore, high availability and encryption at rest, plus Flexible Server PG16
   shipping pgvector 0.8.7, meet D-03's original managed-Postgres objections, which were extension parity,
   image-change REINDEX and WAL archiving. Terraform and private-by-default are owner decisions.
