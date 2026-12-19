@@ -126,10 +126,12 @@ values that exist only after the first infra run (section 6).
 | Bot                | `auth.bot.*`, secret `microsoft-app-password`         | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO. Required when `features.teamsBot` is on.                                                                                     |
 | GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
 
-`RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin-group check calls Microsoft Graph
-(`apps/web/src/lib/graph-client.ts`), which throws without `MS_TENANT_ID`, `MS_CLIENT_ID` and `MS_CLIENT_SECRET`.
-Admin sign-in therefore needs `features.msGraph` (or those three variables set through `settings.env.web` and
-`settings.secretEnv.web`).
+`RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin check reads the token's `groups` claim.
+Only when a user is in too many groups for the token to carry them (Entra's groups overage, about 200) does it call
+Microsoft Graph (`apps/web/src/lib/graph-client.ts`), which needs `MS_TENANT_ID`, `MS_CLIENT_ID` and
+`MS_CLIENT_SECRET`. Without them that user is denied admin access (`apps/web/src/lib/admin-check.ts` logs
+`admin check denied`). Such users need `features.msGraph` on, or those three variables set through `settings.env.web`
+and `settings.secretEnv.web`.
 
 After the first infra run, create the bot's OAuth connection. Read the bot name from Azure, because it carries a
 unique suffix (`bot-rag-<name>-<suffix>`):
@@ -155,11 +157,11 @@ One JSON file per environment. `infra/azure/environments/example.json` is the co
 - `terraformState` names the state resource group, account and container from section 2.
 - `complianceMode: "strict"` requires `features.contentScanner`, a US `location` and a deployment type other than
   `global`. Section 7 covers the rest.
-- `openai.generation` is `{ model, version, capacityK }` or `null` for search-only. The example uses `gpt-6-astra`
-  `2026-09-03`, deployed as DataZoneStandard with `NoAutoUpgrade`. Look up the versions available in your region:
+- `openai.generation` is `{ model, version, capacityK }` or `null` for search-only. The example uses the low-cost test model `gpt-5-mini`
+  `2025-08-07`, deployed as DataZoneStandard with `NoAutoUpgrade`. Look up the versions available in your region:
 
   ```bash
-  az cognitiveservices model list -l <location> --query "[?model.name=='gpt-6-astra'].model.version" -o tsv
+  az cognitiveservices model list -l <location> --query "[?model.name=='gpt-5-mini'].model.version" -o tsv
   ```
 
 - `postgres` takes the SKU, tier, storage, `highAvailability` and `geoRedundantBackup`.
@@ -231,9 +233,15 @@ The deploy CLI opens its own leases and closes them in a `finally`: 120 minutes 
 apps phase (`INFRA_LEASE_MINUTES`, `APPS_LEASE_MINUTES`). The workflow's job timeouts (infra 150, apps 300 minutes)
 are longer, so a slow run ends in the CLI's `finally`, not in the runner stopping it.
 
-On SIGINT or SIGTERM (Ctrl-C, a cancelled or timed-out job) both CLIs close every lease the process still holds,
-print `close --lease <id>` for any they could not close, and exit 130 or 143
-(`infra/azure/src/access/open-leases.ts`). A hard kill (SIGKILL, a runner that dies, or a cancellation that escalates
+On SIGINT or SIGTERM (Ctrl-C, a cancelled or timed-out job) both CLIs stop opening access, close every lease the
+process still holds, print `close --lease <id>` for any they could not close, and exit 130 or 143
+(`infra/azure/src/access/open-leases.ts`). The `state` lease is the exception: Terraform gets the same Ctrl-C and may
+still be saving state and releasing its lock, so the CLI leaves that lease open while a Terraform process runs and
+closes it once Terraform exits (or 60 s after, if the main flow has not). After 10 minutes it gives up and prints the
+`close --lease` command for whatever is still open. Wait for the CLI to exit rather than pressing Ctrl-C again: a second interrupt makes Terraform quit without saving
+state. After a signal the CLI starts no further Terraform run and opens no further access. It does not forward the
+signal to Terraform, so a SIGTERM sent only to the CLI (some CI cancellations) lets the running Terraform command
+finish, with `state` kept open for it. A hard kill (SIGKILL, a runner that dies, or a cancellation that escalates
 to SIGKILL before the closes finish) skips that: the lease then stays open until it expires and the hourly sweep
 closes it. A Terraform state lock left by such a kill needs `force-unlock` (section 9).
 
@@ -506,7 +514,8 @@ password file) and deletes afterwards, so it cannot be repeated by hand. Then:
 - **Egress refused at boot.** A service names the host it refused. `EGRESS_ALLOWED_HOSTS` is built in
   `infra/azure/src/egress.ts` (OpenAI, Blob, the Application Insights hosts, and `rag-ollama-scanner` when the content
   scanner is on); add others with `extraEgressHosts`.
-- **Admin pages fail.** See section 3: the admin-group check needs Graph credentials.
+- **An admin is refused admin pages** and web logs `admin check denied`: the user has groups overage and web has no
+  Graph credentials. See section 3.
 
 ## 11. Cost
 
@@ -527,7 +536,7 @@ pay-as-you-go, no discounts, no free grants applied. Re-query before budgeting; 
 | Log Analytics ingestion                                     | $2.76 per GB ingested, 30-day retention; depends entirely on log volume (10 GB would be $27.60)                 | not estimated          |
 | Blob storage, ZRS                                           | $0.023 per GB-month hot; 100 GB would be $2.30                                                                  | volume dependent       |
 | Key Vault                                                   | $0.03 per 10,000 operations                                                                                     | under 1                |
-| Azure OpenAI                                                | per token, no standing charge; the `gpt-6-astra` and embedding meters are in the API under Foundry Models       | not estimated          |
+| Azure OpenAI                                                | per token, no standing charge; the `gpt-5-mini` and embedding meters are in the API under Foundry Models        | not estimated          |
 | Azure Bot (F0), Application Insights, VNet                  | F0 is the free SKU; Application Insights bills as Log Analytics ingestion; the VNet has no charge               | 0                      |
 | **Fixed total (above, excluding the "not estimated" rows)** |                                                                                                                 | **about 480 to 1,030** |
 
