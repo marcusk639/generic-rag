@@ -105,7 +105,11 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
 }
 
 function workerEnv(s: DeploySettings): EnvVar[] {
-  const env: EnvVar[] = [plain("WORKER_CONCURRENCY", "3")];
+  const env: EnvVar[] = [
+    plain("WORKER_CONCURRENCY", "3"),
+    // The worker serves no requests, but loadConfig requires at least one API token.
+    secret("API_TOKENS", "api-tokens"),
+  ];
   if (s.features.contentScanner) {
     env.push(
       plain("CONTENT_SCAN_BASE_URL", `http://${SCANNER_APP}/v1`),

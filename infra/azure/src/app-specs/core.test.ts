@@ -64,6 +64,13 @@ describe("core app specs", () => {
     expect([w.minReplicas, w.maxReplicas]).toEqual([1, 1]);
   });
 
+  it("worker gets API_TOKENS from Key Vault, which loadConfig requires at startup", () => {
+    expect(get(specs(), "rag-worker").env).toContainEqual({
+      name: "API_TOKENS",
+      secretRef: "api-tokens",
+    });
+  });
+
   it.each([true, false])(
     "api ingress external follows settings.apiExternal (%s)",
     (v) => {
@@ -178,7 +185,6 @@ describe("core app specs", () => {
       secretRef: "parser-secret",
     });
     const worker = get(specs(), "rag-worker");
-    expect(worker.env.map((e) => e.name)).not.toContain("API_TOKENS");
     expect(worker.env).toContainEqual({
       name: "MS_CLIENT_SECRET",
       secretRef: "ms-client-secret",
