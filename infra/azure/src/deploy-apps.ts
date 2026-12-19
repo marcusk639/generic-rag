@@ -62,6 +62,7 @@ export const STAGES: readonly { name: string; apps: readonly string[] }[] = [
 export const APPS_LEASE_MINUTES = 240;
 const POLL_MS = 10_000;
 const REVISION_TIMEOUT_MS = 10 * 60_000;
+const SMOKE_TIMEOUT_MS = 3 * 60_000;
 const MIGRATION_TIMEOUT_MS = 30 * 60_000;
 const APPLY_RETRY_MS = 60_000;
 const MIGRATE_JOB = "rag-migrate";
@@ -293,14 +294,22 @@ async function smokeCheck(
   for (const app of specs) {
     if (!app.ingress?.external || !app.probePath) continue;
     const url = `https://${app.name}.${o.containerAppsDefaultDomain}${app.probePath}`;
+    // A just-ready revision can take longer than one request timeout to answer
+    // through ingress, so each URL is retried until SMOKE_TIMEOUT_MS.
+    let last = "";
     try {
-      const status = await deps.httpStatus(url);
-      if (status !== 200)
-        failures.push(`${app.name}: ${url} answered ${status}`);
-    } catch (e) {
-      failures.push(
-        `${app.name}: ${url} failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      await pollUntil(deps, SMOKE_TIMEOUT_MS, "", async () => {
+        try {
+          const status = await deps.httpStatus(url);
+          if (status === 200) return true;
+          last = `${app.name}: ${url} answered ${status}`;
+        } catch (e) {
+          last = `${app.name}: ${url} failed: ${e instanceof Error ? e.message : String(e)}`;
+        }
+        return undefined;
+      });
+    } catch {
+      failures.push(last);
     }
   }
   if (failures.length > 0) {

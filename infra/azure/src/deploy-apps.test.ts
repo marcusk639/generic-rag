@@ -230,6 +230,26 @@ describe("deployApps", () => {
     expect(h.httpCalls.some((u) => u.includes("rag-api"))).toBe(false);
   });
 
+  it("retries a health URL that times out until it answers 200", async () => {
+    const h = deployHarness();
+    ready(h);
+    const domain = h.outputs.containerAppsDefaultDomain;
+    const web = `https://rag-web.${domain}/api/health`;
+    let webCalls = 0;
+    const deps = {
+      ...h.deps,
+      httpStatus: async (url: string) => {
+        if (url !== web) return 200;
+        webCalls += 1;
+        if (webCalls < 3)
+          throw new Error("The operation was aborted due to timeout");
+        return 200;
+      },
+    };
+    await expect(deployApps(s, h.outputs, TAG, deps)).resolves.not.toThrow();
+    expect(webCalls).toBe(3);
+  });
+
   it("retries a failed stage apply once after 60 s, then gives up", async () => {
     const h = deployHarness();
     ready(h);
