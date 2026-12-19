@@ -43,8 +43,8 @@ const specs = buildAppSpecs(
     auth: { oidcAudience: "api://example" },
     openai: {
       generation: {
-        model: "gpt-6-astra",
-        version: "2026-09-03",
+        model: "gpt-5-mini",
+        version: "2025-08-07",
         capacityK: 100,
         apiVersion: "2025-04-01-preview",
       },

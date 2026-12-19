@@ -51,7 +51,7 @@ const exampleOutputsBase: InfraOutputs = {
   openaiEndpoint: "https://oai-rag-example-abc123.openai.azure.com",
   openaiAccountName: "oai-rag-example-abc123",
   openaiEmbeddingDeployment: "text-embedding-3-large",
-  openaiGenerationDeployment: "gpt-6-astra",
+  openaiGenerationDeployment: "gpt-5-mini",
   postgresFqdn: "psql-rag-example-abc123.postgres.database.azure.com",
   postgresServerName: "psql-rag-example-abc123",
   postgresAdminUser: "ragadmin",

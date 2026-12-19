@@ -21,7 +21,7 @@ function raw(overrides: Record<string, unknown> = {}) {
     openai_endpoint: out("https://oai-rag-example-abc123.openai.azure.com/"),
     openai_account_name: out("oai-rag-example-abc123"),
     openai_embedding_deployment: out("text-embedding-3-large"),
-    openai_generation_deployment: out("gpt-6-astra"),
+    openai_generation_deployment: out("gpt-5-mini"),
     postgres_fqdn: out("psql-rag-example-abc123.postgres.database.azure.com"),
     postgres_server_name: out("psql-rag-example-abc123"),
     postgres_admin_user: out("ragadmin"),

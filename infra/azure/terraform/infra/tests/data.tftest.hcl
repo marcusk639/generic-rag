@@ -51,8 +51,8 @@ variables {
   openai_sku_name                 = "DataZoneStandard"
   embedding_capacity_k            = 100
   generation_enabled              = true
-  generation_model                = "gpt-6-astra"
-  generation_version              = "2026-09-03"
+  generation_model                = "gpt-5-mini"
+  generation_version              = "2025-08-07"
   generation_capacity_k           = 100
   postgres_sku_name               = "GP_Standard_D2ds_v5"
   postgres_storage_mb             = 131072
@@ -118,7 +118,7 @@ run "the_embedding_deployment_is_text_embedding_3_large_version_1" {
   }
 
   assert {
-    condition     = length(azurerm_cognitive_deployment.generation) == 1 && azurerm_cognitive_deployment.generation[0].name == "gpt-6-astra" && azurerm_cognitive_deployment.generation[0].model[0].version == "2026-09-03"
+    condition     = length(azurerm_cognitive_deployment.generation) == 1 && azurerm_cognitive_deployment.generation[0].name == "gpt-5-mini" && azurerm_cognitive_deployment.generation[0].model[0].version == "2025-08-07"
     error_message = "the generation deployment must follow the generation_* variables"
   }
 }

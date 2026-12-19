@@ -261,16 +261,16 @@ describe("core app specs", () => {
     }
     const withGen = envOf(get(specs(), "rag-api"));
     expect(withGen.GENERATION_PROVIDER).toBe("azure-openai");
-    expect(withGen.GENERATION_MODEL).toBe("gpt-6-astra");
-    expect(withGen.AZURE_OPENAI_GENERATION_DEPLOYMENT).toBe("gpt-6-astra");
+    expect(withGen.GENERATION_MODEL).toBe("gpt-5-mini");
+    expect(withGen.AZURE_OPENAI_GENERATION_DEPLOYMENT).toBe("gpt-5-mini");
     expect("AZURE_OPENAI_GENERATION_API_VERSION" in withGen).toBe(false);
     const pinned = envOf(
       get(
         specs({
           openai: {
             generation: {
-              model: "gpt-6-astra",
-              version: "2026-09-03",
+              model: "gpt-5-mini",
+              version: "2025-08-07",
               capacityK: 100,
               apiVersion: "2025-04-01-preview",
             },
