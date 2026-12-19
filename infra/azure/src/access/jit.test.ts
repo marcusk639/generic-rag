@@ -280,6 +280,82 @@ describe("openAccess", () => {
   });
 });
 
+describe("openAccess with an IP rule already in place", () => {
+  it("treats ACR's duplicate-rule refusal as done, since another lease from the same address added it", async () => {
+    const h = harness(IP);
+    h.fake.on(
+      ["acr", "network-rule", "add"],
+      azFailure(
+        ["acr", "network-rule", "add"],
+        `(BadRequest) IP rule is not valid - Found duplicate IP address or range ${IP}..`,
+      ),
+    );
+    const lease = await openAccess("acr", settings, outputs, h.deps, {
+      minutes: 30,
+    });
+    expect(Object.keys(h.store.get(lease.resourceId)?.tags ?? {})).toEqual([
+      `rag-jit-${lease.id}`,
+    ]);
+  });
+
+  it("still fails, and rolls back, on any other rule error", async () => {
+    const h = harness(IP);
+    h.fake.on(
+      ["acr", "network-rule", "add"],
+      azFailure(["acr", "network-rule", "add"], "(Forbidden) not allowed"),
+    );
+    await expect(
+      openAccess("acr", settings, outputs, h.deps, { minutes: 30 }),
+    ).rejects.toThrow(/not allowed/);
+    const ids = [...h.store.keys()];
+    expect(
+      ids.every((id) => Object.keys(h.store.get(id)!.tags).length === 0),
+    ).toBe(true);
+  });
+});
+
+describe("closeAccess and the lease tag", () => {
+  /** Replaces the fake's tag update so the first `misses` deletes do not take effect. */
+  function deletesThatMiss(h: ReturnType<typeof harness>, misses: number) {
+    let deletes = 0;
+    h.fake.on(["tag", "update"], (args) => {
+      const e = h.store.get(args[args.indexOf("--resource-id") + 1]!)!;
+      const tag = args[args.indexOf("--tags") + 1]!;
+      if (args.includes("Delete")) {
+        deletes += 1;
+        if (deletes > misses) delete e.tags[tag];
+      } else {
+        const eq = tag.indexOf("=");
+        e.tags[tag.slice(0, eq)] = tag.slice(eq + 1);
+      }
+      return "";
+    });
+    return () => deletes;
+  }
+
+  it("re-sends the delete until the tag no longer reads back", async () => {
+    const h = harness(IP);
+    const lease = await openAccess("acr", settings, outputs, h.deps, {
+      minutes: 30,
+    });
+    const deletes = deletesThatMiss(h, 1);
+    await closeAccess(lease, settings, h.deps);
+    expect(deletes()).toBe(2);
+    expect(h.store.get(lease.resourceId)?.tags).toEqual({});
+  });
+
+  it("fails naming the tag when it still reads back after a minute", async () => {
+    const h = harness(IP);
+    const lease = await openAccess("acr", settings, outputs, h.deps, {
+      minutes: 30,
+    });
+    deletesThatMiss(h, Number.POSITIVE_INFINITY);
+    await expect(closeAccess(lease, settings, h.deps)).rejects.toThrow(
+      new RegExp(`rag-jit-${lease.id} still reads back`),
+    );
+  });
+});
+
 describe("closeAccess", () => {
   it("closing the last lease turns public access off; closing one of two leaves it on", async () => {
     const h = harness(IP);

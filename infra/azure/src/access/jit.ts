@@ -62,6 +62,58 @@ export class AccessNotReadyError extends Error {
   }
 }
 
+/**
+ * ACR rejects an IP rule it already has ("Found duplicate IP address or range"), which
+ * happens when another live lease from the same address added it. The rule is what
+ * this open needs, so that refusal counts as done.
+ */
+async function ignoringDuplicateRule(
+  run: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await run();
+  } catch (e) {
+    if (/duplicate IP address/i.test(errorText(e))) return;
+    throw e;
+  }
+}
+
+const TAG_GONE_TIMEOUT_MS = 60_000;
+const TAG_GONE_POLL_MS = 5_000;
+
+/**
+ * Deletes the lease's tag and waits until a read no longer shows it. Seen on ACR: a
+ * tag delete followed seconds later by another lease's open came back, because the
+ * open's read-modify-write of the registry read the old tags and wrote them back.
+ * Returning only once the delete reads back narrows that window; a tag that still
+ * survives is an unexpired lease to `status` and is closed at expiry by the sweep.
+ */
+async function deleteLeaseTag(lease: Lease, deps: AccessDeps): Promise<void> {
+  const name = `${LEASE_TAG_PREFIX}${lease.id}`;
+  const deadline = deps.now().getTime() + TAG_GONE_TIMEOUT_MS;
+  for (;;) {
+    await deps.az([
+      "tag",
+      "update",
+      "--resource-id",
+      lease.resourceId,
+      "--operation",
+      "Delete",
+      "--tags",
+      name,
+      ...QUIET,
+    ]);
+    const { tags } = await readResourceState(deps.az, lease.resourceId);
+    if (!(name in tags)) return;
+    if (deps.now().getTime() >= deadline) {
+      throw new Error(
+        `the ${lease.target} lease tag ${name} still reads back after delete; run close again, or the sweep closes it at expiry`,
+      );
+    }
+    await deps.sleep(TAG_GONE_POLL_MS);
+  }
+}
+
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -172,7 +224,7 @@ async function openAccessNow(
     assertNotShuttingDown();
     await deps.az(enableArgs(t, r));
     assertNotShuttingDown();
-    await deps.az(allowIpArgs(t, r, ip, lease.id));
+    await ignoringDuplicateRule(() => deps.az(allowIpArgs(t, r, ip, lease.id)));
     await waitUntilReady(t, r, deps);
   } catch (e) {
     // A lease that never became usable must not leave the firewall open.
@@ -245,17 +297,7 @@ async function closeAccessNow(
   }
 
   // The record goes last: any failure above leaves it for `close` or the sweep to retry.
-  await deps.az([
-    "tag",
-    "update",
-    "--resource-id",
-    lease.resourceId,
-    "--operation",
-    "Delete",
-    "--tags",
-    `${LEASE_TAG_PREFIX}${lease.id}`,
-    ...QUIET,
-  ]);
+  await deleteLeaseTag(lease, deps);
   unregisterOpenLease(lease.id);
   deps.log(
     stillLeased
