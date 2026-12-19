@@ -14,7 +14,16 @@ export async function isAdmin(session: Session): Promise<boolean> {
   if (!adminGroupId) return false;
 
   if (session.hasGroupsOverage) {
-    return isUserInGroup(session.oid, adminGroupId);
+    try {
+      return await isUserInGroup(session.oid, adminGroupId);
+    } catch (e) {
+      // Without Graph credentials (msGraph off) or on a Graph outage, fail closed instead of erroring the page.
+      console.warn(
+        "admin check denied: groups overage and the Graph membership check failed",
+        e instanceof Error ? e.message : String(e),
+      );
+      return false;
+    }
   }
   return (session.groups ?? []).includes(adminGroupId);
 }

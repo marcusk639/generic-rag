@@ -39,6 +39,21 @@ describe("isAdmin", () => {
     expect(isUserInGroup).toHaveBeenCalledWith("aad-oid-1", "admins-group-id");
   });
 
+  it("denies, rather than failing the page, when the Graph check cannot run (e.g. no Graph credentials)", async () => {
+    process.env.RAG_ADMINS_GROUP_ID = "admins-group-id";
+    vi.mocked(isUserInGroup).mockRejectedValueOnce(
+      new Error("MS_CLIENT_ID is not set"),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const session = baseSession({ groups: undefined, hasGroupsOverage: true });
+    await expect(isAdmin(session)).resolves.toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("admin check denied"),
+      expect.anything(),
+    );
+    warn.mockRestore();
+  });
+
   it("returns false from the Graph fallback when not a member", async () => {
     process.env.RAG_ADMINS_GROUP_ID = "admins-group-id";
     vi.mocked(isUserInGroup).mockResolvedValueOnce(false);
