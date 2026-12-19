@@ -49,6 +49,9 @@ export function buildInfraVars(
     generation_model: g?.model ?? "",
     generation_version: g?.version ?? "",
     generation_capacity_k: g?.capacityK ?? 0,
+    generation_sku_name: openaiSkuName(
+      g?.deploymentType ?? s.openai.deploymentType,
+    ),
     postgres_sku_name: postgresSkuName(s.postgres),
     postgres_storage_mb: s.postgres.storageGb * 1024,
     postgres_high_availability: s.postgres.highAvailability,

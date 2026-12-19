@@ -30,7 +30,9 @@ resource "azapi_resource" "storage" {
   }
 }
 
-resource "azapi_resource" "blob_service" {
+# Azure creates blobServices/default with the account, so it is updated, not created
+# (azapi_resource fails with "Resource already exists").
+resource "azapi_update_resource" "blob_service" {
   type      = "Microsoft.Storage/storageAccounts/blobServices@2023-05-01"
   name      = "default"
   parent_id = azapi_resource.storage.id
@@ -49,7 +51,7 @@ resource "azapi_resource" "blob_service" {
 resource "azapi_resource" "originals" {
   type      = "Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01"
   name      = "originals"
-  parent_id = azapi_resource.blob_service.id
+  parent_id = "${azapi_resource.storage.id}/blobServices/default"
 
   body = {
     properties = {
@@ -58,6 +60,8 @@ resource "azapi_resource" "originals" {
   }
 
   response_export_values = []
+
+  depends_on = [azapi_update_resource.blob_service]
 }
 
 # Chain: account, blob service, container, then the private endpoint, so the

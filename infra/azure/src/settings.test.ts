@@ -11,7 +11,7 @@ type RawSettings = {
   nameSalt: string;
   location: string;
   complianceMode: string;
-  openai: { deploymentType: string };
+  openai: { deploymentType: string; generation?: Record<string, unknown> };
   features: Record<string, boolean>;
   auth: Record<string, unknown>;
   terraformState?: Record<string, unknown>;
@@ -44,6 +44,18 @@ describe("loadSettings", () => {
         s.openai.deploymentType = "global";
       }),
     ).toThrow(/deploymentType/);
+  });
+
+  it("rejects a global generation override under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.openai.generation = {
+          ...s.openai.generation,
+          deploymentType: "global",
+        };
+      }),
+    ).toThrow(/generation\.deploymentType/);
   });
 
   it("rejects a location outside US_AZURE_REGIONS under strict", () => {

@@ -61,12 +61,22 @@ variable "app_insights_enabled" {
 }
 
 variable "openai_sku_name" {
-  description = "Azure OpenAI deployment SKU: Standard, DataZoneStandard or GlobalStandard."
+  description = "Embedding deployment SKU: Standard, DataZoneStandard or GlobalStandard."
   type        = string
 
   validation {
     condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.openai_sku_name)
     error_message = "openai_sku_name must be Standard, DataZoneStandard or GlobalStandard."
+  }
+}
+
+variable "generation_sku_name" {
+  description = "Generation deployment SKU: Standard, DataZoneStandard or GlobalStandard. Can differ from openai_sku_name when quota exists for one SKU but not the other."
+  type        = string
+
+  validation {
+    condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.generation_sku_name)
+    error_message = "generation_sku_name must be Standard, DataZoneStandard or GlobalStandard."
   }
 }
 

@@ -51,7 +51,7 @@ resource "azurerm_cognitive_deployment" "generation" {
   }
 
   sku {
-    name     = var.openai_sku_name
+    name     = var.generation_sku_name
     capacity = var.generation_capacity_k
   }
 

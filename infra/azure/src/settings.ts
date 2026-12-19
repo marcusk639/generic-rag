@@ -99,6 +99,10 @@ export const DeploySettingsSchema = z
           version: z.string().min(1),
           capacityK: z.number().int().min(1),
           apiVersion: z.string().min(1).optional(),
+          /** Overrides `openai.deploymentType` for this deployment only, when quota exists for one SKU but not the other. */
+          deploymentType: z
+            .enum(["standard", "datazone-us", "global"])
+            .optional(),
         })
         .nullable(),
     }),
@@ -160,6 +164,13 @@ export const DeploySettingsSchema = z
         fieldIssue(
           ctx,
           ["openai", "deploymentType"],
+          '"global" is refused under strict compliance',
+        );
+      }
+      if (s.openai.generation?.deploymentType === "global") {
+        fieldIssue(
+          ctx,
+          ["openai", "generation", "deploymentType"],
           '"global" is refused under strict compliance',
         );
       }

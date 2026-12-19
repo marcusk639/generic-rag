@@ -54,6 +54,7 @@ variables {
   generation_model                = "gpt-5-mini"
   generation_version              = "2025-08-07"
   generation_capacity_k           = 100
+  generation_sku_name             = "GlobalStandard"
   postgres_sku_name               = "GP_Standard_D2ds_v5"
   postgres_storage_mb             = 131072
   postgres_high_availability      = false
@@ -120,6 +121,11 @@ run "the_embedding_deployment_is_text_embedding_3_large_version_1" {
   assert {
     condition     = length(azurerm_cognitive_deployment.generation) == 1 && azurerm_cognitive_deployment.generation[0].name == "gpt-5-mini" && azurerm_cognitive_deployment.generation[0].model[0].version == "2025-08-07"
     error_message = "the generation deployment must follow the generation_* variables"
+  }
+
+  assert {
+    condition     = azurerm_cognitive_deployment.generation[0].sku[0].name == "GlobalStandard" && azurerm_cognitive_deployment.generation[0].sku[0].capacity == 100
+    error_message = "generation SKU must follow generation_sku_name, independent of the embedding's openai_sku_name"
   }
 }
 
@@ -229,7 +235,7 @@ run "storage_refuses_shared_keys_public_blobs_and_public_network_access" {
   }
 
   assert {
-    condition     = azapi_resource.blob_service.body.properties.isVersioningEnabled == true && azapi_resource.blob_service.body.properties.deleteRetentionPolicy.days == 30 && azapi_resource.blob_service.body.properties.containerDeleteRetentionPolicy.days == 30
+    condition     = azapi_update_resource.blob_service.body.properties.isVersioningEnabled == true && azapi_update_resource.blob_service.body.properties.deleteRetentionPolicy.days == 30 && azapi_update_resource.blob_service.body.properties.containerDeleteRetentionPolicy.days == 30
     error_message = "versioning on, 30-day blob and container delete retention"
   }
 

@@ -59,11 +59,27 @@ describe("buildInfraVars", () => {
       generation_model: "gpt-5-mini",
       generation_version: "2025-08-07",
       generation_capacity_k: 100,
+      generation_sku_name: "DataZoneStandard",
       postgres_sku_name: "GP_Standard_D2ds_v5",
       postgres_storage_mb: 128 * 1024,
       postgres_high_availability: false,
       postgres_geo_redundant_backup: false,
       postgres_admin_password_version: 1,
+    });
+  });
+
+  it("gives generation its own SKU when generation.deploymentType overrides the embedding's", () => {
+    const vars = buildInfraVars(
+      exampleSettings({
+        openai: {
+          deploymentType: "standard",
+          generation: { deploymentType: "datazone-us" },
+        },
+      }),
+    );
+    expect(vars).toMatchObject({
+      openai_sku_name: "Standard",
+      generation_sku_name: "DataZoneStandard",
     });
   });
 

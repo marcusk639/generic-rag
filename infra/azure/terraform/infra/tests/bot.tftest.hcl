@@ -55,6 +55,7 @@ variables {
   generation_model              = "gpt-5-mini"
   generation_version            = "2025-08-07"
   generation_capacity_k         = 100
+  generation_sku_name           = "DataZoneStandard"
   postgres_sku_name             = "GP_Standard_D2ds_v5"
   postgres_storage_mb           = 131072
   postgres_high_availability    = false
