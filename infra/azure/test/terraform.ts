@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe } from "vitest";
 
@@ -15,16 +16,22 @@ export function runTerraformTests(root: "infra" | "apps"): {
   output: string;
 } {
   const chdir = `-chdir=${join(terraformDir, root)}`;
+  // Its own data dir: after a deploy, the module's .terraform points at the real
+  // azurerm backend, and `init -backend=false` there still tries to load that state.
+  const runEnv = {
+    ...env,
+    TF_DATA_DIR: join(tmpdir(), "rag-infra-azure-tftest", root),
+  };
   const init = spawnSync(
     "terraform",
     [chdir, "init", "-backend=false", "-input=false", "-no-color"],
-    { env, encoding: "utf8" },
+    { env: runEnv, encoding: "utf8" },
   );
   if (init.status !== 0) {
     return { code: init.status ?? 1, output: `${init.stdout}${init.stderr}` };
   }
   const test = spawnSync("terraform", [chdir, "test", "-no-color"], {
-    env,
+    env: runEnv,
     encoding: "utf8",
   });
   return { code: test.status ?? 1, output: `${test.stdout}${test.stderr}` };
