@@ -164,6 +164,16 @@ One JSON file per environment. `infra/azure/environments/example.json` is the co
   az cognitiveservices model list -l <location> --query "[?model.name=='gpt-5-mini'].model.version" -o tsv
   ```
 
+  Both deployments use `openai.deploymentType` unless `openai.generation.deploymentType` overrides it for generation.
+  Use the override when quota exists for the two models under different SKUs; for example, a new pay-as-you-go
+  subscription may have `text-embedding-3-large` quota only under `Standard`, and GPT-5 models only under
+  `DataZoneStandard`. Check before choosing:
+
+  ```bash
+  az cognitiveservices usage list -l <location> \
+    --query "[?contains(name.value,'text-embedding-3-large') || contains(name.value,'<model>')].{name:name.value, limit:limit}" -o table
+  ```
+
 - `postgres` takes the SKU, tier, storage, `highAvailability` and `geoRedundantBackup`.
 - `apiExternal` (default off), `mcpExternal` (default on) and `mcpAllowedOrigins` set exposure. See section 10 for what
   an empty origin list does.
@@ -339,7 +349,27 @@ public exposure during a lease are unacceptable.
    The apps phase rolls out in stages (sidecars, `rag-migrate`, worker, backends, frontends), waits for each revision
    to become ready, runs the migrate job and waits for it, and finally checks `/health` on every externally exposed app.
 
-6. Verify: `https://rag-web.<domain>/api/health` answers 200; sign in; ask a question. Then
+6. Set up sensitivity labels before ingesting anything. A new environment has no label and no label policy, so the
+   worker quarantines every document (`label gate refused (no-policy)` in the worker log) and nothing is indexed.
+   Label writes need an admin principal with `canManageLabels`; plain `API_TOKENS` never have it. Put one in a Key
+   Vault secret (inside a `keyvault` lease) and map it with `secretEnv`, then re-run the apps phase:
+
+   ```json
+   [
+     {
+       "token": "<random>",
+       "allowedSourceIds": [],
+       "isAdmin": true,
+       "canManageLabels": true
+     }
+   ]
+   ```
+
+   with `"secretEnv": { "api": { "API_PRINCIPALS": "<secret name>" } }`. With that token, create a label
+   (`POST /admin/labels`), publish a policy that allows it (`POST /admin/label-policy`) and label each source
+   (`PUT /admin/sources/:id/label`). The routes are listed in `apps/api/src/routes/labels.ts`.
+
+7. Verify: `https://rag-web.<domain>/api/health` answers 200; sign in; ask a question. Then
    `pnpm azure:access --settings <file> status` reports no lease and no drift, and
    `az resource list -g <rg> --query "[?properties.publicNetworkAccess=='Enabled'].name"` is empty.
 
@@ -571,7 +601,21 @@ Follow-up for the operator before go-live:
 - **A non-admin Postgres role.** Every app connects as `ragadmin`, a member of `azure_pg_admin` (not a superuser).
   Creating least-privilege roles per app is an explicit go-live decision.
 
-Assumptions _proven at the first sandbox deploy_ (none has been run against Azure):
+A first sandbox deploy ran on 2026-12-18 (eastus2, `complianceMode: "none"`, scanner, Teams bot and Graph off) and was
+then deleted. It confirmed:
+
+- The infra apply with only the `state` and `keyvault` leases open (no Blob, OpenAI or Postgres data-plane access).
+- The staged apps rollout: revision readiness and migrate-job status matching, `/health` on web and MCP, apps
+  reaching Flexible Server through the private endpoint with `DATABASE_SSL=require`, and the Application Insights
+  loader starting in the real images.
+- An end-to-end answer: a custom-source upload parsed, embedded (`text-embedding-3-large`, `Standard`), indexed and
+  answered with a citation by `gpt-5.4-mini` (`DataZoneStandard`), through managed identity and private endpoints.
+
+It also found four bugs, now fixed: `blobServices/default` was created rather than updated (Azure creates it with the
+account); the worker lacked `API_TOKENS` and could not start; the smoke check gave up after one 15 s request; and on
+ACR a closed lease's tag could come back, after which a lease from the same IP failed on a duplicate IP rule.
+
+Assumptions still _to prove at a sandbox deploy_:
 
 - `verify-full` TLS to Flexible Server through the private endpoint (fallback `no-verify`, section 10).
 - Secret-volume `sub_path` mounts for the compliance files (fallback `azapi_update_resource`).
@@ -580,7 +624,6 @@ Assumptions _proven at the first sandbox deploy_ (none has been run against Azur
 - Live Azure behaviour of tag deletion by name, ACR and Cognitive Services exact-string IP rule removal,
   `az resource update` on Cognitive Services, `az ... -o tsv` returning a null `latestReadyRevisionName`, and the
   job-execution status strings the CLI matches.
-- That the infra apply needs no Blob, OpenAI or Postgres data-plane access (only `state` and `keyvault` leases are open).
 - That console logs land in `AzureDiagnostics` with category `ContainerAppConsoleLogs`.
 - That a security group id works in `deployerPrincipalId` or `operatorPrincipalIds`.
 - RBAC propagation of the Key Vault Secrets Officer assignment created in the same apply as the vault, against the
@@ -593,6 +636,4 @@ Assumptions _proven at the first sandbox deploy_ (none has been run against Azur
   self-hosted runner outside Azure, or a state account in a region the runners do not use.
 - That a cancelled or timed-out job's signal reaches the CLI through `pnpm` and `tsx`, and that the runner's grace
   period before SIGKILL is long enough to close the open leases. Anything left is closed by the hourly sweep.
-- The Application Insights loader (`--import @azure/monitor-opentelemetry/loader`) inside the real images; it could not
-  be built locally because of an existing pnpm catalog error in the app Dockerfiles.
 - That the exporter tolerates a blocked OneSettings host (not verified).
