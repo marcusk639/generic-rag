@@ -15,6 +15,7 @@ type RawSettings = {
   features: Record<string, boolean>;
   auth: Record<string, unknown>;
   terraformState?: Record<string, unknown>;
+  deployerPrincipalId?: unknown;
   operatorPrincipalIds?: unknown;
   secretEnv?: Record<string, Record<string, string>>;
 };
@@ -143,6 +144,21 @@ describe("loadSettings", () => {
         s.operatorPrincipalIds = ["alice@example.com"];
       }),
     ).toThrow(/operatorPrincipalIds/);
+  });
+
+  it("rejects an operator who is also the deployer or listed twice, ignoring case", () => {
+    const a = "00000000-0000-0000-0000-0000000000a1";
+    expect(() =>
+      load((s) => {
+        s.deployerPrincipalId = a;
+        s.operatorPrincipalIds = [a.toUpperCase()];
+      }),
+    ).toThrow(/operatorPrincipalIds.*listed twice/s);
+    expect(() =>
+      load((s) => {
+        s.operatorPrincipalIds = [a, a];
+      }),
+    ).toThrow(/listed twice/);
   });
 
   it("accepts secretEnv values that are valid Key Vault and Container Apps secret names", () => {

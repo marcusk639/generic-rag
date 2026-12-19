@@ -143,6 +143,18 @@ export const DeploySettingsSchema = z
     secretEnv: perServiceSecrets.default({}),
   })
   .superRefine((s, ctx) => {
+    // Each principal gets the same role assignments; listing one twice makes the apply fail with a 409.
+    const seen = new Set([s.deployerPrincipalId.toLowerCase()]);
+    s.operatorPrincipalIds.forEach((id, i) => {
+      if (seen.has(id.toLowerCase())) {
+        fieldIssue(
+          ctx,
+          ["operatorPrincipalIds", String(i)],
+          `${id} is listed twice (as deployerPrincipalId or another operator)`,
+        );
+      }
+      seen.add(id.toLowerCase());
+    });
     if (s.complianceMode === "strict") {
       if (s.openai.deploymentType === "global") {
         fieldIssue(

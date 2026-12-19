@@ -11,6 +11,7 @@ import {
 import { createDeployDeps, resolveSettingsPath } from "./deps.js";
 import type { InfraOutputs } from "./infra-outputs.js";
 import { loadSettings, type DeploySettings } from "./settings.js";
+import { terraformRunning } from "./tf.js";
 
 export type Phase = "infra" | "apps" | "all";
 
@@ -80,9 +81,11 @@ export async function runDeploy(
 
 async function main(): Promise<void> {
   // A cancelled or timed-out job closes its open leases before exiting.
+  // The `state` lease stays open while terraform (which got the same Ctrl-C) saves state.
   installLeaseSignalHandlers(process, {
     write: (text) => process.stderr.write(text),
     exit: (code) => process.exit(code),
+    busy: terraformRunning,
   });
   const args = parseCliArgs(process.argv.slice(2));
   const s = loadSettings(resolveSettingsPath(args.settings));

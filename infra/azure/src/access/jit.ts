@@ -13,8 +13,12 @@ import {
   type Lease,
 } from "./leases.js";
 import {
+  assertNotShuttingDown,
+  beginOpen,
   closeCommand,
+  closeOnce,
   registerOpenLease,
+  ShutdownError,
   unregisterOpenLease,
 } from "./open-leases.js";
 import {
@@ -71,6 +75,8 @@ async function waitUntilReady(
   if (!args) return;
   const deadline = deps.now().getTime() + PROBE_TIMEOUT_MS;
   for (;;) {
+    // After a signal the handler has turned access off, so probing on only delays the exit.
+    assertNotShuttingDown();
     try {
       await deps.az(args);
       return;
@@ -84,6 +90,23 @@ async function waitUntilReady(
 }
 
 export async function openAccess(
+  t: AccessTarget,
+  s: DeploySettings,
+  o: InfraOutputs | null,
+  deps: AccessDeps,
+  opts: { ip?: string; minutes: number },
+): Promise<Lease> {
+  // A signal handler waits for opens in flight, so it never exits mid-open.
+  const done = beginOpen();
+  try {
+    assertNotShuttingDown();
+    return await openAccessNow(t, s, o, deps, opts);
+  } finally {
+    done();
+  }
+}
+
+async function openAccessNow(
   t: AccessTarget,
   s: DeploySettings,
   o: InfraOutputs | null,
@@ -138,19 +161,28 @@ export async function openAccess(
       ...QUIET,
     ]);
     // From here a signal handler can close it (see open-leases.ts).
-    registerOpenLease(lease, () => closeAccess(lease, s, deps));
+    // The handler wraps this in closeOnce itself, so it shares a run with closeAccess.
+    registerOpenLease(lease, () => closeAccessNow(lease, s, deps));
     if (t === "postgres") {
       // A lease must never re-activate a hand-made rule (0.0.0.0 means all of Azure):
       // remove every firewall rule no live lease backs before public access goes on.
       await removeUnbackedRules(t, r, deps);
     }
+    // Once a signal is closing leases, turning access on would race its close.
+    assertNotShuttingDown();
     await deps.az(enableArgs(t, r));
+    assertNotShuttingDown();
     await deps.az(allowIpArgs(t, r, ip, lease.id));
     await waitUntilReady(t, r, deps);
   } catch (e) {
     // A lease that never became usable must not leave the firewall open.
     try {
       await closeAccess(lease, s, deps);
+      if (e instanceof ShutdownError) {
+        // The signal handler's close may have run while this open's enable was still in
+        // flight, so the enable can land after its disable. Close again now that it has.
+        await closeAccessNow(lease, s, deps);
+      }
     } catch (closeError) {
       deps.log(
         `azure:access: could not roll back ${t} lease ${lease.id}: ${errorText(closeError)}. Finish it with: ${closeCommand(lease)}`,
@@ -164,7 +196,16 @@ export async function openAccess(
   return lease;
 }
 
-export async function closeAccess(
+export function closeAccess(
+  lease: Lease,
+  s: DeploySettings,
+  deps: AccessDeps,
+): Promise<void> {
+  // A signal handler and the main flow may close the same lease at once; they share one run.
+  return closeOnce(lease.id, () => closeAccessNow(lease, s, deps));
+}
+
+async function closeAccessNow(
   lease: Lease,
   _s: DeploySettings,
   deps: AccessDeps,

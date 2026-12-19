@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { assertNotShuttingDown } from "./access/open-leases.js";
 import type { DeploySettings } from "./settings.js";
 
 /** Runs `terraform -chdir=<pkg>/terraform/<root> <args>`; rejects with `TfError`. */
@@ -39,20 +40,35 @@ export function backendConfigArgs(s: DeploySettings, key: string): string[] {
   ].map((pair) => `-backend-config=${pair}`);
 }
 
-const execTerraform: Exec = (file, args, env) =>
+let running = 0;
+
+/** True while a terraform child is alive; it may be saving state or releasing its lock. */
+export function terraformRunning(): boolean {
+  return running > 0;
+}
+
+export const execTerraform: Exec = (file, args, env) =>
   new Promise((resolve, reject) => {
-    execFile(
-      file,
-      [...args],
-      { env, maxBuffer: 64 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(new Error(stderr || error.message));
-          return;
-        }
-        resolve(stdout);
-      },
-    );
+    running += 1;
+    try {
+      execFile(
+        file,
+        [...args],
+        { env, maxBuffer: 64 * 1024 * 1024 },
+        (error, stdout, stderr) => {
+          running -= 1;
+          if (error) {
+            reject(new Error(stderr || error.message));
+            return;
+          }
+          resolve(stdout);
+        },
+      );
+    } catch (e) {
+      // execFile throws synchronously on invalid arguments; the callback never runs.
+      running -= 1;
+      reject(e instanceof Error ? e : new Error(String(e)));
+    }
   });
 
 /** Flags every subcommand gets right after its name. */
@@ -73,6 +89,8 @@ export function createTf(
   exec: Exec = execTerraform,
 ): Tf {
   return async (root, args) => {
+    // After a signal no new terraform run starts: the handler is closing the leases it would need.
+    assertNotShuttingDown();
     const [command, ...rest] = args;
     const full = [
       `-chdir=${join(opts.pkgDir, "terraform", root)}`,

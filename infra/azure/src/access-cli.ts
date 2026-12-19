@@ -10,6 +10,7 @@ import {
 import { installLeaseSignalHandlers } from "./access/open-leases.js";
 import { ALL_TARGETS, type AccessTarget } from "./access/targets.js";
 import { readInfraOutputs, type DeployDeps } from "./deploy-infra.js";
+import { terraformRunning } from "./tf.js";
 import { createDeployDeps, resolveSettingsPath } from "./deps.js";
 import type { InfraOutputs } from "./infra-outputs.js";
 import { loadSettings, type DeploySettings } from "./settings.js";
@@ -356,6 +357,7 @@ async function main(): Promise<void> {
   installLeaseSignalHandlers(process, {
     write: (text) => process.stderr.write(text),
     exit: (code) => process.exit(code),
+    busy: terraformRunning,
   });
   const args = parseAccessArgs(process.argv.slice(2));
   const s = loadSettings(resolveSettingsPath(args.settings));

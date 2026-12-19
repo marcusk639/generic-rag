@@ -1,6 +1,59 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createLeaseSignalHandler,
+  resetOpenLeases,
+  ShutdownError,
+} from "./access/open-leases.js";
 import { exampleSettings } from "./test-fixtures.js";
-import { backendConfigArgs, createTf, TfError, type Exec } from "./tf.js";
+import {
+  backendConfigArgs,
+  createTf,
+  execTerraform,
+  terraformRunning,
+  TfError,
+  type Exec,
+} from "./tf.js";
+
+afterEach(() => {
+  resetOpenLeases();
+});
+
+describe("terraform process tracking", () => {
+  it("is running while the child lives and not after it exits", async () => {
+    const p = execTerraform(
+      process.execPath,
+      ["-e", "setTimeout(() => {}, 50)"],
+      process.env,
+    );
+    expect(terraformRunning()).toBe(true);
+    await p;
+    expect(terraformRunning()).toBe(false);
+  });
+
+  it("does not stay running when the child cannot even start", async () => {
+    // A NUL byte makes execFile throw synchronously, before any callback.
+    await expect(
+      execTerraform(process.execPath, ["bad\0arg"], process.env),
+    ).rejects.toThrow();
+    expect(terraformRunning()).toBe(false);
+  });
+
+  it("starts no terraform run after a signal", async () => {
+    await createLeaseSignalHandler({ write: () => {}, exit: () => {} })(
+      "SIGINT",
+    );
+    const calls: string[][] = [];
+    const tf = createTf(
+      { pkgDir: "/pkg", subscriptionId: "sub" },
+      async (_file, args) => {
+        calls.push([...args]);
+        return "";
+      },
+    );
+    await expect(tf("infra", ["plan"])).rejects.toBeInstanceOf(ShutdownError);
+    expect(calls).toEqual([]);
+  });
+});
 
 const s = exampleSettings();
 
