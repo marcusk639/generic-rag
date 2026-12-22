@@ -18,7 +18,7 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     # Same definition as e2e.yml. Only the unit-test step sees it, through
     # TEST_DATABASE_URL, so the live DB tests (consumer-prompt locking and
@@ -42,6 +42,14 @@ jobs:
           --health-retries 10
 
     steps:
+      # The unit-test step's e2e suites build the compose images (the parser
+      # image is several GB) and ran the runner out of disk. These preinstalled
+      # toolchains are unused here and take ~25 GB.
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@v7
 
       # pnpm/action-setup is not on the org's allowed-actions list; corepack
