@@ -76,6 +76,36 @@ jobs:
       - name: Docs integrity
         run: node scripts/check-docs.mjs
 
+      # @rag/infra-azure runs in its own job below. Its Terraform providers
+      # (~800 MB) on top of the e2e suite's compose images filled this runner's
+      # disk, and this job already runs close to its timeout.
+      - name: Unit tests
+        run: pnpm -r --filter '!@rag/infra-azure' run test
+        env:
+          TEST_DATABASE_URL: postgres://rag:rag@localhost:55432/rag
+
+  infra-azure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm/action-setup is not on the org's allowed-actions list; corepack
+      # ships with Node. Before setup-node so its `cache: pnpm` finds pnpm.
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@9.12.0 --activate
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build infra-azure dependencies
+        run: pnpm --filter '@rag/infra-azure...' build
+
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3
@@ -84,11 +114,10 @@ jobs:
       - name: Terraform format
         run: terraform fmt -check -recursive infra/azure/terraform
 
-      - name: Unit tests
-        run: pnpm test
+      - name: Unit and Terraform tests
+        run: pnpm --filter @rag/infra-azure run test
         env:
           REQUIRE_TERRAFORM: "1"
-          TEST_DATABASE_URL: postgres://rag:rag@localhost:55432/rag
 
   audit:
     runs-on: ubuntu-latest
