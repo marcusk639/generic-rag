@@ -7,6 +7,7 @@ export * from "./consumer-id.js";
 export * from "./interfaces.js";
 export * from "./errors.js";
 export * from "./config.js";
+export * from "./cloud.js";
 export * from "./validation.js";
 export * from "./auth.js";
 export * from "./internal-scope-auth.js";

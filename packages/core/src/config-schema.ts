@@ -416,6 +416,19 @@ export const Config = z
       .optional(),
 
     /**
+     * Cloud profile (D-40, cloud.ts). `azure` (AZURE_CLOUD) picks the Azure
+     * data-plane endpoints; `m365` (M365_CLOUD) picks Graph and SharePoint.
+     */
+    cloud: z
+      .object({
+        azure: z.enum(["public", "usgovernment"]).default("public"),
+        m365: z
+          .enum(["commercial", "gcc", "gcchigh", "dod"])
+          .default("commercial"),
+      })
+      .prefault({}),
+
+    /**
      * Sensitivity-label settings that are infrastructure, not company data.
      * The catalogue and the allow-list policy live in the database and are
      * managed through the admin API (see labels.ts).

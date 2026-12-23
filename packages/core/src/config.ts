@@ -548,6 +548,12 @@ export function loadConfig(
 
     contentScreen: contentScreenFromEnv(env),
 
+    cloud: {
+      azure: env.AZURE_CLOUD as "public" | "usgovernment" | undefined,
+      m365: env.M365_CLOUD as
+        "commercial" | "gcc" | "gcchigh" | "dod" | undefined,
+    },
+
     labels: { neverAllow: parseNeverAllowLabels(env.LABELS_NEVER_ALLOW) },
 
     generation:

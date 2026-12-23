@@ -64,6 +64,7 @@ export function makeTestConfig(): Config {
   return {
     databaseUrl: env.databaseUrl,
     pgBossSchema: env.pgBossSchema,
+    cloud: { azure: "public", m365: "commercial" },
     labels: { neverAllow: [] },
     embedding: {
       provider: "local",
