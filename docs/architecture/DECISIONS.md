@@ -83,6 +83,7 @@ measured.
 | [D-40](#d-40-cloud-profile-one-endpoint-table-for-azure-public-azure-government-and-the-microsoft-365-clouds) | Cloud profile: one endpoint table for Azure public, Azure Government and Microsoft 365    | 2026-12-23 | active                                  |
 | [D-41](#d-41-entra-token-authentication-to-postgresql)                                                        | Entra token authentication to PostgreSQL                                                  | 2026-12-23 | active                                  |
 | [D-42](#d-42-teams-bot-on-the-microsoft-365-agents-sdk-with-federated-credentials)                            | Teams bot on the Microsoft 365 Agents SDK with federated credentials                      | 2026-12-23 | active                                  |
+| [D-43](#d-43-ci-runs-inside-the-vnet-on-a-container-apps-job)                                                 | CI runs inside the VNet on a Container Apps job                                           | 2026-12-23 | active                                  |
 
 ## Platform
 
@@ -554,6 +555,37 @@ Rejected alternatives for D-07:
   one path admits everywhere (root `AGENTS.md`, "Effort calibration"; D-37).
 - **Status:** active. **Source:** [`../compliance/CONTENT-SAFETY-DESIGN.md`](../compliance/CONTENT-SAFETY-DESIGN.md).
 
+### D-43: CI runs inside the VNet on a Container Apps job
+
+- **Date:** 2026-12-23.
+- **Decision:** with settings `ci.runner: "vnet"`, GitHub Actions jobs labelled `self-hosted, rag-vnet` run on
+  `rag-ci-runner`, an event-triggered Container Apps job in the environment (the apps subnet, no ingress). The KEDA
+  `github-runner` scaler polls the repository's queue and starts one ephemeral runner per queued job. Both the
+  scaler (`applicationID`, `installationID`, `appKey`) and the runner's registration authenticate as a GitHub App
+  whose private key is the Key Vault secret `github-app-key`, read by the platform with the job's own identity;
+  there is no PAT. The job runs as a new `ci` identity with Contributor and a Role Based Access Control
+  Administrator grant constrained by condition to the roles Terraform assigns (never Owner, User Access
+  Administrator, Role Based Access Control Administrator or Contributor), Key Vault Secrets Officer, and AcrPull.
+  The Terraform state account gets a blob private endpoint in the VNet. The image
+  (`infra/azure/runner/Dockerfile`) pins Terraform 1.17.3, Node 22, pnpm 9.12.0, the Azure CLI and the runner, each
+  checked against its publisher's checksum or signing key.
+- **Why:** gap G5. GitHub-hosted runners reach private resources only by opening public IP rules (leases), and the
+  state lease may never match a GitHub-hosted runner in the account's region (runbook section 12). A runner in the
+  VNet uses the private endpoints like the apps do.
+- **Rejected:** a PAT (a long-lived user credential; the GitHub App key is scoped to one installation); Actions
+  Runner Controller on AKS (a cluster to run for CI alone); a VM scale set runner (patching, no scale to zero);
+  Owner or User Access Administrator for `ci` (the condition stops it from escalating itself); Terraform-managed
+  roles on the state account (the deployer holds no role-assignment right there, so the `ci` identity's Storage Blob
+  Data Contributor on the state container is a runbook step).
+- **Consequences:** this reverses "self-hosted VNet runners" in D-38 and runbook sections 5 and 12. Leases remain
+  for operators and, until Task F3 settles how to build images inside the VNet, for the image build, which stays on
+  GitHub-hosted runners (so `ci` has no AcrPush). The `ci` identity cannot change its own role assignments; that
+  needs the bootstrap deployer. Workflows switch runners in Task F2. Unverified until a sandbox deploy: the scaler
+  reading a Key Vault-referenced secret, the job's KEDA version accepting these metadata keys, and Container Apps
+  jobs and the `github-runner` scaler in Azure Government.
+- **Status:** active. **Source:** `infra/azure/terraform/modules/ci-runner/`, `infra/azure/runner/`;
+  [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 5.
+
 ### D-39: Per-document access lists with a fail-closed ACL mode
 
 - **Date:** 2026-12-23.
@@ -670,15 +702,15 @@ Rejected alternatives for D-07:
   Flexible Server 16, Azure OpenAI, Blob Storage, Key Vault and Container Registry. Terraform is the IaC tool. Key Vault, ACR,
   Postgres, Blob, Azure OpenAI and Application Insights ingestion have private endpoints and public network access
   off, and are reached from outside the VNet by just-in-time leases. The Terraform state account is closed with no
-  endpoint (leases only), and Log Analytics ingestion stays public
+  endpoint (leases only; D-43 adds one for the in-VNet runner), and Log Analytics ingestion stays public
   ([runbook section 5](../operations/AZURE-DEPLOYMENT.md#5-private-access)). Procedure:
   [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
 - **Why:** managed point-in-time restore, high availability and encryption at rest, plus Flexible Server PG16
   shipping pgvector 0.8.7, meet D-03's original managed-Postgres objections, which were extension parity,
   image-change REINDEX and WAL archiving. Terraform and private-by-default are owner decisions.
 - **Rejected:** a Postgres container on Azure Files (unsupported storage for Postgres); AKS (operations weight);
-  Bicep (the owner chose Terraform); self-hosted VNet runners and Front Door (the owner chose JIT access and
-  Container Apps public ingress).
+  Bicep (the owner chose Terraform); self-hosted VNet runners (reversed by D-43) and Front Door (the owner chose JIT
+  access and Container Apps public ingress).
 - **Consequences:** the REINDEX hazard moves to Azure-managed minor upgrades. `hnsw.iterative_scan` is available
   (D-11). `docker/compose.prod.yml` stays the self-host option. Every data-plane operation from outside the VNet
   needs a lease.

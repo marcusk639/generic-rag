@@ -19,6 +19,7 @@ type RawSettings = {
   operatorPrincipalIds?: unknown;
   secretEnv?: Record<string, Record<string, string>>;
   cloud?: Record<string, string>;
+  ci?: Record<string, unknown>;
 };
 const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
 
@@ -144,6 +145,82 @@ describe("loadSettings — Azure Government", () => {
       raw.features.contentScanner = true;
     });
     expect(s.location).toBe("usgovvirginia");
+  });
+});
+
+describe("loadSettings — CI runner (D-43)", () => {
+  const vnet = (s: RawSettings) => {
+    s.ci = {
+      runner: "vnet",
+      repo: "example-org/rag-system",
+      githubAppId: 123456,
+      githubInstallationId: "7890123",
+      imageTag: "2026-12-23",
+    };
+  };
+
+  it("the example keeps the GitHub-hosted runner", () => {
+    expect(loadSettings(examplePath).ci).toEqual({
+      runner: "github-hosted",
+      repo: "example-org/rag-system",
+    });
+  });
+
+  it("ci is optional and runner defaults to github-hosted", () => {
+    expect(load((s) => delete s.ci).ci).toBeUndefined();
+    expect(load((s) => (s.ci = { repo: "o/r" })).ci?.runner).toBe(
+      "github-hosted",
+    );
+  });
+
+  it("accepts a vnet runner and normalises the GitHub App ids to strings", () => {
+    expect(load(vnet).ci).toEqual({
+      runner: "vnet",
+      repo: "example-org/rag-system",
+      githubAppId: "123456",
+      githubInstallationId: "7890123",
+      imageTag: "2026-12-23",
+    });
+  });
+
+  it("vnet runner requires githubAppId and githubInstallationId", () => {
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        delete s.ci?.githubAppId;
+      }),
+    ).toThrow(/ci\.githubAppId: is required when ci\.runner is vnet/);
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        delete s.ci?.githubInstallationId;
+      }),
+    ).toThrow(/ci\.githubInstallationId: is required when ci\.runner is vnet/);
+  });
+
+  it("vnet runner requires the runner image tag", () => {
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        delete s.ci?.imageTag;
+      }),
+    ).toThrow(/ci\.imageTag: is required when ci\.runner is vnet/);
+  });
+
+  it.each(["rag-system", "o/r/x", "-o/r", "o/", "o r/x"])(
+    "rejects the repo %j (must be <owner>/<name>)",
+    (repo) => {
+      expect(() => load((s) => (s.ci = { repo }))).toThrow(/ci/);
+    },
+  );
+
+  it.each([0, -1, 1.5, "12a", ""])("rejects the GitHub App id %j", (id) => {
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        s.ci = { ...s.ci, githubAppId: id };
+      }),
+    ).toThrow(/githubAppId/);
   });
 });
 

@@ -25,6 +25,16 @@ export function postgresSkuName(p: DeploySettings["postgres"]): string {
   return `${POSTGRES_TIER_PREFIX[p.tier]}_${p.skuName}`;
 }
 
+/**
+ * ARM id of the Terraform state account (runbook section 2). It is assumed to
+ * live in the deployment's subscription; the in-VNet runner (D-43) gets a
+ * private endpoint to it.
+ */
+export function terraformStateAccountId(s: DeploySettings): string {
+  const t = s.terraformState;
+  return `/subscriptions/${s.subscriptionId}/resourceGroups/${t.resourceGroup}/providers/Microsoft.Storage/storageAccounts/${t.storageAccount}`;
+}
+
 /** The non-secret `infra` variables, written as one JSON var file. */
 export function buildInfraVars(
   s: DeploySettings,
@@ -62,6 +72,13 @@ export function buildInfraVars(
     postgres_entra_auth: s.postgres.auth === "entra",
     postgres_password_auth: s.postgres.passwordAuth,
     postgres_admin_password_version: passwordVersion,
+    // D-43: the in-VNet runner job and the state account's private endpoint.
+    ci_runner: s.ci?.runner ?? "github-hosted",
+    ci_github_repo: s.ci?.repo ?? "",
+    ci_github_app_id: s.ci?.githubAppId ?? "",
+    ci_github_installation_id: s.ci?.githubInstallationId ?? "",
+    ci_runner_image_tag: s.ci?.imageTag ?? "",
+    terraform_state_account_id: terraformStateAccountId(s),
   };
 }
 

@@ -57,8 +57,9 @@ secret catalogue and rollout stages are in `infra/azure/src/secrets.ts` and `inf
 Create these yourself; the CLI refuses to run without the first two (`preflight` in `infra/azure/src/deploy-infra.ts`).
 
 1. **Resource group** for the environment (`resourceGroup` in the settings file).
-2. **Terraform state account.** One per subscription is enough. It predates the VNet, so it is reached only through
-   leases (`state` target). **Dedicate it to this tool:** the hourly sweep removes every IP rule on it that no live
+2. **Terraform state account.** One per subscription is enough, in the deployment's subscription. It predates the
+   VNet, so it is reached through leases (`state` target), or, with the in-VNet runner (section 5), through its
+   private endpoint. **Dedicate it to this tool:** the hourly sweep removes every IP rule on it that no live
    lease backs and turns its public access off whenever no lease is open, so anything else that relies on its
    firewall breaks.
 
@@ -237,6 +238,8 @@ One JSON file per environment. `infra/azure/environments/example.json` is the co
   an empty origin list does.
 - `features` switches Application Insights, the Teams bot, Graph, the content scanner and signed download URLs.
 - `deployerPrincipalId` and `operatorPrincipalIds` name who gets Key Vault Secrets Officer and AcrPush (section 2).
+- `ci` (optional) is `{ runner, repo, githubAppId, githubInstallationId, imageTag }`. `runner` defaults to
+  `"github-hosted"`; `"vnet"` creates the in-VNet runner (section 5) and requires the other four.
 - `env` and `secretEnv`, per service (`shared`, `api`, `mcp`, `worker`, `web`, `teamsBot`), add variables. `env`
   refuses secret-bearing names and any name the deployment already sets; `secretEnv` maps a variable to a Key Vault
   secret name that you set yourself. That name must be valid in both Key Vault and Container Apps: 1 to 127 lowercase
@@ -252,7 +255,8 @@ secret values).
 Private, each with a private endpoint and public network access off: Key Vault, ACR, Postgres, Blob, Azure OpenAI
 and Application Insights ingestion (through an Azure Monitor private link scope). That is six private endpoints
 (five without Application Insights), in `infra/azure/terraform/infra`. The Terraform state account is the exception:
-it predates the VNet, so it is closed and reached by lease only.
+it predates the VNet, so it is closed and reached by lease, plus a seventh private endpoint
+(`pe-rag-<name>-tfstate`) when `ci.runner` is `"vnet"`.
 
 Public, because it has to be:
 
@@ -364,10 +368,68 @@ Open only what you need and close it afterwards. Find names with `az keyvault li
 The `privatelink.*` zones resolve only inside the VNet. From outside, the resource's public name resolves to its
 public address, and that address answers only while a lease is open and only to the leased IP.
 
+### In-VNet CI runner (D-43)
+
+With `ci.runner: "vnet"` the infra phase creates the Container Apps job `rag-ci-runner` (event-triggered, no
+ingress), the identity `id-rag-<name>-ci` and the state account's private endpoint
+(`infra/azure/terraform/modules/ci-runner/`). The KEDA `github-runner` scaler watches the repository's queue and
+starts one ephemeral runner, labelled `self-hosted, rag-vnet`, per queued job. The scaler and the runner's
+registration both sign in as a GitHub App; there is no PAT. The runner sets `RAG_RUNNER_IN_VNET=1` and
+`AZURE_CLIENT_ID` (the `ci` identity). The image is `infra/azure/runner/Dockerfile`.
+
+The `ci` identity holds what the deployer holds (section 2), narrowed:
+
+- Contributor on the resource group, and Role Based Access Control Administrator there with a condition that allows
+  adding and removing only the roles Terraform assigns (AcrPull, AcrPush, Key Vault Secrets User and Officer,
+  Cognitive Services OpenAI User, Storage Blob Data Contributor, Storage Blob Delegator). It cannot grant Owner,
+  User Access Administrator, Role Based Access Control Administrator or Contributor, so it cannot change its own
+  roles; that takes the bootstrap deployer.
+- Key Vault Secrets Officer and AcrPull. No AcrPush: images are still built on GitHub-hosted runners in an `acr`
+  lease until Task F3.
+- On the state account, only Storage Blob Data Contributor on the state container (step 5). Storage Account
+  Contributor and Tag Contributor serve leases, which an in-VNet run does not open.
+
+Setting it up, in order:
+
+1. **GitHub App.** Create one owned by the repository's owner, with repository permissions Actions: read,
+   Administration: read and write (runner registration) and Metadata: read, and no webhook. Install it on this
+   repository only. Note the App ID and the installation id (the number at the end of the installation's settings
+   URL), and generate a private key (`.pem`).
+2. **Key Vault.** Inside a `keyvault` lease, set the key, then delete the local file. The job reads it with its own
+   identity, and the apps phase lists it as a missing operator secret until it is set.
+
+   ```bash
+   az keyvault secret set --vault-name <kv> --name github-app-key --file <app>.pem
+   ```
+
+3. **Image.** Inside an `acr` lease:
+   `docker build --platform linux/amd64 -t <acr>.azurecr.io/rag-ci-runner:<tag> infra/azure/runner`,
+   `az acr login --name <acr>`, `docker push <acr>.azurecr.io/rag-ci-runner:<tag>`.
+4. **Settings and infra phase.** Set
+   `"ci": { "runner": "vnet", "repo": "<owner>/<name>", "githubAppId": <id>, "githubInstallationId": <id>, "imageTag": "<tag>" }`
+   and run `--phase infra` from outside the VNet (leases), as the deployer or an operator. That first run needs the
+   deployer's Storage Account Contributor on the state account, which approves the private endpoint.
+5. **State role.** Grant the `ci` identity the state container (`tfstate`, or the name in
+   `terraformState.container`):
+
+   ```bash
+   CI=$(az identity show -g <rg> -n id-rag-<name>-ci --query principalId -o tsv)
+   SA=$(az storage account show -n <sa> -g <state rg> --query id -o tsv)
+   az role assignment create --assignee-object-id "$CI" --assignee-principal-type ServicePrincipal \
+     --role "Storage Blob Data Contributor" --scope "$SA/blobServices/default/containers/tfstate"
+   ```
+
+6. **Workflows.** Task F2 moves the `infra` and `apps` jobs onto the runner (`vars.RAG_RUNNER`).
+
+Unverified until a sandbox deploy: that the scaler accepts a secret that is a Key Vault reference, that the
+platform's KEDA version reads these metadata keys (`owner`, `repos`, `runnerScope`, `labels`,
+`targetWorkflowQueueLength`, `applicationID`, `installationID`, from the KEDA 2.22 docs), and both in Azure
+Government (section 13).
+
 ### Not adopted
 
-A point-to-site VPN, Azure Bastion and self-hosted VNet runners. The owner chose leases. Revisit if the minutes of
-public exposure during a lease are unacceptable.
+A point-to-site VPN and Azure Bastion. The owner chose leases. Revisit if the minutes of public exposure during a
+lease are unacceptable.
 
 ## 6. First deploy
 
@@ -659,7 +721,7 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 - **Cohere Rerank on Foundry.** D-29 keeps the reranker off, and strict refuses hosted rerankers.
 - **Front Door, WAF, custom domains and IP restrictions on external apps.** The owner kept Container Apps public
   ingress for web, the bot and MCP.
-- **Self-hosted VNet runners, a VPN or Bastion.** See section 5.
+- **A VPN or Bastion.** See section 5. (Self-hosted VNet runners were on this list; D-43 reverses that, section 5.)
 - **Per-app identities.** Two shared identities (`core`: api, mcp, worker, migrate; `edge`: parser, web, bot, scanner)
   keep role assignments few. Split them if a compromise of one app must not reach the others' roles.
 
@@ -738,7 +800,8 @@ Unverified until a Government sandbox deploy, with what to do if wrong:
 - **The Application Insights settings host.** It is left out of `EGRESS_ALLOWED_HOSTS` in Government. Once confirmed,
   add it through `extraEgressHosts`.
 - **The Teams bot.** Refused unless acknowledged; see "Teams bot in GCC High" below.
-- **Container Apps jobs and the KEDA `github-runner` scaler in Government** (needed only for the in-VNet CI runner).
+- **Container Apps jobs and the KEDA `github-runner` scaler in Government** (needed only for the in-VNet CI runner,
+  D-43, section 5). If either is missing there, keep `ci.runner: "github-hosted"` and the leases.
 
 ### Teams bot in GCC High (Task E3)
 

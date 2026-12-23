@@ -36,6 +36,21 @@ it("the teams-bot-state grant goes to the edge identity, not core", () => {
   );
 });
 
+// `terraform test` cannot see a block that is absent, so "no ingress" is
+// asserted on the source: the runner is a Container Apps job (jobs have no
+// ingress) and the module declares no container app and no ingress block.
+it("the CI runner module declares a job only, with no ingress", () => {
+  const dir = join(import.meta.dirname, "../terraform/modules/ci-runner");
+  const src = readdirSync(dir)
+    .filter((f) => f.endsWith(".tf"))
+    .map((f) => readFileSync(join(dir, f), "utf8"))
+    .join("\n");
+  expect(src).toMatch(/resource\s+"azurerm_container_app_job"\s+"runner"/);
+  expect(src).not.toMatch(/resource\s+"azurerm_container_app"\s/);
+  expect(src).not.toMatch(/\bingress\s*\{/);
+  expect(src).not.toMatch(/Microsoft\.App\/containerApps/);
+});
+
 /** Every bracket-balanced `ignore_changes = [ ... ]` list in a file (may span lines). */
 function ignoreChangesLists(src: string): string[] {
   const lists: string[] = [];

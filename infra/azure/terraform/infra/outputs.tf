@@ -95,6 +95,18 @@ output "blob_container" {
   value = azapi_resource.originals.name
 }
 
+output "ci_runner_job_name" {
+  value = local.ci_vnet ? module.ci_runner[0].job_name : ""
+}
+
+output "ci_identity_client_id" {
+  value = local.ci_vnet ? module.ci_runner[0].identity_client_id : ""
+}
+
+output "ci_identity_principal_id" {
+  value = local.ci_vnet ? module.ci_runner[0].identity_principal_id : ""
+}
+
 output "bot_name" {
   value = var.teams_bot_enabled ? azurerm_bot_service_azure_bot.this[0].name : ""
 }

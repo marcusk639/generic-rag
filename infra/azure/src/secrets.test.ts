@@ -56,6 +56,24 @@ describe("secrets", () => {
     expect(off).not.toContain("ms-client-secret");
   });
 
+  it("the in-VNet runner requires github-app-key; the GitHub-hosted runner does not", () => {
+    expect(
+      requiredOperatorSecrets(
+        exampleSettings({
+          ci: {
+            runner: "vnet",
+            githubAppId: "1",
+            githubInstallationId: "2",
+            imageTag: "t",
+          },
+        }),
+      ),
+    ).toContain("github-app-key");
+    expect(requiredOperatorSecrets(exampleSettings())).not.toContain(
+      "github-app-key",
+    );
+  });
+
   it("no microsoft-app-password under the default FederatedCredentials bot auth", () => {
     expect(requiredOperatorSecrets(exampleSettings())).not.toContain(
       "microsoft-app-password",

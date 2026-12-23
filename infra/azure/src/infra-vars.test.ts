@@ -69,6 +69,44 @@ describe("buildInfraVars", () => {
       postgres_entra_auth: false,
       postgres_password_auth: true,
       postgres_admin_password_version: 1,
+      ci_runner: "github-hosted",
+      ci_github_repo: "example-org/rag-system",
+      ci_github_app_id: "",
+      ci_github_installation_id: "",
+      ci_runner_image_tag: "",
+      terraform_state_account_id:
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-tfstate/providers/Microsoft.Storage/storageAccounts/stragtfstateexample",
+    });
+  });
+
+  it("passes the in-VNet runner's GitHub App and image tag (D-43)", () => {
+    const vars = buildInfraVars(
+      exampleSettings({
+        ci: {
+          runner: "vnet",
+          githubAppId: "123456",
+          githubInstallationId: "7890123",
+          imageTag: "2026-12-23",
+        },
+      }),
+    );
+    expect(vars).toMatchObject({
+      ci_runner: "vnet",
+      ci_github_repo: "example-org/rag-system",
+      ci_github_app_id: "123456",
+      ci_github_installation_id: "7890123",
+      ci_runner_image_tag: "2026-12-23",
+    });
+  });
+
+  it("settings without ci keep the GitHub-hosted runner and empty ci variables", () => {
+    const vars = buildInfraVars({ ...exampleSettings(), ci: undefined });
+    expect(vars).toMatchObject({
+      ci_runner: "github-hosted",
+      ci_github_repo: "",
+      ci_github_app_id: "",
+      ci_github_installation_id: "",
+      ci_runner_image_tag: "",
     });
   });
 

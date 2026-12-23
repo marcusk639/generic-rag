@@ -39,6 +39,37 @@ const perServiceSecrets = z.partialRecord(
   z.record(z.string(), secretName),
 );
 
+/** A GitHub App or installation id: a positive integer, written as a number or a digit string. */
+const githubId = z
+  .union([
+    z.number().int().positive(),
+    z.string().regex(/^[1-9]\d{0,19}$/, "must be a positive integer"),
+  ])
+  .transform(String);
+
+/**
+ * Where CI runs (D-43). `vnet`: an event-triggered Container Apps job in the
+ * environment, scaled by the KEDA github-runner scaler and registered with a
+ * GitHub App (key in Key Vault as github-app-key), never a PAT.
+ */
+const ciSchema = z.object({
+  runner: z.enum(["github-hosted", "vnet"]).default("github-hosted"),
+  /** `<owner>/<name>` of the repository the runner serves. */
+  repo: z
+    .string()
+    .regex(
+      /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/,
+      "must be <owner>/<name>",
+    ),
+  githubAppId: githubId.optional(),
+  githubInstallationId: githubId.optional(),
+  /** Tag of `rag-ci-runner` in the environment's registry (infra/azure/runner/Dockerfile). */
+  imageTag: z
+    .string()
+    .regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/, "must be an image tag")
+    .optional(),
+});
+
 /** Adds an issue whose message names the dotted field path, so it survives ZodError stringification. */
 function fieldIssue(
   ctx: z.RefinementCtx,
@@ -191,6 +222,7 @@ export const DeploySettingsSchema = z
     extraEgressHosts: z.array(z.string()).default([]),
     env: perService.default({}),
     secretEnv: perServiceSecrets.default({}),
+    ci: ciSchema.optional(),
   })
   .superRefine((s, ctx) => {
     // Each principal gets the same role assignments; listing one twice makes the apply fail with a 409.
@@ -285,6 +317,17 @@ export const DeploySettingsSchema = z
         ["features", "aclEnforcement"],
         "requires features.msGraph (caller groups are read through the Graph app)",
       );
+    }
+    if (s.ci?.runner === "vnet") {
+      for (const key of [
+        "githubAppId",
+        "githubInstallationId",
+        "imageTag",
+      ] as const) {
+        if (s.ci[key] === undefined) {
+          fieldIssue(ctx, ["ci", key], "is required when ci.runner is vnet");
+        }
+      }
     }
   });
 

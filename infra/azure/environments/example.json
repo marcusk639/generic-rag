@@ -56,5 +56,6 @@
   "sensitivePatternSets": "us-identifiers",
   "extraEgressHosts": [],
   "env": {},
-  "secretEnv": {}
+  "secretEnv": {},
+  "ci": { "runner": "github-hosted", "repo": "example-org/rag-system" }
 }

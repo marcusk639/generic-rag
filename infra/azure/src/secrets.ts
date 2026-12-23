@@ -7,6 +7,8 @@ export const SCOPE_WEB_SECRET = "scope-secret-web";
 export const SCOPE_BOT_SECRET = "scope-secret-teams-bot";
 /** The bot app's client secret; only under auth.bot.authType ClientSecret. */
 export const BOT_APP_PASSWORD_SECRET = "microsoft-app-password";
+/** The CI GitHub App's private key (.pem); only with ci.runner vnet (D-43). Terraform uses the same literal. */
+export const GITHUB_APP_KEY_SECRET = "github-app-key";
 
 /** The "generated" catalogue rows: created when absent, never overwritten. */
 export const GENERATED_SECRETS: readonly string[] = [
@@ -68,6 +70,9 @@ export function requiredOperatorSecrets(s: DeploySettings): string[] {
   }
   if (s.features.teamsBot && s.auth.bot?.authType === "ClientSecret") {
     names.push(BOT_APP_PASSWORD_SECRET);
+  }
+  if (s.ci?.runner === "vnet") {
+    names.push(GITHUB_APP_KEY_SECRET);
   }
   if (s.complianceMode === "strict") {
     names.push(
