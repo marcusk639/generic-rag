@@ -305,6 +305,12 @@ The deploy CLI opens its own leases and closes them in a `finally`: 120 minutes 
 apps phase (`INFRA_LEASE_MINUTES`, `APPS_LEASE_MINUTES`). The workflow's job timeouts (infra 150, apps 300 minutes)
 are longer, so a slow run ends in the CLI's `finally`, not in the runner stopping it.
 
+On the in-VNet runner (`RAG_RUNNER_IN_VNET=1`, below) both CLIs open no lease at all: the deploy phases reach every
+data plane through its private endpoint (`leaseTargetsFor` in `infra/azure/src/access/targets.ts` returns nothing),
+`status` and `close-expired` read the infra outputs without a `state` lease, and `open` refuses every target
+(`InVnetLeaseError`), because a lease there would open the resource to the Container Apps environment's shared
+outbound address. Any other value than `1` or unset makes the CLIs refuse to start.
+
 On SIGINT or SIGTERM (Ctrl-C, a cancelled or timed-out job) both CLIs stop opening access, close every lease the
 process still holds, print `close --lease <id>` for any they could not close, and exit 130 or 143
 (`infra/azure/src/access/open-leases.ts`). The `state` lease is the exception: Terraform gets the same Ctrl-C and may
@@ -386,8 +392,9 @@ The `ci` identity holds what the deployer holds (section 2), narrowed:
   roles; that takes the bootstrap deployer.
 - Key Vault Secrets Officer and AcrPull. No AcrPush: images are still built on GitHub-hosted runners in an `acr`
   lease until Task F3.
-- On the state account, only Storage Blob Data Contributor on the state container (step 5). Storage Account
-  Contributor and Tag Contributor serve leases, which an in-VNet run does not open.
+- On the state account, only Reader on the account and Storage Blob Data Contributor on the state container
+  (step 5). Reader serves the CLI's preflight (`az storage account show`) and `status`; Storage Account Contributor
+  and Tag Contributor serve leases, which an in-VNet run does not open.
 
 Setting it up, in order:
 
@@ -409,22 +416,50 @@ Setting it up, in order:
    `"ci": { "runner": "vnet", "repo": "<owner>/<name>", "githubAppId": <id>, "githubInstallationId": <id>, "imageTag": "<tag>" }`
    and run `--phase infra` from outside the VNet (leases), as the deployer or an operator. That first run needs the
    deployer's Storage Account Contributor on the state account, which approves the private endpoint.
-5. **State role.** Grant the `ci` identity the state container (`tfstate`, or the name in
-   `terraformState.container`):
+5. **State roles.** Grant the `ci` identity Reader on the state account and the state container (`tfstate`, or the
+   name in `terraformState.container`):
 
    ```bash
    CI=$(az identity show -g <rg> -n id-rag-<name>-ci --query principalId -o tsv)
    SA=$(az storage account show -n <sa> -g <state rg> --query id -o tsv)
    az role assignment create --assignee-object-id "$CI" --assignee-principal-type ServicePrincipal \
+     --role "Reader" --scope "$SA"
+   az role assignment create --assignee-object-id "$CI" --assignee-principal-type ServicePrincipal \
      --role "Storage Blob Data Contributor" --scope "$SA/blobServices/default/containers/tfstate"
    ```
 
-6. **Workflows.** Task F2 moves the `infra` and `apps` jobs onto the runner (`vars.RAG_RUNNER`).
+6. **Switch the workflows.** Set the repository variable `RAG_RUNNER` to `vnet` (repository Settings, Secrets and
+   variables, Actions, Variables). Leave it unset until steps 1 to 5 are done: the first infra run, which creates the
+   runner, must run GitHub-hosted with leases. Then dispatch **Azure deploy** once and check that the `infra` and
+   `apps` jobs ran on a `rag-vnet` runner and that `status` reports no lease. To go back, delete the variable; the
+   jobs return to `ubuntu-latest` with leases.
+
+With `RAG_RUNNER` = `vnet` (Task F2):
+
+- The `infra` and `apps` jobs of `.github/workflows/azure-deploy.yml` run on
+  `runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}` and pass
+  `runner: vnet` to `.github/actions/azure-cli-setup`. The action first checks that the mode matches the machine
+  (`RAG_RUNNER_IN_VNET=1` on the runner, unset elsewhere) and fails otherwise, then signs in with
+  `az login --identity --client-id "$AZURE_CLIENT_ID"` (the `ci` identity) and checks the tenant against
+  `AZURE_TENANT_ID`, instead of the GitHub OIDC login. The deploy CLI points Terraform at the same identity
+  (`ARM_USE_MSI`, `ARM_CLIENT_ID`, `ARM_MSI_ENDPOINT=$IDENTITY_ENDPOINT`, `ARM_MSI_API_VERSION=2019-08-01`,
+  `ARM_USE_OIDC=false`; `infra/azure/src/runner.ts`) for the providers and the state backend.
+- No lease is opened by those jobs, so the deploy creates no `rag-jit-*` tag.
+- Still GitHub-hosted with leases: the `build` job (the runner has no Docker; its `acr` lease stays until Task F3),
+  the hourly sweep (it closes operators' and the build's leases, which takes the deployer's Tag Contributor and
+  Storage Account Contributor), and every operator lease from a laptop.
+
+Any job that names the labels `self-hosted, rag-vnet` gets the `ci` identity's token from the job's identity
+endpoint, whichever workflow, branch or GitHub Environment it runs in: Environment protection rules gate the OIDC
+deployer, not this identity. Keep workflow changes behind review (branch protection, CODEOWNERS on
+`.github/workflows/`), and for a public repository require approval before workflows from forks run.
 
 Unverified until a sandbox deploy: that the scaler accepts a secret that is a Key Vault reference, that the
 platform's KEDA version reads these metadata keys (`owner`, `repos`, `runnerScope`, `labels`,
 `targetWorkflowQueueLength`, `applicationID`, `installationID`, from the KEDA 2.22 docs), and both in Azure
-Government (section 13).
+Government (section 13). Also unverified: `az login --identity` inside a Container Apps job, and Terraform's
+managed-identity sign-in through `IDENTITY_ENDPOINT` with API version `2019-08-01` (the azurerm guide's Container Apps
+value) for the azurerm backend as well as the providers.
 
 ### Not adopted
 
@@ -721,7 +756,9 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 - **Cohere Rerank on Foundry.** D-29 keeps the reranker off, and strict refuses hosted rerankers.
 - **Front Door, WAF, custom domains and IP restrictions on external apps.** The owner kept Container Apps public
   ingress for web, the bot and MCP.
-- **A VPN or Bastion.** See section 5. (Self-hosted VNet runners were on this list; D-43 reverses that, section 5.)
+- **A VPN or Bastion.** See section 5. (Self-hosted VNet runners were on this list; D-43 reverses that, and with
+  `RAG_RUNNER` = `vnet` the `infra` and `apps` jobs run there without leases, section 5. The image build and the
+  sweep stay GitHub-hosted with leases until Task F3.)
 - **Per-app identities.** Two shared identities (`core`: api, mcp, worker, migrate; `edge`: parser, web, bot, scanner)
   keep role assignments few. Split them if a compromise of one app must not reach the others' roles.
 
@@ -766,7 +803,9 @@ Assumptions still _to prove at a sandbox deploy_:
   firewall IP rules do not apply to requests from Azure services in the same region as the account, and
   GitHub-hosted runners run in Azure. If a runner shares the state account's region, its leased IP rule never matches
   and CI fails closed at the `state` probe (`AccessNotReadyError`). Test it with the first CI run. The fallbacks are a
-  self-hosted runner outside Azure, or a state account in a region the runners do not use.
+  self-hosted runner outside Azure, or a state account in a region the runners do not use. With `RAG_RUNNER` =
+  `vnet` only the `build` job (its `acr` lease reads the outputs inside a `state` lease) and the sweep still depend
+  on this.
 - That a cancelled or timed-out job's signal reaches the CLI through `pnpm` and `tsx`, and that the runner's grace
   period before SIGKILL is long enough to close the open leases. Anything left is closed by the hourly sweep.
 - That the exporter tolerates a blocked OneSettings host (not verified).

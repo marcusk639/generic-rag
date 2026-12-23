@@ -1,4 +1,5 @@
 import { withAccess, type AccessDeps } from "./access/jit.js";
+import { leaseTargetsFor, type AccessTarget } from "./access/targets.js";
 import { buildInfraSecretVars, buildInfraVars } from "./infra-vars.js";
 import { parseInfraOutputs, type InfraOutputs } from "./infra-outputs.js";
 import {
@@ -38,6 +39,15 @@ export { backendConfigArgs } from "./tf.js";
 
 export const infraStateKey = (s: DeploySettings): string =>
   `${s.name}/infra.tfstate`;
+
+/** The subset of `wanted` the infra phase leases: all of it, or none on the in-VNet runner. */
+const infraLeases = (
+  deps: AccessDeps,
+  wanted: readonly AccessTarget[],
+): AccessTarget[] => {
+  const allowed = leaseTargetsFor("infra", deps.inVnet);
+  return wanted.filter((t) => allowed.includes(t));
+};
 
 const lines = (out: string): string[] =>
   out
@@ -348,7 +358,7 @@ async function rollout(
   const seed = () => seedSecrets(s, outputs, password, version, stored, deps);
   if (keyVaultOpen) await seed();
   else {
-    await withAccess(["keyvault"], s, outputs, deps, seed, {
+    await withAccess(infraLeases(deps, ["keyvault"]), s, outputs, deps, seed, {
       minutes: INFRA_LEASE_MINUTES,
     });
   }
@@ -401,7 +411,7 @@ export async function deployInfra(
   try {
     await preflight(s, tracked);
     return await withAccess(
-      ["state"],
+      infraLeases(tracked, ["state"]),
       s,
       null,
       tracked,
@@ -409,7 +419,7 @@ export async function deployInfra(
         const vault = await findVault(s, tracked);
         if (!vault) return rollout(s, tracked, opts, null, false, secrets);
         return withAccess(
-          ["keyvault"],
+          infraLeases(tracked, ["keyvault"]),
           s,
           vaultOnlyOutputs(vault),
           tracked,
@@ -424,12 +434,15 @@ export async function deployInfra(
   }
 }
 
-/** Reads `terraform output` for the infra root inside a state lease that is closed afterwards. */
+/**
+ * Reads `terraform output` for the infra root inside a state lease that is
+ * closed afterwards (no lease on the in-VNet runner).
+ */
 export async function readInfraOutputs(
   s: DeploySettings,
   deps: DeployDeps,
 ): Promise<InfraOutputs> {
-  return withAccess(["state"], s, null, deps, async () => {
+  return withAccess(infraLeases(deps, ["state"]), s, null, deps, async () => {
     await deps.tf("infra", ["init", ...backendConfigArgs(s, infraStateKey(s))]);
     return readOutputs(deps);
   });

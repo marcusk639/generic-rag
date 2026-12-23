@@ -18,6 +18,7 @@ type Step = {
   with?: Record<string, unknown>;
 };
 type Job = {
+  "runs-on"?: string | string[];
   needs?: string | string[];
   "timeout-minutes"?: number;
   environment?: string;
@@ -51,6 +52,17 @@ const sweepText = read(SWEEP_PATH);
 const actionText = read(ACTION_PATH);
 const deploy = parse(deployText) as Workflow;
 const sweep = parse(sweepText) as Workflow;
+const action = parse(actionText) as {
+  inputs: Record<string, { required?: boolean; default?: string }>;
+  runs: { steps: Step[] };
+};
+
+/** Task F2: the in-VNet runner when the repository variable says so. */
+const VNET_RUNS_ON =
+  "${{ vars.RAG_RUNNER == 'vnet' && fromJSON('[\"self-hosted\",\"rag-vnet\"]') || 'ubuntu-latest' }}";
+
+const setupStep = (job: Job): Step | undefined =>
+  job.steps.find((s) => s.uses === "./.github/actions/azure-cli-setup");
 
 const IMAGES = [
   "rag-api",
@@ -193,5 +205,53 @@ describe("azure workflows", () => {
       s.uses?.startsWith("docker/build-push"),
     );
     expect(push?.with?.["build-args"]).toBe("${{ matrix.build-args }}");
+  });
+
+  it("runs infra and apps on the in-VNet runner when vars.RAG_RUNNER is vnet, and tells the setup action", () => {
+    for (const j of ["infra", "apps"]) {
+      const job = deploy.jobs[j]!;
+      expect(job["runs-on"], j).toBe(VNET_RUNS_ON);
+      expect(setupStep(job)?.with?.runner, j).toBe("${{ vars.RAG_RUNNER }}");
+    }
+  });
+
+  it("keeps the image build and the sweep on GitHub-hosted runners with OIDC (leases until F3)", () => {
+    const build = deploy.jobs.build!;
+    expect(build["runs-on"]).toBe("ubuntu-latest");
+    expect(setupStep(build)?.with?.runner).toBeUndefined();
+    expect(runs(build)).toMatch(/azure:access .*open acr/);
+    for (const job of Object.values(sweep.jobs)) {
+      expect(job["runs-on"]).toBe("ubuntu-latest");
+      expect(setupStep(job)?.with?.runner).toBeUndefined();
+    }
+  });
+
+  it("opens leases only in the build job: infra, apps and the sweep never run azure:access open", () => {
+    for (const j of ["infra", "apps"]) {
+      expect(runs(deploy.jobs[j]!), j).not.toMatch(/azure:access .*\bopen\b/);
+    }
+    for (const job of Object.values(sweep.jobs)) {
+      expect(runs(job)).not.toMatch(/azure:access .*\bopen\b/);
+    }
+  });
+
+  it("signs in with the runner's managed identity in the VNet and with OIDC elsewhere, after checking the runner matches", () => {
+    expect(action.inputs.runner).toMatchObject({ required: false });
+    const steps = action.runs.steps;
+    const check = steps.findIndex((s) =>
+      (s.run ?? "").includes("RAG_RUNNER_IN_VNET"),
+    );
+    const mi = steps.findIndex((s) =>
+      (s.run ?? "").includes("az login --identity"),
+    );
+    const oidc = steps.findIndex((s) => s.uses?.startsWith("azure/login@"));
+    expect(check).toBe(0);
+    expect(steps[mi]?.if).toBe("inputs.runner == 'vnet'");
+    expect(steps[mi]?.run).toContain('--client-id "$AZURE_CLIENT_ID"');
+    expect(steps[oidc]?.if).toBe("inputs.runner != 'vnet'");
+    // The check fails on an unknown mode and on a runner that does not match it.
+    const script = steps[check]!.run!;
+    expect(script).toMatch(/vnet\)/);
+    expect(script).toMatch(/exit 1/);
   });
 });

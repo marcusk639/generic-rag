@@ -134,6 +134,28 @@ describe("tf", () => {
     expect(r.calls[0]?.env.ARM_SUBSCRIPTION_ID).toBe(s.subscriptionId);
   });
 
+  it("authEnv overrides the inherited Azure auth variables (in-VNet managed identity)", async () => {
+    const r = recorder();
+    const before = process.env.ARM_USE_OIDC;
+    process.env.ARM_USE_OIDC = "true";
+    try {
+      const tf = createTf(
+        {
+          ...opts,
+          authEnv: { ARM_USE_OIDC: "false", ARM_USE_MSI: "true" },
+        },
+        r.exec,
+      );
+      await tf("infra", ["init"]);
+    } finally {
+      if (before === undefined) delete process.env.ARM_USE_OIDC;
+      else process.env.ARM_USE_OIDC = before;
+    }
+    expect(r.calls[0]?.env.ARM_USE_OIDC).toBe("false");
+    expect(r.calls[0]?.env.ARM_USE_MSI).toBe("true");
+    expect(r.calls[0]?.env.ARM_SUBSCRIPTION_ID).toBe(s.subscriptionId);
+  });
+
   it("errors carry the command words and stderr, never the arguments", async () => {
     const r = recorder(new Error("Error: boom"));
     const tf = createTf(opts, r.exec);

@@ -3,6 +3,11 @@ name: Azure access sweep
 # Hourly backstop for the just-in-time private-access leases: closes any lease
 # that outlived its expiry (for example a cancelled runner), then fails the run
 # if public access is still open anywhere without a live lease.
+#
+# It stays GitHub-hosted even with RAG_RUNNER = vnet (Task F2): operators and
+# the image build still open leases, and closing them needs the deployer's
+# Tag Contributor and Storage Account Contributor, which the in-VNet runner's
+# ci identity does not hold. The sweep only closes and reads; it never opens.
 
 on:
   schedule:

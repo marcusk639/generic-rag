@@ -1,4 +1,5 @@
 import { withAccess } from "./access/jit.js";
+import { leaseTargetsFor } from "./access/targets.js";
 import type { AppSpec } from "./app-spec.js";
 import { buildAppSpecs } from "./app-specs/index.js";
 import { buildAppsVars } from "./apps-vars.js";
@@ -330,7 +331,7 @@ export async function deployApps(
 ): Promise<void> {
   const specs = buildAppSpecs(s, o, imageTag);
   await withAccess(
-    ["state", "keyvault", "acr"],
+    leaseTargetsFor("apps", deps.inVnet),
     s,
     o,
     deps,

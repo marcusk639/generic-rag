@@ -4,6 +4,11 @@ name: Azure deploy
 # the runner and pushed to ACR inside a just-in-time lease, then the apps.
 # The Environment holds only variables (AZURE_CLIENT_ID, AZURE_TENANT_ID,
 # AZURE_SUBSCRIPTION_ID, AZURE_DEPLOY_SETTINGS) and no stored credentials.
+#
+# With the repository variable RAG_RUNNER = vnet (D-43, Task F2), infra and
+# apps run on the in-VNet runner as its ci identity and open no leases. The
+# image build stays GitHub-hosted with its ACR lease until Task F3. The first
+# infra run, which creates the runner, runs with RAG_RUNNER unset (leases).
 
 on:
   workflow_dispatch:
@@ -24,7 +29,7 @@ permissions:
 
 jobs:
   infra:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}
     # Above the 120-minute infra lease, so the CLI closes it before a timeout.
     timeout-minutes: 150
     environment: ${{ inputs.environment }}
@@ -46,6 +51,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+          runner: ${{ vars.RAG_RUNNER }}
 
       - name: Roll out the infrastructure
         id: deploy
@@ -53,6 +59,8 @@ jobs:
 
   build:
     needs: infra
+    # GitHub-hosted with an ACR lease even when RAG_RUNNER is vnet: the
+    # in-VNet runner has no Docker (Task F3 moves the build).
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: ${{ inputs.environment }}
@@ -146,7 +154,7 @@ jobs:
 
   apps:
     needs: [infra, build]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}
     # Above the 240-minute apps lease, so the CLI closes it before a timeout.
     timeout-minutes: 300
     environment: ${{ inputs.environment }}
@@ -164,6 +172,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+          runner: ${{ vars.RAG_RUNNER }}
 
       - name: Roll out the apps
         run: pnpm azure:deploy --settings "$RUNNER_TEMP/settings.json" --phase apps --tag ${{ github.sha }}

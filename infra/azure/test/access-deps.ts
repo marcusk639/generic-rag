@@ -96,6 +96,7 @@ export function harness(ip = "203.0.113.7"): Harness {
     },
     now: () => new Date(t),
     publicIp: async () => ip,
+    inVnet: false,
   };
 
   return {

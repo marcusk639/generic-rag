@@ -62,6 +62,18 @@ export class AccessNotReadyError extends Error {
   }
 }
 
+export class InVnetLeaseError extends Error {
+  readonly target: AccessTarget;
+
+  constructor(target: AccessTarget) {
+    super(
+      `refusing to open ${target} access on the in-VNet runner (RAG_RUNNER_IN_VNET=1): it reaches the private endpoint directly`,
+    );
+    this.name = "InVnetLeaseError";
+    this.target = target;
+  }
+}
+
 /**
  * ACR rejects an IP rule it already has ("Found duplicate IP address or range"), which
  * happens when another live lease from the same address added it. The rule is what
@@ -148,6 +160,9 @@ export async function openAccess(
   deps: AccessDeps,
   opts: { ip?: string; minutes: number },
 ): Promise<Lease> {
+  // Task F2: the in-VNet runner reaches every data plane privately. A lease
+  // there would open the resource to the environment's shared egress address.
+  if (deps.inVnet) throw new InVnetLeaseError(t);
   // A signal handler waits for opens in flight, so it never exits mid-open.
   const done = beginOpen();
   try {
