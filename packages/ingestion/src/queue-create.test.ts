@@ -4,6 +4,7 @@ const calls = vi.hoisted(() => ({
   ctor: [] as unknown[],
   createQueue: [] as [string, Record<string, unknown>][],
   updateQueue: [] as unknown[],
+  schedule: [] as unknown[][],
 }));
 
 vi.mock("pg-boss", () => ({
@@ -19,7 +20,9 @@ vi.mock("pg-boss", () => ({
     async updateQueue(...args: unknown[]) {
       calls.updateQueue.push(args);
     }
-    async schedule() {}
+    async schedule(...args: unknown[]) {
+      calls.schedule.push(args);
+    }
   },
 }));
 
@@ -32,7 +35,34 @@ const OPTS = {
   docsGapDigestTz: "UTC",
   shipAuditLogCron: "*/5 * * * *",
   shipAuditLogTz: "UTC",
+  aclRefreshCron: "*/30 * * * *",
+  aclRefreshTz: "Europe/Berlin",
 };
+
+describe("createQueue ACL refresh", () => {
+  beforeEach(() => {
+    calls.createQueue.length = 0;
+    calls.schedule.length = 0;
+  });
+
+  it("schedules the ACL refresh tick with the configured cron and tz", async () => {
+    await createQueue(OPTS);
+    expect(calls.schedule).toContainEqual([
+      JOB_NAMES.refreshAclsSchedule,
+      "*/30 * * * *",
+      undefined,
+      { tz: "Europe/Berlin" },
+    ]);
+  });
+
+  it("creates the per-source refresh queue stately: one queued and one active per source", async () => {
+    await createQueue(OPTS);
+    const refresh = calls.createQueue.find(
+      ([n]) => n === JOB_NAMES.refreshAcls,
+    );
+    expect(refresh?.[1]).toMatchObject({ policy: "stately" });
+  });
+});
 
 describe("createQueue connection", () => {
   beforeEach(() => {

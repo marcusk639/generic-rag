@@ -102,6 +102,8 @@ describe("E2E: turning permission enforcement on", () => {
       docsGapDigestTz: "UTC",
       shipAuditLogCron: "0 * * * *",
       shipAuditLogTz: "UTC",
+      aclRefreshCron: "*/30 * * * *",
+      aclRefreshTz: "UTC",
     });
     const api = await buildTestApi({
       db,

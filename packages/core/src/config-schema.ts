@@ -6,6 +6,7 @@ import {
   ObjectStoreConfigSchema,
 } from "./object-store-config.js";
 import { OidcConfig } from "./oidc-auth.js";
+import { isIanaTimeZone } from "./acl-env.js";
 
 const MAX_ORIGINAL_BYTES_MESSAGE =
   "MCP_MAX_ORIGINAL_BYTES must be a positive whole number of bytes";
@@ -441,11 +442,26 @@ export const Config = z
      * Per-document ACLs (D-39; `acl-env.ts`). `enabled` (ACL_ENFORCEMENT)
      * resolves callers' groups from Graph; `groupCacheSeconds`
      * (ACL_GROUP_CACHE_SECONDS) bounds how long a resolved set is reused.
+     * `refreshCron`/`refreshTz` (ACL_REFRESH_CRON/_TZ) schedule the worker's
+     * re-read of every enforcing source's document ACLs: a grant revoked in
+     * SharePoint stays served for at most one interval.
      */
     acl: z
       .object({
         enabled: z.boolean().default(false),
         groupCacheSeconds: z.number().int().min(30).max(900).default(300),
+        refreshCron: z
+          .string()
+          .regex(
+            /^\S+( \S+){4}$/,
+            "must be a 5-field crontab expression (minute hour day month weekday)",
+          )
+          .default("*/30 * * * *"),
+        refreshTz: z
+          .string()
+          .min(1)
+          .refine(isIanaTimeZone, "must be an IANA time zone, e.g. UTC")
+          .default("UTC"),
       })
       .prefault({}),
 

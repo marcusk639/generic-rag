@@ -460,6 +460,8 @@ export async function buildCoreDeps(
     docsGapDigestTz: config.docsGapDigest.tz,
     shipAuditLogCron: config.auditSink.cron,
     shipAuditLogTz: config.auditSink.tz,
+    aclRefreshCron: config.acl.refreshCron,
+    aclRefreshTz: config.acl.refreshTz,
   });
 
   // Resolved once, so the generator and the services hold the same policy.

@@ -259,6 +259,8 @@ describe("E2E: pg-boss recurring schedule for shipAuditLog", () => {
       docsGapDigestTz: "UTC",
       shipAuditLogCron: CRON,
       shipAuditLogTz: TZ,
+      aclRefreshCron: "*/30 * * * *",
+      aclRefreshTz: "UTC",
     });
   });
 

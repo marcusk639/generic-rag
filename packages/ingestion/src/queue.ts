@@ -37,7 +37,33 @@ export const JOB_NAMES = {
    * changed LABELS_NEVER_ALLOW reaches documents). Idempotent.
    */
   labelSweep: "rag.label_sweep",
+  /**
+   * Recurring tick (pg-boss `schedule()`, cron `Config.acl.refreshCron`) that
+   * enqueues one `refreshAcls` job per source with `enforcePermissions`. No
+   * payload. Fanning out from one tick, instead of one schedule per source,
+   * means turning enforcement on or off needs no schedule bookkeeping.
+   */
+  refreshAclsSchedule: "rag.refresh_acls_schedule",
+  /**
+   * Re-read one enforcing source's document ACLs from the connector, without
+   * downloading content (`RefreshAclsPayload`; apps/worker/src/handlers/
+   * refresh-acls.ts). Stately queue: at most one queued and one active job
+   * per source, so ticks never pile up behind a long run.
+   */
+  refreshAcls: "rag.refresh_acls",
 } as const;
+
+export interface RefreshAclsPayload {
+  sourceId: string;
+}
+
+/**
+ * How long a refresh job may stay `active` before pg-boss reclaims and
+ * retries it. A whole source runs in one job, so this is sized for a large
+ * library (tens of thousands of permission reads), and also bounds how long a
+ * crashed worker's job blocks the next refresh of that source.
+ */
+export const REFRESH_ACLS_EXPIRE_SECONDS = 2 * 60 * 60;
 
 export interface LabelSweepPayload {
   /** Why the sweep was enqueued; recorded on every document it quarantines. */
@@ -105,6 +131,13 @@ export interface QueueOptions {
   shipAuditLogCron: string;
   /** IANA timezone the cron expression above is evaluated in. */
   shipAuditLogTz: string;
+  /**
+   * Cron schedule for the ACL refresh tick. Required for the same reason as
+   * `docsGapDigestCron` — thread it from `Config.acl.refreshCron`.
+   */
+  aclRefreshCron: string;
+  /** IANA timezone the cron expression above is evaluated in. */
+  aclRefreshTz: string;
 }
 
 export async function createQueue(opts: QueueOptions): Promise<PgBoss> {
@@ -149,6 +182,9 @@ export async function createQueue(opts: QueueOptions): Promise<PgBoss> {
       ...(name === JOB_NAMES.syncSource
         ? { policy: "singleton" as const }
         : {}),
+      // One queued + one active refresh per source (`acl:<id>` key): a tick
+      // landing while a refresh runs queues exactly one follow-up.
+      ...(name === JOB_NAMES.refreshAcls ? { policy: "stately" as const } : {}),
     });
   }
 
@@ -180,7 +216,38 @@ export async function createQueue(opts: QueueOptions): Promise<PgBoss> {
     { tz: opts.shipAuditLogTz },
   );
 
+  // And the ACL refresh tick, the same way (upsert by name, after the
+  // createQueue loop).
+  await boss.schedule(
+    JOB_NAMES.refreshAclsSchedule,
+    opts.aclRefreshCron,
+    undefined,
+    { tz: opts.aclRefreshTz },
+  );
+
   return boss;
+}
+
+/**
+ * Enqueue a refresh of one source's document ACLs. Returns `null` when a
+ * refresh of that source is already queued (the stately policy drops the
+ * duplicate), which is not an error: the queued one will run.
+ */
+export async function enqueueAclRefresh(
+  boss: PgBoss,
+  payload: RefreshAclsPayload,
+): Promise<string | null> {
+  return boss.send(
+    JOB_NAMES.refreshAcls,
+    { sourceId: payload.sourceId },
+    {
+      singletonKey: `acl:${payload.sourceId}`,
+      retryLimit: 2,
+      retryDelay: 60,
+      retryBackoff: true,
+      expireInSeconds: REFRESH_ACLS_EXPIRE_SECONDS,
+    },
+  );
 }
 
 /**

@@ -66,7 +66,12 @@ export function makeTestConfig(): Config {
     pgBossSchema: env.pgBossSchema,
     cloud: { azure: "public", m365: "commercial" },
     databaseAuth: "password",
-    acl: { enabled: false, groupCacheSeconds: 300 },
+    acl: {
+      enabled: false,
+      groupCacheSeconds: 300,
+      refreshCron: "*/30 * * * *",
+      refreshTz: "UTC",
+    },
     labels: { neverAllow: [] },
     embedding: {
       provider: "local",

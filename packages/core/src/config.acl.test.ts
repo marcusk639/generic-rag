@@ -21,6 +21,8 @@ describe("loadConfig — per-document ACL enforcement (ACL_*)", () => {
     expect(loadConfig({ ...BASE_ENV }).acl).toEqual({
       enabled: false,
       groupCacheSeconds: 300,
+      refreshCron: "*/30 * * * *",
+      refreshTz: "UTC",
     });
   });
 
@@ -31,7 +33,7 @@ describe("loadConfig — per-document ACL enforcement (ACL_*)", () => {
         ACL_ENFORCEMENT: "true",
         ACL_GROUP_CACHE_SECONDS: "900",
       }).acl,
-    ).toEqual({ enabled: true, groupCacheSeconds: 900 });
+    ).toMatchObject({ enabled: true, groupCacheSeconds: 900 });
   });
 
   it("refuses a value other than true or false", () => {
@@ -72,5 +74,36 @@ describe("loadConfig — per-document ACL enforcement (ACL_*)", () => {
         ACL_ENFORCEMENT: "true",
       }),
     ).toThrow(/MS_TENANT_ID/);
+  });
+
+  it("reads the ACL refresh schedule from ACL_REFRESH_CRON and ACL_REFRESH_TZ", () => {
+    expect(
+      loadConfig({
+        ...BASE_ENV,
+        ACL_REFRESH_CRON: "0 */2 * * *",
+        ACL_REFRESH_TZ: "Europe/Berlin",
+      }).acl,
+    ).toMatchObject({ refreshCron: "0 */2 * * *", refreshTz: "Europe/Berlin" });
+  });
+
+  it("treats an empty ACL_REFRESH_CRON as unset", () => {
+    expect(
+      loadConfig({ ...BASE_ENV, ACL_REFRESH_CRON: "" }).acl.refreshCron,
+    ).toBe("*/30 * * * *");
+  });
+
+  it.each(["*/30 * * *", "* * * * * *", "every 30 minutes"])(
+    "refuses ACL_REFRESH_CRON %j (not a 5-field crontab)",
+    (cron) => {
+      expect(() => loadConfig({ ...BASE_ENV, ACL_REFRESH_CRON: cron })).toThrow(
+        /refreshCron/,
+      );
+    },
+  );
+
+  it("refuses an ACL_REFRESH_TZ that is not an IANA time zone", () => {
+    expect(() =>
+      loadConfig({ ...BASE_ENV, ACL_REFRESH_TZ: "Mars/Olympus" }),
+    ).toThrow(/refreshTz/);
   });
 });

@@ -6,6 +6,8 @@ import type { AclReading } from "@rag/core";
 import { createDb, type Db } from "./client.js";
 import {
   listAclRefreshBatch,
+  listPermissionEnforcingSourceIds,
+  refreshDocumentAcl,
   replaceDocumentAcl,
   setSourcePermissionEnforcement,
 } from "./document-acl.js";
@@ -301,5 +303,76 @@ maybe("document ACL storage (live Postgres)", () => {
     );
     expect(await listAclRefreshBatch(db, s2, null, 10)).toEqual([]);
     await expect(listAclRefreshBatch(db, s, null, 0)).rejects.toThrow(/limit/);
+  });
+
+  it("listPermissionEnforcingSourceIds lists only sources with enforcePermissions true", async () => {
+    const on = await source(true);
+    const off = await source(false);
+    const unset = await source();
+    const toggled = await source();
+    await setSourcePermissionEnforcement(db, toggled, true);
+    const ids = await listPermissionEnforcingSourceIds(db);
+    expect(ids).toEqual(expect.arrayContaining([on, toggled]));
+    expect(ids).not.toContain(off);
+    expect(ids).not.toContain(unset);
+    await setSourcePermissionEnforcement(db, toggled, false);
+    expect(await listPermissionEnforcingSourceIds(db)).not.toContain(toggled);
+  });
+
+  it("refreshDocumentAcl replaces the entries while the source enforces", async () => {
+    const s = await source(true);
+    const { id } = await upsert(s, "refresh-1", { acl: resolved(U1) });
+    expect(await refreshDocumentAcl(db, s, id, resolved(U2, G1))).toBe(
+      "written",
+    );
+    expect(await state(id)).toMatchObject({
+      mode: "document",
+      synced: true,
+      principals: [G1, U2].sort(),
+    });
+  });
+
+  it("refreshDocumentAcl(unreadable) hides the document: zero entries, never the old grant", async () => {
+    const s = await source(true);
+    const { id } = await upsert(s, "refresh-2", { acl: resolved(U1) });
+    expect(
+      await refreshDocumentAcl(db, s, id, {
+        kind: "unreadable",
+        reason: "error",
+      }),
+    ).toBe("written");
+    expect(await state(id)).toMatchObject({
+      mode: "document",
+      synced: false,
+      principals: [],
+    });
+  });
+
+  it("refreshDocumentAcl writes nothing once enforcement is off (no document stranded hidden)", async () => {
+    const s = await source(true);
+    const { id } = await upsert(s, "refresh-3", { acl: resolved(U1) });
+    await setSourcePermissionEnforcement(db, s, false);
+    expect(await refreshDocumentAcl(db, s, id, resolved(U2))).toBe(
+      "notEnforcing",
+    );
+    expect(await state(id)).toMatchObject({ mode: "source", principals: [] });
+  });
+
+  it("refreshDocumentAcl reports a deleted or foreign document as gone, not a throw", async () => {
+    const s = await source(true);
+    const other = await source(true);
+    const { id: foreign } = await upsert(other, "refresh-4", {
+      acl: resolved(U1),
+    });
+    expect(await refreshDocumentAcl(db, s, randomUUID(), resolved(U1))).toBe(
+      "documentGone",
+    );
+    expect(await refreshDocumentAcl(db, s, foreign, resolved(U2))).toBe(
+      "documentGone",
+    );
+    expect(await state(foreign)).toMatchObject({ principals: [U1] });
+    expect(
+      await refreshDocumentAcl(db, randomUUID(), foreign, resolved(U2)),
+    ).toBe("notEnforcing");
   });
 });

@@ -3,6 +3,7 @@ import {
   enqueueLabelSweep,
   JOB_NAMES,
   type LabelSweepPayload,
+  type RefreshAclsPayload,
   type SyncSourcePayload,
 } from "@rag/ingestion";
 import { bootCore, initMonitoring } from "@rag/runtime";
@@ -11,6 +12,10 @@ import pino from "pino";
 import { buildWorkerDeps, type WorkerDeps } from "./deps.js";
 import { handleDocsGapDigest } from "./handlers/docs-gap-digest.js";
 import { handleLabelSweep } from "./handlers/label-sweep.js";
+import {
+  handleRefreshAcls,
+  handleRefreshAclsSchedule,
+} from "./handlers/refresh-acls.js";
 import { handleShipAuditLog } from "./handlers/ship-audit-log.js";
 import { handleSyncSource } from "./handlers/sync-source.js";
 
@@ -116,6 +121,28 @@ async function main(): Promise<void> {
       }
     },
   );
+  // Scheduled ACL refresh (D-39): the tick (registered via `boss.schedule()`
+  // in `createQueue`, cron ACL_REFRESH_CRON) fans out one refresh per
+  // enforcing source; each refresh re-reads permissions only, no content.
+  await builtDeps.queue.work(
+    JOB_NAMES.refreshAclsSchedule,
+    { batchSize: 1, pollingIntervalSeconds, includeMetadata: true },
+    async (jobs: JobWithMetadata<object | null>[]) => {
+      for (const job of jobs) {
+        await handleRefreshAclsSchedule(job, builtDeps);
+      }
+    },
+  );
+  await builtDeps.queue.work(
+    JOB_NAMES.refreshAcls,
+    { batchSize: 1, pollingIntervalSeconds, includeMetadata: true },
+    async (jobs: JobWithMetadata<RefreshAclsPayload | null>[]) => {
+      for (const job of jobs) {
+        await handleRefreshAcls(job, builtDeps);
+      }
+    },
+  );
+
   await enqueueLabelSweep(builtDeps.queue, {
     reason:
       "worker start: re-check against the current policy and LABELS_NEVER_ALLOW",

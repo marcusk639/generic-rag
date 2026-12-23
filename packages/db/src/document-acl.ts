@@ -110,6 +110,56 @@ export async function setSourcePermissionEnforcement(
   });
 }
 
+/** Ids of every source whose `config.enforcePermissions` is true. */
+export async function listPermissionEnforcingSourceIds(
+  db: DbOrTx,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: sources.id })
+    .from(sources)
+    .where(sql`${sources.config}->'enforcePermissions' = 'true'::jsonb`)
+    .orderBy(asc(sources.id));
+  return rows.map((r) => r.id);
+}
+
+/** What `refreshDocumentAcl` did. */
+export type AclRefreshWrite = "written" | "notEnforcing" | "documentGone";
+
+/**
+ * The scheduled refresh's write: `replaceDocumentAcl`, but only while the
+ * source still enforces, decided under FOR KEY SHARE on the source row (the
+ * lock `upsertDocument` takes, which `setSourcePermissionEnforcement`'s FOR
+ * UPDATE waits on). Without it a refresh racing a toggle-off would put a
+ * document back in `document` mode after the toggle returned it to `source`
+ * mode, stranding it hidden. `notEnforcing`: unknown source or enforcement
+ * off, nothing written. `documentGone`: the document no longer exists in
+ * this source (a sync deleted it), nothing written.
+ */
+export async function refreshDocumentAcl(
+  db: Db,
+  sourceId: string,
+  documentId: string,
+  reading: AclReading,
+): Promise<AclRefreshWrite> {
+  return db.transaction(async (tx) => {
+    const source = await tx.execute<{ enforced: boolean }>(sql`
+      SELECT COALESCE(config->'enforcePermissions' = 'true'::jsonb, false)
+        AS enforced
+      FROM sources WHERE id = ${sourceId} FOR KEY SHARE
+    `);
+    if (source.rows[0]?.enforced !== true) return "notEnforcing";
+    const doc = await tx
+      .select({ id: documents.id })
+      .from(documents)
+      .where(
+        and(eq(documents.id, documentId), eq(documents.sourceId, sourceId)),
+      );
+    if (doc.length === 0) return "documentGone";
+    await replaceDocumentAcl(tx, documentId, reading);
+    return "written";
+  });
+}
+
 /**
  * One keyset page of a source's `document`-mode documents, ordered by id, for
  * the scheduled ACL refresh. Pass the last id of the previous page as
