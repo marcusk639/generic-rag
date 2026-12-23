@@ -12,6 +12,7 @@ import {
   type ContentScreen,
   type EmbeddingProvider,
   type LoadedPack,
+  type ObjectStore,
 } from "@rag/core";
 import { getSource, type Db } from "@rag/db";
 import { env, TEST_SCANNER_PACK_DIR } from "../env.js";
@@ -61,6 +62,8 @@ export async function runOneIngestion(
     retryFailed?: boolean;
     /** The deterministic content screen (default none, as before). */
     contentScreen?: ContentScreen;
+    /** Stores originals for the download route (default none). */
+    objectStore?: ObjectStore;
   },
 ): Promise<PipelineRunResult> {
   const logger = pino({ level: "silent" });
@@ -108,6 +111,7 @@ export async function runOneIngestion(
       ...(overrides?.contentScreen
         ? { contentScreen: overrides.contentScreen }
         : {}),
+      ...(overrides?.objectStore ? { objectStore: overrides.objectStore } : {}),
     },
   );
 }

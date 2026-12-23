@@ -4,6 +4,10 @@ export {
 } from "./sharepoint/index.js";
 export type { GraphReader } from "./sharepoint/client.js";
 export {
+  createSiteGroupExpander,
+  type SiteGroupExpander,
+} from "./sharepoint/site-groups.js";
+export {
   createTokenProvider,
   type GraphAuth,
   type GraphCredentials,
