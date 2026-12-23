@@ -23,7 +23,10 @@ import {
 } from "@rag/db";
 import { enqueueSync, SyncAlreadyRunningError } from "@rag/ingestion";
 import type { ServiceDeps } from "./deps.js";
-import { PermissionEnforcementForbiddenError } from "./errors.js";
+import {
+  PermissionEnforcementForbiddenError,
+  PermissionEnforcementUnavailableError,
+} from "./errors.js";
 
 export interface TriggerSyncInput {
   sourceId: string;
@@ -274,6 +277,10 @@ export async function setPermissionEnforcement(
     throw new PermissionEnforcementForbiddenError();
   }
   const { sourceId, enabled } = input;
+  // Disabling needs no resolver; enabling without one would hide everything.
+  if (enabled && !deps.groupResolver) {
+    throw new PermissionEnforcementUnavailableError();
+  }
   const row = await getSourceRow(deps.db, sourceId);
   if (!row) throw sourceNotFound(sourceId);
   if (enabled && row.kind !== "sharepoint") {

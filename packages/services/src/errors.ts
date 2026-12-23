@@ -56,6 +56,22 @@ export class PermissionEnforcementForbiddenError extends RagError {
 }
 
 /**
+ * An admin tried to turn per-document permission enforcement (D-39) on while
+ * the deployment has no caller-group resolver (ACL_ENFORCEMENT off). Every
+ * document of the source would get `document` mode while every scoped caller
+ * resolves to no principals, so the whole source would vanish for everyone
+ * without an error. The API maps it to 409. Fixed text: the code is echoable.
+ */
+export class PermissionEnforcementUnavailableError extends RagError {
+  constructor() {
+    super(
+      "permission enforcement cannot be enabled while ACL_ENFORCEMENT is off: no caller's directory groups can be read, so every document of the source would be hidden from every user",
+      "ACL_ENFORCEMENT_DISABLED",
+    );
+  }
+}
+
+/**
  * A principal without the protected-terms capability called a protected-term
  * list operation (reads need an admin principal; writes need
  * `canManageProtectedTerms`). Same `FORBIDDEN` code as the other admin

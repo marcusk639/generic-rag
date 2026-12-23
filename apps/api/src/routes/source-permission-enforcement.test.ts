@@ -57,7 +57,13 @@ function sourceRow(kind: string, config: Record<string, unknown> = {}) {
   };
 }
 
-async function buildApp(): Promise<FastifyInstance> {
+// By default ACL_ENFORCEMENT is on (a resolver exists); pass null for a
+// deployment without one.
+async function buildApp(
+  groupResolver: CoreDeps["groupResolver"] | null = {
+    resolve: vi.fn(),
+  } as unknown as CoreDeps["groupResolver"],
+): Promise<FastifyInstance> {
   const app = await buildServer({
     config: {
       api: {
@@ -79,6 +85,7 @@ async function buildApp(): Promise<FastifyInstance> {
       generator: null,
       logger: pino({ level: "silent" }),
       close: async () => {},
+      ...(groupResolver ? { groupResolver } : {}),
     } as unknown as CoreDeps,
   });
   await app.ready();
@@ -145,6 +152,35 @@ describe("POST /sources/:id/permission-enforcement", () => {
       true,
     );
     expect(enqueueSyncMock.mock.calls[0]![1]).toMatchObject({ mode: "full" });
+    await app.close();
+  });
+
+  // Final review #3: ACL_ENFORCEMENT off (no resolver) would hide the whole
+  // source from every user without an error.
+  it("enabling without a group resolver is 409 with the reason, and changes nothing", async () => {
+    const app = await buildApp(null);
+    const res = await toggle(app, ADMIN_TOKEN, { enabled: true });
+    expect(res.statusCode).toBe(409);
+    const body = res.json() as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("ACL_ENFORCEMENT_DISABLED");
+    expect(body.error.message).toMatch(/ACL_ENFORCEMENT/);
+    expect(setEnforcementMock).not.toHaveBeenCalled();
+    expect(enqueueSyncMock).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("disabling still works without a group resolver (200)", async () => {
+    getSourceMock.mockResolvedValue(
+      sourceRow("sharepoint", { enforcePermissions: true }),
+    );
+    const app = await buildApp(null);
+    const res = await toggle(app, ADMIN_TOKEN, { enabled: false });
+    expect(res.statusCode).toBe(200);
+    expect(setEnforcementMock).toHaveBeenCalledWith(
+      expect.anything(),
+      SRC,
+      false,
+    );
     await app.close();
   });
 

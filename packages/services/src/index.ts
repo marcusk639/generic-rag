@@ -5,6 +5,7 @@ export {
   GenerationNotConfiguredError,
   LabelAdminForbiddenError,
   PermissionEnforcementForbiddenError,
+  PermissionEnforcementUnavailableError,
   ProtectedTermsForbiddenError,
 } from "./errors.js";
 export { searchDocuments, type SearchInput } from "./search.js";

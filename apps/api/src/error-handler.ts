@@ -22,6 +22,10 @@ export const STATUS_BY_CODE: Record<string, number> = {
   // request is well-formed, the resource is just busy. (@rag/ingestion's
   // SyncAlreadyRunningError, surfaced from triggerSync.)
   SYNC_ALREADY_RUNNING: 409,
+  // Enabling per-document enforcement while ACL_ENFORCEMENT is off would hide
+  // the source from every user; the deployment's state forbids it.
+  // (@rag/services' PermissionEnforcementUnavailableError.)
+  ACL_ENFORCEMENT_DISABLED: 409,
   // /ask was called but no generation provider is configured on the server.
   // (@rag/services' GenerationNotConfiguredError.)
   GENERATION_NOT_CONFIGURED: 503,

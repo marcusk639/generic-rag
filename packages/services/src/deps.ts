@@ -2,6 +2,7 @@ import type {
   AuditLogContentPolicy,
   ContentScreen,
   EmbeddingProvider,
+  GroupResolver,
   ObjectStore,
   ProtectedTermHasher,
   SensitivePatternSetName,
@@ -103,4 +104,10 @@ export interface ServiceDeps {
   auditLogContent: AuditLogContentPolicy;
   /** The configured generation model; `Generator` does not expose its own. */
   generationModel: string | null;
+  /**
+   * Caller-group resolver for per-document ACLs (`CoreDeps.groupResolver`);
+   * absent while ACL_ENFORCEMENT is off. `setPermissionEnforcement` refuses
+   * to enable enforcement without it.
+   */
+  groupResolver?: GroupResolver;
 }

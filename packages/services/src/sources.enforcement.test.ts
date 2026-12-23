@@ -32,7 +32,10 @@ vi.mock("@rag/ingestion", () => ({
 }));
 
 const { setPermissionEnforcement, createSource } = await import("./sources.js");
-const { PermissionEnforcementForbiddenError } = await import("./errors.js");
+const {
+  PermissionEnforcementForbiddenError,
+  PermissionEnforcementUnavailableError,
+} = await import("./errors.js");
 import {
   ADMIN_SCOPE,
   NotFoundError,
@@ -43,7 +46,15 @@ import type { ServiceDeps } from "./deps.js";
 
 const SRC = "11111111-1111-4111-8111-111111111111";
 const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
-const deps = { db: {}, queue: {}, logger } as unknown as ServiceDeps;
+// ACL_ENFORCEMENT on: the runtime built a caller-group resolver.
+const deps = {
+  db: {},
+  queue: {},
+  logger,
+  groupResolver: { resolve: vi.fn() },
+} as unknown as ServiceDeps;
+// ACL_ENFORCEMENT off (a default Azure deployment): no resolver.
+const noResolverDeps = { db: {}, queue: {}, logger } as unknown as ServiceDeps;
 const scoped: AuthorizationScope = {
   enforcedSourceIds: [SRC],
   aclPrincipals: [],
@@ -86,6 +97,43 @@ describe("setPermissionEnforcement", () => {
       expect(enqueueSync).not.toHaveBeenCalled();
     },
   );
+
+  // Final review #3: without a resolver every scoped caller resolves to no
+  // principals, so enabling would hide the whole source from everyone silently.
+  it("refuses enabling with ACL_ENFORCEMENT_DISABLED when no group resolver is configured, changing nothing", async () => {
+    const err = await setPermissionEnforcement(noResolverDeps, ADMIN_SCOPE, {
+      sourceId: SRC,
+      enabled: true,
+      actor: "admin",
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PermissionEnforcementUnavailableError);
+    expect((err as { code: string }).code).toBe("ACL_ENFORCEMENT_DISABLED");
+    expect((err as Error).message).toMatch(/ACL_ENFORCEMENT/);
+    expect((err as Error).message).toMatch(/hidden/);
+    expect(setSourcePermissionEnforcement).not.toHaveBeenCalled();
+    expect(enqueueSync).not.toHaveBeenCalled();
+  });
+
+  it("disabling still works without a group resolver", async () => {
+    getSource.mockResolvedValue(
+      sourceRow("sharepoint", { enforcePermissions: true }),
+    );
+    const result = await setPermissionEnforcement(noResolverDeps, ADMIN_SCOPE, {
+      sourceId: SRC,
+      enabled: false,
+      actor: "admin",
+    });
+    expect(result).toEqual({
+      sourceId: SRC,
+      enforcePermissions: false,
+      sync: null,
+    });
+    expect(setSourcePermissionEnforcement).toHaveBeenCalledWith(
+      expect.anything(),
+      SRC,
+      false,
+    );
+  });
 
   it("throws NotFoundError for an unknown source and changes nothing", async () => {
     getSource.mockResolvedValue(undefined);

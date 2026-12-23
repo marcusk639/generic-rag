@@ -82,6 +82,8 @@ const echoable: Array<[string, number]> = [
   ["FORBIDDEN", 403],
   ["NOT_FOUND", 404],
   ["SYNC_ALREADY_RUNNING", 409],
+  // Fixed text: enabling per-document enforcement while ACL_ENFORCEMENT is off.
+  ["ACL_ENFORCEMENT_DISABLED", 409],
   ["COMPLIANCE_VIOLATION", 422],
   ["EGRESS_BLOCKED", 503],
   // Static strings naming env vars. Suppressing these reported a permanent
