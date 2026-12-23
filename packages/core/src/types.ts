@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { filterSchema } from "./validation.js";
 import type { components } from "./parser-types.generated.js";
+import type { AclReading } from "./acl.js";
 
 // ============================================================================
 // Source — an external system the ingestion pipeline can pull from
@@ -80,6 +81,12 @@ export interface SourceDocument {
    * refused, never treated as "unlabelled".
    */
   fileLabel?: FileLabelReading;
+  /**
+   * The item's access list (D-39), read only for a source with permission
+   * enforcement on. Absent means "not read": the stored ACL mode is left as
+   * it is, never widened.
+   */
+  acl?: AclReading;
 }
 
 /**

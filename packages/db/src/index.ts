@@ -19,5 +19,7 @@ export * from "./schema-labels.js";
 export * from "./labels.js";
 export * from "./label-enforcement.js";
 export * from "./document-upsert.js";
+export * from "./schema-document-acl.js";
+export * from "./document-acl.js";
 export * from "./protected-terms.js";
 export * from "./pending-uploads.js";

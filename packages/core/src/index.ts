@@ -29,4 +29,5 @@ export * from "./azure-approval.js";
 export * from "./config-screen.js";
 export * from "./object-store-config.js";
 export * from "./labels.js";
+export * from "./acl.js";
 export * from "./content-disposition.js";

@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import type { AclReading } from "./acl.js";
 import type {
   Chunk,
   Embedding,
@@ -269,6 +270,14 @@ export interface Connector {
    * Fetch a single document by external ID. Used for retry/reprocess flows.
    */
   fetch(externalId: string): Promise<SourceDocument>;
+
+  /**
+   * Read one item's access list without downloading its content (D-39), for
+   * the scheduled ACL refresh. Optional: only connectors that can read
+   * permissions implement it. Must return `unreadable` on any failure, never
+   * an empty `resolved` list it did not actually read.
+   */
+  readAcl?(externalId: string): Promise<AclReading>;
 }
 
 // ============================================================================

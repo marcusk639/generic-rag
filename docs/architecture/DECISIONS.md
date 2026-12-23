@@ -79,6 +79,7 @@ measured.
 | [D-35](#d-35-content-safety-layering)                                                                         | Content-safety layering (pointer)                                                         | 2026-08-03 | active                                  |
 | [D-36](#d-36-approaches-deliberately-not-adopted)                                                             | Approaches deliberately not adopted                                                       | various    | not adopted                             |
 | [D-38](#d-38-azure-reference-deployment-container-apps-flexible-server-terraform-private-endpoints)           | Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints | 2026-12-18 | active                                  |
+| [D-39](#d-39-per-document-access-lists-with-a-fail-closed-acl-mode)                                           | Per-document access lists with a fail-closed ACL mode                                     | 2026-12-23 | revisit-when-the-B0-spike-runs          |
 | [D-40](#d-40-cloud-profile-one-endpoint-table-for-azure-public-azure-government-and-the-microsoft-365-clouds) | Cloud profile: one endpoint table for Azure public, Azure Government and Microsoft 365    | 2026-12-23 | active                                  |
 | [D-41](#d-41-entra-token-authentication-to-postgresql)                                                        | Entra token authentication to PostgreSQL                                                  | 2026-12-23 | active                                  |
 
@@ -551,6 +552,36 @@ Rejected alternatives for D-07:
 - **Consequences:** the sensitivity-label gate checks every label a document carries, so a change that admits on
   one path admits everywhere (root `AGENTS.md`, "Effort calibration"; D-37).
 - **Status:** active. **Source:** [`../compliance/CONTENT-SAFETY-DESIGN.md`](../compliance/CONTENT-SAFETY-DESIGN.md).
+
+### D-39: Per-document access lists with a fail-closed ACL mode
+
+- **Date:** 2026-12-23.
+- **Decision:** a document is in one of two ACL modes. `source` keeps the per-source behaviour
+  (`AuthorizationScope.enforcedSourceIds`). `document` serves the document only to a caller whose principals intersect
+  its rows in `document_acl_entries` (migration `0029_document_acl`).
+  - Principal strings are `user:<oid>`, `group:<oid>` and `tenant:<tenantId>`, lower-cased GUIDs built only by the
+    `@rag/core` helpers (`packages/core/src/acl.ts`). `tenant:` stands for "everyone except external users".
+  - SharePoint site groups are expanded to their members at ingestion and never stored as principals.
+  - Sharing links with scope `anonymous` or `organization` are ignored, so they never widen access.
+  - Anything unreadable fails closed: the document gets `document` mode with zero entries, visible to no scoped
+    caller. A `resolved` reading with any malformed principal is stored the same way, never as a partial list.
+  - Enforcement is per source (`sources.config.enforcePermissions`) and changes only through
+    `setSourcePermissionEnforcement`. Turning it on hides every existing document of the source and nulls its cursor,
+    so the next sync is a full one that writes each ACL. Turning it off returns them to `source` mode.
+  - `upsertDocument` reads the source's enforcement at write time under a lock that the toggle waits for. A new
+    document of an enforcing source is inserted hidden, and an ACL reading is ignored for a source that does not
+    enforce, so a sync that started before a toggle cannot leave a document visible or stranded.
+- **Why:** the architecture requires retrieval to filter by copied access lists matched against the caller's identity
+  (enterprise AI platform architecture §6.3, gap G1). Per-source scoping cannot express SharePoint item permissions.
+- **Rejected:** storing site-group ids and expanding them at query time (another SharePoint call on every request);
+  honouring organization links (they would widen access to the whole tenant); treating an unreadable list as "no
+  restrictions".
+- **Consequences:** the mapping from SharePoint permissions to principals rests on assumptions. The live-tenant spike
+  that answers Q1–Q5 ([`spikes/2026-12-sharepoint-acl.md`](./spikes/2026-12-sharepoint-acl.md)) has **not been run**,
+  so its answers are pending, and this record states none of them as findings. Until it runs, the readers (B4, B6)
+  follow the plan's assumed answers. A failed Q1 under `Sites.Selected` would stop the workstream.
+- **Status:** revisit-when-the-B0-spike-runs. **Source:** `packages/core/src/acl.ts`, `packages/db/src/document-acl.ts`;
+  [architecture gap closure plan](../superpowers/plans/2026-12-23-architecture-gap-closure.md).
 
 ### D-41: Entra token authentication to PostgreSQL
 

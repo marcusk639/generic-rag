@@ -48,6 +48,9 @@ export const ingestionStatusEnum = pgEnum("ingestion_status", [
   "failed",
 ]);
 
+/** Per-document ACL mode (D-39, migration 0029). */
+export const aclModeEnum = pgEnum("acl_mode", ["source", "document"]);
+
 /** DEPRECATED (migration 0026): superseded by `sources.label_id`. Kept, unread,
  *  so a not-yet-redeployed api keeps working during the worker-first deploy. */
 export const dataClassEnum = pgEnum("data_class", [
@@ -150,15 +153,9 @@ export const documents = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
-    /**
-     * Librarian-facing content-type taxonomy (Phase 2 governance work).
-     * Null = unclassified — no default guess is forced on backfill. Distinct
-     * from the sensitivity labels, which gate what is indexed.
-     *
-     * NOT wired into `upsertDocument`'s INSERT/ON CONFLICT DO UPDATE SET
-     * column list (queries.ts) — that omission is intentional so a re-sync of
-     * an unchanged source file never clobbers a human-set value here.
-     */
+    /** Librarian-facing content type; null = unclassified. Deliberately NOT in
+     *  `upsertDocument`'s column lists (document-upsert.ts), so a re-sync
+     *  never clobbers a human-set value. Distinct from sensitivity labels. */
     contentType: contentTypeEnum("content_type"),
     /** Maintainer's IdP/user id (opaque string — not a DB FK), matching the
      *  `accessGroupMembers.userId` precedent. Same re-sync-safety rule as
@@ -178,6 +175,11 @@ export const documents = pgTable(
     /** Set by the policy-tightening sweep; cleared only by a successful re-ingest. */
     quarantinedAt: timestamp("quarantined_at", { withTimezone: true }),
     quarantineReason: text("quarantine_reason"),
+    /** D-39: 'document' serves the row only to callers matching its
+     *  `document_acl_entries`. Written only by document-acl.ts and the upsert. */
+    aclMode: aclModeEnum("acl_mode").notNull().default("source"),
+    /** Last successful ACL read; null while unread or unreadable. */
+    aclSyncedAt: timestamp("acl_synced_at", { withTimezone: true }),
   },
   (table) => ({
     labelIdx: index("documents_label_idx").on(table.labelId),
@@ -191,10 +193,8 @@ export const documents = pgTable(
 );
 
 // ----------------------------------------------------------------------------
-// chunks — one row per embedded slice of a document. The `embedding` column
-// is a pgvector type; dimension is 768 to match Gemini gemini-embedding-001 (outputDimensionality
-// 768; text-embedding-004 is retired).
-//
+// chunks — one row per embedded slice of a document. `embedding` is a
+// pgvector(768) column (see packages/db/AGENTS.md, the 768-dimension chain).
 // IMPORTANT: if you change embedding model dimensions, this column needs to
 // be re-typed and the HNSW index rebuilt. See migration file 0000_init.sql
 // for the manual statements (Drizzle can't yet diff vector dimensions cleanly).

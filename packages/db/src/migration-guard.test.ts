@@ -363,7 +363,7 @@ describe("drizzle migration guard — 0028 source prompts", () => {
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
+    expect(i).toBe(27);
     expect(journal.entries[i]!.idx).toBe(27);
     expect(journal.entries[i]!.when).toBe(1805000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0027_protected_terms");
@@ -390,5 +390,36 @@ describe("drizzle migration guard — 0028 source prompts", () => {
       ].map((m) => `${m[1]}.${m[2]}`),
     ).toEqual(["audit_log.source_prompt_id"]);
     expect(text).not.toMatch(/source_prompt_id" uuid REFERENCES/i);
+  });
+});
+
+describe("drizzle migration guard — 0029 document ACL", () => {
+  const TAG = "0029_document_acl";
+
+  it("is journaled as idx 28 at when 1806000000000, after 0028", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(28);
+    expect(journal.entries[i]!.when).toBe(1806000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0028_source_prompts");
+  });
+
+  it("is additive: one enum, two document columns, one table, no drops", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ");
+    expect(text).not.toMatch(/\b(DROP|RENAME|TRUNCATE|UPDATE)\b/i);
+    expect(text).toMatch(
+      /CREATE TYPE acl_mode AS ENUM \('source', 'document'\)/,
+    );
+    // Existing rows default to today's per-source behaviour.
+    expect(text).toMatch(/acl_mode acl_mode NOT NULL DEFAULT 'source'/);
+    expect([...text.matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1])).toEqual([
+      "document_acl_entries",
+    ]);
+    expect(text).toMatch(/REFERENCES documents\(id\) ON DELETE CASCADE/);
   });
 });

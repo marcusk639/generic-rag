@@ -605,6 +605,8 @@ export async function ingestOne(
       // Served only while every one of these stays allowed (label-enforcement).
       labelId: classification.label.id,
       gateLabelIds: classification.gateLabelIds,
+      // D-39: applied only while the source enforces permissions (write time).
+      acl: source.acl,
     },
     // The write re-checks the CURRENT policy (and this ceiling): if it was
     // tightened since the gate read it, the row is written quarantined.
