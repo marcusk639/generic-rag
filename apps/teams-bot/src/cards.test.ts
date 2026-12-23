@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerCard, emptyScopeCard, errorCard } from "./cards.js";
+import { answerCard, emptyScopeCard, errorCard, usageCard } from "./cards.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Attachment structure not fully typed; deps are injected
 function text(att: any): string {
@@ -97,7 +97,8 @@ describe("cards", () => {
       disclaimer: "d",
       answerId: "11111111-1111-4111-8111-111111111111",
     });
-    const actions = att.content.actions as Array<Record<string, unknown>>;
+    const actions = (att.content as { actions: Array<Record<string, unknown>> })
+      .actions;
     expect(actions).toHaveLength(2);
     expect(actions.map((a) => a.type)).toEqual([
       "Action.Submit",
@@ -119,7 +120,7 @@ describe("cards", () => {
 
   it("answer card without an answerId has no feedback actions", () => {
     const att = answerCard({ answer: "A", citations: [], disclaimer: "d" });
-    expect(att.content.actions).toBeUndefined();
+    expect((att.content as { actions?: unknown }).actions).toBeUndefined();
   });
 
   it("shows a citation's modified date when the API supplies one", () => {
@@ -215,5 +216,21 @@ describe("cards — inline code", () => {
 
   it("leaves an unpaired backtick alone", () => {
     expect(answerText(card("Press the ` key."))).toBe("Press the ` key.");
+  });
+});
+
+describe("cards — attachment shape", () => {
+  it("every card is a plain Adaptive Card attachment (no SDK card factory)", () => {
+    for (const att of [
+      answerCard({ answer: "A", citations: [], disclaimer: "d" }),
+      emptyScopeCard("dm"),
+      emptyScopeCard("channel"),
+      usageCard(),
+      errorCard("e"),
+    ]) {
+      expect(Object.keys(att).sort()).toEqual(["content", "contentType"]);
+      expect(att.contentType).toBe("application/vnd.microsoft.card.adaptive");
+      expect((att.content as { type?: string }).type).toBe("AdaptiveCard");
+    }
   });
 });

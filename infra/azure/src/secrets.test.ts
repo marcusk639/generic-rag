@@ -43,8 +43,10 @@ describe("secrets", () => {
     expect(none).toContain("auth-entra-client-secret");
   });
 
-  it("teamsBot requires microsoft-app-password and msGraph requires ms-client-secret", () => {
-    const on = requiredOperatorSecrets(exampleSettings());
+  it("teamsBot under ClientSecret requires microsoft-app-password and msGraph requires ms-client-secret", () => {
+    const on = requiredOperatorSecrets(
+      exampleSettings({ auth: { bot: { authType: "ClientSecret" } } }),
+    );
     expect(on).toContain("microsoft-app-password");
     expect(on).toContain("ms-client-secret");
     const off = requiredOperatorSecrets(
@@ -52,6 +54,12 @@ describe("secrets", () => {
     );
     expect(off).not.toContain("microsoft-app-password");
     expect(off).not.toContain("ms-client-secret");
+  });
+
+  it("no microsoft-app-password under the default FederatedCredentials bot auth", () => {
+    expect(requiredOperatorSecrets(exampleSettings())).not.toContain(
+      "microsoft-app-password",
+    );
   });
 
   it("no ms-client-secret secret when graphAuth is managed-identity", () => {

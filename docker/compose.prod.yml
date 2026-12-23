@@ -269,7 +269,7 @@ services:
       retries: 5
       start_period: 30s
 
-  # ── Teams KB bot (Express + botbuilder CloudAdapter) ─────────────────────────
+  # ── Teams KB bot (Express + Microsoft 365 Agents SDK) ───────────────────────
   teams-bot:
     image: ${TEAMS_BOT_IMAGE:-rag-teams-bot:latest}
     restart: unless-stopped
@@ -285,10 +285,14 @@ services:
     #   - "${TEAMS_BOT_PORT:-3978}:3978"
     environment:
       NODE_ENV: production
-      # Entra app registration backing the Bot Framework channel registration.
-      MICROSOFT_APP_ID: ${MICROSOFT_APP_ID}
-      MICROSOFT_APP_PASSWORD: ${MICROSOFT_APP_PASSWORD}
-      MICROSOFT_APP_TENANT_ID: ${MICROSOFT_APP_TENANT_ID}
+      # Entra app registration backing the Bot Framework channel registration,
+      # as the Agents SDK's connection settings (D-42). Off Azure there is no
+      # managed identity to federate, so this stack signs with the app's
+      # client secret; on Azure the bot uses FederatedCredentials instead.
+      connections__serviceConnection__settings__clientId: ${MICROSOFT_APP_ID}
+      connections__serviceConnection__settings__tenantId: ${MICROSOFT_APP_TENANT_ID}
+      connections__serviceConnection__settings__authType: ClientSecret
+      connections__serviceConnection__settings__clientSecret: ${MICROSOFT_APP_PASSWORD}
       # Teams SSO on-behalf-of exchange scope, e.g.
       # api://botid-<MICROSOFT_APP_ID>/access_as_user.
       BOT_ENTRA_SSO_SCOPE: ${BOT_ENTRA_SSO_SCOPE}

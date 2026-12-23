@@ -4,6 +4,9 @@ import type { DeploySettings, ServiceKey } from "../settings.js";
 
 export const SCANNER_APP = "rag-ollama-scanner";
 
+/** Prefix of the Teams bot's Agents SDK connection settings (D-42). */
+export const BOT_SETTINGS = "connections__serviceConnection__settings__";
+
 /** Env keys whose value is always a Key Vault reference, never a literal. */
 export const SECRET_ENV_KEYS = [
   "DATABASE_URL",
@@ -14,11 +17,13 @@ export const SECRET_ENV_KEYS = [
   "AUTH_SECRET",
   "AUTH_ENTRA_CLIENT_SECRET",
   "MS_CLIENT_SECRET",
-  "MICROSOFT_APP_PASSWORD",
+  "connections__serviceConnection__settings__clientSecret",
 ] as const;
 
 /** compose.prod.yml env keys that are deliberately not emitted on Azure, with the reason. */
 export const NOT_ON_AZURE: Record<string, string> = {
+  connections__serviceConnection__settings__clientSecret:
+    "the bot signs with the edge identity unless auth.bot.authType is ClientSecret",
   GEMINI_API_KEY: "models run on Azure OpenAI",
   OPENAI_API_KEY: "models run on Azure OpenAI",
   AZURE_OPENAI_API_KEY: "refused under managed identity",

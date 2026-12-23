@@ -1,7 +1,7 @@
 ---
 title: Azure deployment runbook
 status: current
-last_verified: 2026-12-18
+last_verified: 2026-12-23
 answers: How to deploy rag-system to Azure (Container Apps, Flexible Server, Azure OpenAI, Terraform), reach its private resources, roll out, roll back, rotate secrets, move a corpus in, and what it costs.
 read_when: Standing up, changing, debugging or tearing down an Azure environment, or opening private access to one.
 code:
@@ -118,13 +118,13 @@ Create these yourself; the CLI refuses to run without the first two (`preflight`
 Create these in the tenant before writing the settings file. Redirect URIs and the bot OAuth connection need
 values that exist only after the first infra run (section 6).
 
-| Registration       | Settings field                                        | Notes                                                                                                                                                                                                                                                    |
-| ------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web sign-in        | `auth.webClientId`, secret `auth-entra-client-secret` | Delegated, authorization code + PKCE. Redirect URI `https://rag-web.<domain>/api/auth/callback/microsoft-entra-id` (`<domain>` is the Container Apps default domain). Manifest `groupMembershipClaims: "SecurityGroup"` so the `groups` claim is filled. |
-| API / MCP audience | `auth.oidcAudience` (optional)                        | The app id the API expects as `aud`. Setting it turns on `OIDC_ISSUER` / `OIDC_AUDIENCE` on api and mcp. Without it only static `API_TOKENS` authenticate. The `OIDC_*` variables are described in `env.example`.                                        |
-| Graph connector    | `auth.graphClientId`, secret `ms-client-secret`       | Application permissions with admin consent, as listed under "Microsoft (SharePoint + Outlook)" in `env.example`. Required when `features.msGraph` is on.                                                                                                 |
-| Bot                | `auth.bot.*`, secret `microsoft-app-password`         | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO. Required when `features.teamsBot` is on.                                                                                     |
-| GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
+| Registration       | Settings field                                                                      | Notes                                                                                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web sign-in        | `auth.webClientId`, secret `auth-entra-client-secret`                               | Delegated, authorization code + PKCE. Redirect URI `https://rag-web.<domain>/api/auth/callback/microsoft-entra-id` (`<domain>` is the Container Apps default domain). Manifest `groupMembershipClaims: "SecurityGroup"` so the `groups` claim is filled. |
+| API / MCP audience | `auth.oidcAudience` (optional)                                                      | The app id the API expects as `aud`. Setting it turns on `OIDC_ISSUER` / `OIDC_AUDIENCE` on api and mcp. Without it only static `API_TOKENS` authenticate. The `OIDC_*` variables are described in `env.example`.                                        |
+| Graph connector    | `auth.graphClientId`, secret `ms-client-secret`                                     | Application permissions with admin consent, as listed under "Microsoft (SharePoint + Outlook)" in `env.example`. Required when `features.msGraph` is on.                                                                                                 |
+| Bot                | `auth.bot.*` (secret `microsoft-app-password` only with `authType: "ClientSecret"`) | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO, plus a federated credential for the `edge` identity (below). Required when `features.teamsBot` is on.                        |
+| GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                                              | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
 
 **Graph without a secret (`auth.graphAuth: "managed-identity"`).** The worker signs the Graph app's token request
 with the `core` identity, and the web app with the `edge` identity, through a federated credential; Key Vault then
@@ -139,6 +139,18 @@ holds no `ms-client-secret`. On the Graph app registration, add one federated cr
 The two clouds must be in one family: an Azure Government identity cannot federate to a commercial Microsoft 365
 tenant (settings and `loadConfig` refuse it). Outside Azure, `MS_AUTH=certificate` with `MS_CLIENT_CERT_PATH` is the
 secretless alternative.
+
+**Teams bot without a secret (`auth.bot.authType`, default `"FederatedCredentials"`, D-42).** The bot runs on the
+Microsoft 365 Agents SDK and signs its Bot Framework token requests with the `edge` identity through a federated
+credential on the **bot** app registration, so Key Vault holds no `microsoft-app-password`. Add it the same way as the
+Graph credentials above, with the `edge` identity's principal id as the subject (issuer and audience as above). The
+deploy gives the bot the SDK's connection settings: `connections__serviceConnection__settings__clientId` (the bot app
+id), `__tenantId`, `__authType=FederatedCredentials` and `__federatedClientId` (the `edge` identity's client id), and
+no client secret; the bot refuses to start if one is set. `authType: "ClientSecret"` instead requires
+`microsoft-app-password`, which the deploy passes as `__clientSecret`. This credential is separate from the OAuth
+connection below, which the Bot Service token store uses for user sign-in (it can also be made secretless with the
+"AAD v2 with Federated Credentials" provider). UNVERIFIED against a live tenant: the first deploy should send the bot a
+DM and confirm an answer.
 
 **Per-document ACLs (`ACL_ENFORCEMENT=true`, D-39).** The api and mcp apps then read each caller's groups from
 Graph, so the Graph app also needs the Application permissions `GroupMember.Read.All` and `User.Read.All`, with
@@ -371,7 +383,7 @@ public exposure during a lease are unacceptable.
    `az containerapp env show -n cae-rag-<name> -g <rg> --query properties.defaultDomain -o tsv`. Register the web
    redirect URI from section 3 and create the bot OAuth connection.
 4. Set the operator secrets inside a `keyvault` lease: `auth-entra-client-secret` always, `ms-client-secret`
-   with `features.msGraph`, `microsoft-app-password` with `features.teamsBot`, the two compliance files under strict
+   with `features.msGraph`, `microsoft-app-password` with `features.teamsBot` and `auth.bot.authType: "ClientSecret"`, the two compliance files under strict
    mode, and every Key Vault name you referenced in `settings.secretEnv`. The apps phase stops before changing
    anything, naming every secret an app references that is missing (`MissingSecretsError`): operator secrets with the
    command to set each, and generated or derived ones (`database-url`, `parser-secret`, `api-tokens`, the scope
@@ -532,7 +544,8 @@ az containerapp revision restart -n <app> -g <rg> --revision <revision>
   Postgres complexity rules.
 
 **Revision overlap.** During a revision switch the single-replica Teams bot and MCP server briefly run as two
-instances. In-flight MCP sessions and pending bot SSO exchanges are dropped on every deploy.
+instances. In-flight MCP sessions and pending bot sign-ins (the stored activity the Agents SDK resumes after
+sign-in, kept in per-replica memory until Task E2) are dropped on every deploy.
 
 **Tearing down and recreating.** Delete the resource group: `az group delete -n <rg>`. This is the supported path.
 `terraform destroy` per root would need the var files the CLI builds in a temporary directory (including the ephemeral

@@ -5,6 +5,8 @@ export const DATABASE_URL_SECRET = "database-url";
 export const SCOPE_SECRETS_SECRET = "internal-scope-jwt-secrets";
 export const SCOPE_WEB_SECRET = "scope-secret-web";
 export const SCOPE_BOT_SECRET = "scope-secret-teams-bot";
+/** The bot app's client secret; only under auth.bot.authType ClientSecret. */
+export const BOT_APP_PASSWORD_SECRET = "microsoft-app-password";
 
 /** The "generated" catalogue rows: created when absent, never overwritten. */
 export const GENERATED_SECRETS: readonly string[] = [
@@ -64,7 +66,9 @@ export function requiredOperatorSecrets(s: DeploySettings): string[] {
   if (s.features.msGraph && s.auth.graphAuth === "secret") {
     names.push("ms-client-secret");
   }
-  if (s.features.teamsBot) names.push("microsoft-app-password");
+  if (s.features.teamsBot && s.auth.bot?.authType === "ClientSecret") {
+    names.push(BOT_APP_PASSWORD_SECRET);
+  }
   if (s.complianceMode === "strict") {
     names.push(
       "compliance-vendor-dpa-azure-openai",

@@ -4,6 +4,8 @@ import { exampleOutputs, exampleSettings } from "../test-fixtures.js";
 import { buildAppSpecs } from "./index.js";
 import { SECRET_ENV_KEYS } from "./shared.js";
 
+const BOT_SETTINGS = "connections__serviceConnection__settings__";
+
 const TAG = "abc1234";
 const DOMAIN = "example.eastus2.azurecontainerapps.io";
 
@@ -134,16 +136,55 @@ describe("edge app specs", () => {
       1,
     ]);
     const env = envOf(bot);
-    expect(env.MICROSOFT_APP_ID).toBe("00000000-0000-0000-0000-000000000006");
-    expect(env.MICROSOFT_APP_TENANT_ID).toBe(
+    expect(env[`${BOT_SETTINGS}clientId`]).toBe(
+      "00000000-0000-0000-0000-000000000006",
+    );
+    expect(env[`${BOT_SETTINGS}tenantId`]).toBe(
       "00000000-0000-0000-0000-000000000002",
     );
     expect(env.BOT_ENTRA_SSO_SCOPE).toBe(
       "api://example.invalid/00000000-0000-0000-0000-000000000006/access_as_user",
     );
     expect(env.BOT_OAUTH_CONNECTION_NAME).toBe("sso");
-    expect(refOf(bot, "MICROSOFT_APP_PASSWORD")).toBe("microsoft-app-password");
     expect(env.DATABASE_SSL).toBe("require");
+    expect(env.MICROSOFT_APP_ID).toBeUndefined();
+    expect(env.MICROSOFT_APP_TENANT_ID).toBeUndefined();
+  });
+
+  it("teams-bot signs to Bot Framework with FederatedCredentials through the edge identity by default", () => {
+    const bot = get(specs(), "rag-teams-bot");
+    const env = envOf(bot);
+    expect(env[`${BOT_SETTINGS}authType`]).toBe("FederatedCredentials");
+    expect(env[`${BOT_SETTINGS}federatedClientId`]).toBe(
+      exampleOutputs().edgeIdentityClientId,
+    );
+    expect(env.AZURE_CLIENT_ID).toBe(exampleOutputs().edgeIdentityClientId);
+    expect(bot.identity).toBe("edge");
+  });
+
+  it("no microsoft-app-password secret under FederatedCredentials", () => {
+    const list = specs();
+    const bot = get(list, "rag-teams-bot");
+    expect(bot.env.map((e) => e.name)).not.toContain(
+      `${BOT_SETTINGS}clientSecret`,
+    );
+    expect(bot.env.map((e) => e.name)).not.toContain("MICROSOFT_APP_PASSWORD");
+    expect(list.flatMap((s) => s.secrets.map((x) => x.name))).not.toContain(
+      "microsoft-app-password",
+    );
+  });
+
+  it("ClientSecret puts the app password on the bot from Key Vault, and no federated id", () => {
+    const bot = get(
+      specs({ auth: { bot: { authType: "ClientSecret" } } }),
+      "rag-teams-bot",
+    );
+    const env = envOf(bot);
+    expect(env[`${BOT_SETTINGS}authType`]).toBe("ClientSecret");
+    expect(refOf(bot, `${BOT_SETTINGS}clientSecret`)).toBe(
+      "microsoft-app-password",
+    );
+    expect(env[`${BOT_SETTINGS}federatedClientId`]).toBeUndefined();
   });
 
   it("teams-bot is absent when features.teamsBot is off", () => {

@@ -143,6 +143,20 @@ describe("loadSettings", () => {
     ).toThrow(/auth\.bot/);
   });
 
+  it("bot auth defaults to FederatedCredentials and accepts only the two bot auth types", () => {
+    expect(load(() => {}).auth.bot?.authType).toBe("FederatedCredentials");
+    expect(
+      load((s) => {
+        (s.auth.bot as Record<string, unknown>).authType = "ClientSecret";
+      }).auth.bot?.authType,
+    ).toBe("ClientSecret");
+    expect(() =>
+      load((s) => {
+        (s.auth.bot as Record<string, unknown>).authType = "Certificate";
+      }),
+    ).toThrow(/authType/);
+  });
+
   it("requires graphClientId when msGraph is on", () => {
     expect(() =>
       load((s) => {

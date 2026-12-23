@@ -82,6 +82,7 @@ measured.
 | [D-39](#d-39-per-document-access-lists-with-a-fail-closed-acl-mode)                                           | Per-document access lists with a fail-closed ACL mode                                     | 2026-12-23 | revisit-when-the-B0-spike-runs          |
 | [D-40](#d-40-cloud-profile-one-endpoint-table-for-azure-public-azure-government-and-the-microsoft-365-clouds) | Cloud profile: one endpoint table for Azure public, Azure Government and Microsoft 365    | 2026-12-23 | active                                  |
 | [D-41](#d-41-entra-token-authentication-to-postgresql)                                                        | Entra token authentication to PostgreSQL                                                  | 2026-12-23 | active                                  |
+| [D-42](#d-42-teams-bot-on-the-microsoft-365-agents-sdk-with-federated-credentials)                            | Teams bot on the Microsoft 365 Agents SDK with federated credentials                      | 2026-12-23 | active                                  |
 
 ## Platform
 
@@ -586,6 +587,32 @@ Rejected alternatives for D-07:
   follow the plan's assumed answers. A failed Q1 under `Sites.Selected` would stop the workstream.
 - **Status:** revisit-when-the-B0-spike-runs. **Source:** `packages/core/src/acl.ts`, `packages/db/src/document-acl.ts`;
   [architecture gap closure plan](../superpowers/plans/2026-12-23-architecture-gap-closure.md).
+
+### D-42: Teams bot on the Microsoft 365 Agents SDK with federated credentials
+
+- **Date:** 2026-12-23.
+- **Decision:** the Teams bot runs on `@microsoft/agents-hosting` 1.10.2 (with `-activity` and
+  `-hosting-extensions-teams`), pinned exactly; `botbuilder` is removed. `KbAgent extends AgentApplication`, and the
+  question route sits behind the SDK's Azure Bot user authorization (`azureBotOAuthConnectionName` =
+  `BOT_OAUTH_CONNECTION_NAME`, `enableSso: true`), which sends the OAuthCard, stores the activity, redeems the
+  `signin/tokenExchange` invoke and resumes the stored activity. `POST /api/messages` is behind the SDK's
+  `authorizeJWT` (issuer validation on); `GET /health` is open. The bot's own Bot Framework credential is the SDK
+  connection `serviceConnection`, default `authType` `FederatedCredentials` signed by the `edge` managed identity, so
+  no app password exists; `ClientSecret` is the fallback for hosts without a managed identity. Bot Framework token
+  service and scope come from the cloud profile (D-40). State moves to `BlobsStorageV2` in Task E2; until then it is
+  per-replica `MemoryStorage` and the bot runs one replica.
+- **Why:** `botbuilder` 4.23 is archived (gap G4) and needed an app password; the architecture asks for a supported
+  Teams SDK and workload identities instead of shared secrets.
+- **Rejected:** keeping the botbuilder pending-question stash (the SDK resumes the stored activity itself, pinned by
+  `bot.test.ts` "the stored original activity is resumed after signin/tokenExchange"); `@microsoft/agents-hosting-express`
+  `startServer` (builds its own adapter, logs with `console.log`, pins its own express); reading
+  `MICROSOFT_APP_*` (the SDK's documented `connections__*` names are validated by `loadBotConfig` instead, so the
+  value checked is the value the SDK would load).
+- **Consequences:** a failed token exchange now answers 412 (Teams retries, then offers the magic code) instead of
+  re-sending the sign-in card. Every message with a question asks the token service for the user's token, as the SDK
+  handler does. Live Teams sign-in with federated credentials is unverified until a tenant deploy.
+- **Status:** active. **Source:** `apps/teams-bot/src/bot.ts`, `apps/teams-bot/src/adapter.ts`,
+  `apps/teams-bot/src/config.ts`; [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 3.
 
 ### D-41: Entra token authentication to PostgreSQL
 

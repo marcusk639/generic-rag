@@ -168,6 +168,15 @@ export const DeploySettingsSchema = z
           appIdUri: z.string().min(1),
           ssoScope: z.string().min(1),
           oauthConnectionName: z.string().min(1),
+          /**
+           * How the bot signs to Bot Framework (D-42). FederatedCredentials
+           * uses the `edge` identity through a federated credential on the
+           * bot app registration (runbook section 3) and keeps
+           * `microsoft-app-password` out of Key Vault; ClientSecret needs it.
+           */
+          authType: z
+            .enum(["FederatedCredentials", "ClientSecret"])
+            .default("FederatedCredentials"),
         })
         .optional(),
     }),

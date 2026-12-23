@@ -1,21 +1,22 @@
+import { Activity, ActivityTypes } from "@microsoft/agents-activity";
 import {
-  ActivityTypes,
-  TeamsActivityHandler,
-  TeamsInfo,
-  TurnContext,
-} from "botbuilder";
+  AgentApplication,
+  MessageFactory,
+  RouteRank,
+  TurnState,
+} from "@microsoft/agents-hosting";
 import type {
-  Attachment,
-  SigninStateVerificationQuery,
+  AuthorizationOptions,
+  CloudAdapter,
   Storage,
-  TeamsChannelAccount,
-} from "botbuilder";
+  TurnContext,
+} from "@microsoft/agents-hosting";
+import { TeamsInfo } from "@microsoft/agents-hosting-extensions-teams";
+import type { TeamsChannelAccount } from "@microsoft/agents-hosting-extensions-teams";
 import {
+  SSO_HANDLER_ID,
   SsoRequiredError,
   createProductionAuthDeps,
-  createSignInCardFactory,
-  createSsoTokenExchanger,
-  decodeOidFromJwt,
   resolveUserOid,
 } from "./auth.js";
 import { KbUserFacingError, askKb, submitFeedback } from "./rag-client.js";
@@ -58,29 +59,20 @@ export interface ResolvedScope {
 }
 
 /**
- * Collaborators the message/invoke orchestration needs, all injected so the
- * handler is testable with botbuilder's `TestAdapter` (no live Teams, no
- * network, no DB). `createProductionBotDeps` below wires the real
- * implementations for `apps/teams-bot/src/index.ts`.
+ * Collaborators the turn orchestration needs, all injected so the agent is
+ * testable through the real Agents SDK pipeline (`test-support.ts`: no live
+ * Teams, no network, no DB). `createProductionBotDeps` below wires the real
+ * implementations for `apps/teams-bot/src/index.ts`. Sign-in itself (the
+ * OAuthCard and the `signin/tokenExchange` invoke) belongs to the SDK's user
+ * authorization (`auth.ts:botAuthorization`), not to these deps.
  */
 export interface BotDeps {
-  /** Resolves the verified Entra `oid` of the user driving this message
-   * turn (production: `UserTokenClient.getUserToken` → decode `oid`).
-   * Fail-closed: throws `SsoRequiredError` (from `auth.ts`) when SSO hasn't
-   * completed yet — the handler must then send the sign-in card and stop,
-   * never fall through to an answer. */
+  /** Resolves the verified Entra `oid` of the user driving this turn
+   * (production: the SDK SSO handler's token → decode `oid`).
+   * Fail-closed: throws `SsoRequiredError` (from `auth.ts`) when there is no
+   * token or no `oid` — the handler must then stop, never fall through to an
+   * answer. */
   resolveUserOid(context: TurnContext): Promise<string>;
-  /** Builds the OAuthCard that starts the Teams SSO handshake (production:
-   * `UserTokenClient.getSignInResource` + `CardFactory.oauthCard`). */
-  getSignInCard(context: TurnContext): Promise<Attachment>;
-  /** Redeems the SSO token from a `signin/tokenExchange` invoke for the
-   * user's verified `oid` (production: `UserTokenClient.exchangeToken`,
-   * falling back to `getUserToken`, then decode `oid`). Returns `null` when
-   * the exchange can't complete — the handler must fail closed. */
-  exchangeSsoTokenForOid(
-    context: TurnContext,
-    ssoToken: string,
-  ): Promise<string | null>;
   /** Member `oid`s of the current channel/groupChat. Only called for
    * `conversationKind === "channel"` — a DM's scope is just the asker.
    * Fail-closed contract: MUST return `[]` (never a partial roster) when
@@ -104,29 +96,26 @@ export interface BotDeps {
     rating: FeedbackRating;
     scopeToken: string;
   }): Promise<void>;
-  /** Holds the asker's question across the SSO handshake: stored when the
-   * sign-in card is sent, answered when the `signin/tokenExchange` invoke
-   * completes. Production: the same `MemoryStorage` instance the
-   * `TeamsSSOTokenExchangeMiddleware` deduplicates against. */
+  /** Holds per-user conversation history. Production: the same storage the
+   * agent keeps its sign-in state in (`index.ts`). */
   storage: Storage;
   /** Structured logger for failures (N-6: routes teams-bot errors into the
-   * same pino stream as the API instead of `console.*`). Optional so
-   * existing test doubles that build a `BotDeps` object don't need to
-   * supply one — the constructor falls back to a default logger when it's
-   * omitted. Production wiring (`createProductionBotDeps` below) always
-   * supplies the real one built in `index.ts`. */
+   * same pino stream as the API instead of `console.*`). Optional so test
+   * doubles don't need to supply one — the constructor falls back to a
+   * default logger. Production wiring always supplies the real one. */
   logger?: Logger;
 }
 
 const SIGN_IN_FALLBACK_MESSAGE =
   "Please sign in to Microsoft Teams to use the knowledge base bot.";
-const SIGNED_IN_ASK_AGAIN_MESSAGE =
-  "You're signed in now — please send your question again.";
 const FEEDBACK_THANKS_MESSAGE = "Thanks for the feedback.";
 const FEEDBACK_SIGN_IN_MESSAGE =
   "Please sign in (send me any question) before leaving feedback.";
 const FEEDBACK_FAILED_MESSAGE =
   "Sorry — your feedback couldn't be recorded. Please try again later.";
+const GENERIC_ERROR_MESSAGE =
+  "Something went wrong answering your question. Please try again in a moment.";
+const TURN_ERROR_MESSAGE = "Something went wrong.";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -147,35 +136,31 @@ function parseFeedbackSubmit(value: unknown): FeedbackVote | null {
   return { answerId: v.answerId, rating: v.rating };
 }
 
-const GENERIC_ERROR_MESSAGE =
-  "Something went wrong answering your question. Please try again in a moment.";
-
-/** Shape of the per-user pending-question record persisted across the SSO
- * handshake (message turn → sign-in card → token-exchange invoke). */
-interface PendingQuestion {
-  question: string;
-  conversationKind: ConversationKind;
-}
-
-/** Storage key scoping a pending question to (channel, conversation, user) —
- * the same triple the token-exchange invoke arrives under. Returns `null`
- * when the activity lacks any component (fail closed: no key → nothing
- * stored → nothing answered later). */
-function pendingQuestionKey(context: TurnContext): string | null {
-  const channelId = context.activity.channelId;
-  const conversationId = context.activity.conversation?.id;
-  const userId = context.activity.from?.id;
-  if (!channelId || !conversationId || !userId) {
-    return null;
+/**
+ * The question a message asks: its text with the bot's own @mention removed
+ * (Teams prefixes channel/groupChat messages with "<at>Kb Bot</at>"). Works
+ * on a shallow copy, because route selection runs before the turn and again
+ * on a resumed activity, and must see the same text both times. No text, or
+ * a bare mention, is "" — the usage card, before any auth.
+ */
+function questionOf(activity: Activity): string {
+  if (typeof activity.text !== "string" || activity.text.trim().length === 0) {
+    return "";
   }
-  return `teams-bot/pending-question/${channelId}/${conversationId}/${userId}`;
+  const copy = Object.assign(
+    Object.create(Object.getPrototypeOf(activity) as object) as Activity,
+    activity,
+  );
+  return copy.removeRecipientMention().trim();
 }
+
+const isMessage = (context: TurnContext): boolean =>
+  context.activity.type === ActivityTypes.Message;
 
 /**
- * Conversation history for follow-up questions (decision B0: ephemeral,
- * in-process). Kept in the same `Storage` as the pending question, so it
- * inherits `MemoryStorage`'s single-instance constraint: a restart loses it
- * and the bot degrades to single-turn answers, never to wrong ones.
+ * Conversation history for follow-up questions (decision B0: ephemeral).
+ * Kept in `BotDeps.storage`; losing it degrades the bot to single-turn
+ * answers, never to wrong ones.
  *
  * Keyed per (channel, conversation, user) — one user's conversation is never
  * fed into another user's retrieval, even in a shared channel.
@@ -210,73 +195,136 @@ function classifyConversation(context: TurnContext): ConversationKind {
     : "channel";
 }
 
+export interface KbAgentOptions {
+  /** Where the SDK keeps sign-in state (the activity awaiting sign-in). */
+  storage: Storage;
+  /** Must contain the `SSO_HANDLER_ID` handler (`auth.ts:botAuthorization`). */
+  authorization: AuthorizationOptions;
+  /** Production: `KbCloudAdapter` (`adapter.ts`); tests: `TestAdapter`. */
+  adapter: CloudAdapter;
+}
+
+function agentOptions(opts: KbAgentOptions) {
+  const hasSso = Object.keys(opts.authorization).some(
+    (id) => id.toLowerCase() === SSO_HANDLER_ID,
+  );
+  if (!hasSso) {
+    throw new Error(
+      `KbAgent needs the "${SSO_HANDLER_ID}" user authorization handler`,
+    );
+  }
+  return {
+    storage: opts.storage,
+    authorization: opts.authorization,
+    adapter: opts.adapter,
+    // questionOf strips the mention itself, the same way at route selection
+    // and in the handler; the SDK's in-place strip would run between them.
+    removeRecipientMention: false,
+    startTypingTimer: false,
+  };
+}
+
 /**
- * `TeamsActivityHandler` orchestrating auth → scope → ask → card for every
- * incoming message, routing DM vs channel conversations differently (a
- * channel answer is restricted to what every member shares access to; see
- * `scope.ts`'s compliance-critical doc comment on `mintScope`), and
- * completing the Teams SSO handshake via the `signin/tokenExchange` invoke.
+ * The Teams KB agent (Microsoft 365 Agents SDK, D-42). Three message routes,
+ * mutually exclusive so their order does not matter:
+ *   - a feedback vote (`Action.Submit`), identity from the clicker's token;
+ *   - no question (blank text, attachment only, bare @mention) → usage card,
+ *     before any auth/scope/API work;
+ *   - a question, behind the SDK's SSO handler: without a token the SDK sends
+ *     the OAuthCard and stores this activity; after `signin/tokenExchange` it
+ *     resumes the stored activity here.
+ * The answer flow routes DM vs channel conversations differently (a channel
+ * answer is restricted to what every member shares access to; see
+ * `scope.ts`'s compliance-critical doc comment on `mintScope`).
  */
-export class KbBot extends TeamsActivityHandler {
+export class KbAgent extends AgentApplication<TurnState> {
   private readonly deps: BotDeps;
   private readonly logger: Logger;
 
-  constructor(deps: BotDeps) {
-    super();
+  constructor(deps: BotDeps, opts: KbAgentOptions) {
+    super(agentOptions(opts));
     this.deps = deps;
     this.logger = deps.logger ?? createLogger();
 
-    this.onMessage(async (context, next) => {
-      await this.handleMessage(context);
-      await next();
+    this.addRoute(
+      async (ctx) =>
+        isMessage(ctx) && parseFeedbackSubmit(ctx.activity.value) !== null,
+      async (ctx) => {
+        const vote = parseFeedbackSubmit(ctx.activity.value);
+        if (vote) await this.recordFeedback(ctx, vote);
+      },
+    );
+    this.addRoute(
+      async (ctx) =>
+        isMessage(ctx) &&
+        parseFeedbackSubmit(ctx.activity.value) === null &&
+        questionOf(ctx.activity) === "",
+      async (ctx) => {
+        await ctx.sendActivity(MessageFactory.attachment(usageCard()));
+      },
+    );
+    this.addRoute(
+      async (ctx) =>
+        isMessage(ctx) &&
+        parseFeedbackSubmit(ctx.activity.value) === null &&
+        questionOf(ctx.activity) !== "",
+      async (ctx) => this.handleQuestion(ctx),
+      false,
+      RouteRank.Unspecified,
+      [SSO_HANDLER_ID],
+    );
+
+    // Anything that escapes a handler (or the SDK's own sign-in step): log
+    // full detail server-side, show only a fixed card.
+    this.onError(async (context, error) => {
+      this.logger.error({ err: error }, "Teams bot: unhandled turn error");
+      try {
+        await context.sendActivity(
+          MessageFactory.attachment(errorCard(TURN_ERROR_MESSAGE)),
+        );
+      } catch (sendError) {
+        this.logger.error(
+          { err: sendError },
+          "Teams bot: failed to send error card",
+        );
+      }
+    });
+
+    // A failed sign-in (cancelled consent, connection mismatch): a fixed
+    // card, never an answer.
+    this.onSignInFailure(async (context) => {
+      await context.sendActivity(
+        MessageFactory.attachment(errorCard(SIGN_IN_FALLBACK_MESSAGE)),
+      );
     });
   }
 
-  private async handleMessage(context: TurnContext): Promise<void> {
+  private async handleQuestion(context: TurnContext): Promise<void> {
+    const question = questionOf(context.activity);
     const conversationKind = classifyConversation(context);
-
-    // An Adaptive Card `Action.Submit` arrives as a message whose `value` is
-    // the card's data and which has no text. Route feedback votes before the
-    // empty-text usage guard below would swallow them.
-    const vote = parseFeedbackSubmit(context.activity.value);
-    if (vote) {
-      await this.recordFeedback(context, vote);
-      return;
-    }
-
-    // Guard BEFORE any auth/scope/API work: a message can arrive with no
-    // usable text at all (attachment-only, bare @mention). Teams prefixes
-    // channel/groupChat messages with an @mention of the bot (e.g.
-    // "<at>Kb Bot</at> what is the intake SOP?"); strip it before treating
-    // the remainder as the question.
-    const rawText = context.activity.text;
-    const question =
-      typeof rawText === "string" && rawText.trim().length > 0
-        ? (TurnContext.removeRecipientMention(context.activity) ?? "").trim()
-        : "";
-
-    if (question.length === 0) {
-      await context.sendActivity({ attachments: [usageCard()] });
-      return;
-    }
-
+    let askerOid: string;
     try {
-      const askerOid = await this.deps.resolveUserOid(context);
-      await this.answer(context, askerOid, question, conversationKind);
+      askerOid = await this.deps.resolveUserOid(context);
     } catch (error) {
       if (error instanceof SsoRequiredError) {
-        await this.startSignIn(context, question, conversationKind);
+        // The SDK let the turn through but no verified oid came with it
+        // (e.g. a token without the claim): stop, never answer.
+        this.logger.warn("KbAgent: signed-in turn carried no verified oid");
+        await context.sendActivity(
+          MessageFactory.attachment(errorCard(SIGN_IN_FALLBACK_MESSAGE)),
+        );
         return;
       }
       await this.sendErrorCard(context, error);
+      return;
     }
+    await this.answer(context, askerOid, question, conversationKind);
   }
 
   /**
-   * The shared answer flow (typing → member roster → scope → ask → card),
-   * used by both the message path and the token-exchange invoke path. The
-   * caller must already hold a VERIFIED `askerOid` — this method never
-   * establishes identity itself.
+   * The answer flow (typing → member roster → scope → ask → card). The caller
+   * must already hold a VERIFIED `askerOid` — this method never establishes
+   * identity itself.
    */
   private async answer(
     context: TurnContext,
@@ -286,7 +334,7 @@ export class KbBot extends TeamsActivityHandler {
   ): Promise<void> {
     try {
       // Spec §4: show responsiveness during LLM latency.
-      await context.sendActivity({ type: ActivityTypes.Typing });
+      await context.sendActivity(new Activity(ActivityTypes.Typing));
 
       const memberOids =
         conversationKind === "channel"
@@ -298,9 +346,9 @@ export class KbBot extends TeamsActivityHandler {
       // mint a scope from a partial member set — the intersection over a
       // SHRUNKEN set is BROADER, which is the leak direction.
       if (memberOids.length === 0) {
-        await context.sendActivity({
-          attachments: [emptyScopeCard(conversationKind)],
-        });
+        await context.sendActivity(
+          MessageFactory.attachment(emptyScopeCard(conversationKind)),
+        );
         return;
       }
 
@@ -311,9 +359,9 @@ export class KbBot extends TeamsActivityHandler {
       });
 
       if (allowedSourceIds.length === 0) {
-        await context.sendActivity({
-          attachments: [emptyScopeCard(conversationKind)],
-        });
+        await context.sendActivity(
+          MessageFactory.attachment(emptyScopeCard(conversationKind)),
+        );
         return;
       }
 
@@ -324,7 +372,7 @@ export class KbBot extends TeamsActivityHandler {
         history: history.slice(-HISTORY_FORWARDED_TURNS),
       });
 
-      await context.sendActivity({ attachments: [answerCard(answer)] });
+      await context.sendActivity(MessageFactory.attachment(answerCard(answer)));
       await this.appendHistory(context, question, answer.answer);
     } catch (error) {
       await this.sendErrorCard(context, error);
@@ -341,7 +389,7 @@ export class KbBot extends TeamsActivityHandler {
     } catch (error) {
       this.logger.error(
         { err: error },
-        "KbBot: failed to read conversation history",
+        "KbAgent: failed to read conversation history",
       );
       return [];
     }
@@ -369,7 +417,7 @@ export class KbBot extends TeamsActivityHandler {
       // Losing history only costs the next follow-up its context.
       this.logger.error(
         { err: error },
-        "KbBot: failed to store conversation history",
+        "KbAgent: failed to store conversation history",
       );
     }
   }
@@ -398,142 +446,8 @@ export class KbBot extends TeamsActivityHandler {
         await context.sendActivity(FEEDBACK_SIGN_IN_MESSAGE);
         return;
       }
-      this.logger.error({ err: error }, "KbBot: failed to record feedback");
+      this.logger.error({ err: error }, "KbAgent: failed to record feedback");
       await context.sendActivity(FEEDBACK_FAILED_MESSAGE);
-    }
-  }
-
-  /**
-   * SSO couldn't complete silently on a message turn: stash the question so
-   * the upcoming `signin/tokenExchange` invoke can answer it, then send the
-   * OAuthCard that starts the handshake. Fail-closed: every branch here ends
-   * in a card, never an answer.
-   */
-  private async startSignIn(
-    context: TurnContext,
-    question: string,
-    conversationKind: ConversationKind,
-  ): Promise<void> {
-    const key = pendingQuestionKey(context);
-    if (key) {
-      try {
-        const pending: PendingQuestion = { question, conversationKind };
-        await this.deps.storage.write({ [key]: pending });
-      } catch (error) {
-        // Losing the pending question only costs the user a re-ask after
-        // sign-in — still send the sign-in card.
-        this.logger.error(
-          { err: error },
-          "KbBot: failed to store pending question",
-        );
-      }
-    }
-
-    try {
-      const card = await this.deps.getSignInCard(context);
-      await context.sendActivity({ attachments: [card] });
-    } catch (error) {
-      this.logger.error({ err: error }, "KbBot: failed to build sign-in card");
-      await context.sendActivity({
-        attachments: [errorCard(SIGN_IN_FALLBACK_MESSAGE)],
-      });
-    }
-  }
-
-  /**
-   * The silent-SSO completion: Teams posts a `signin/tokenExchange` invoke
-   * (in response to the OAuthCard's `tokenExchangeResource`) carrying the
-   * SSO token in `activity.value.token`. Base-class routing confirmed
-   * against the installed botbuilder@4.23.3:
-   * `TeamsActivityHandler.onSignInInvoke` dispatches
-   * `tokenExchangeOperationName` here (teamsActivityHandler.js:266-267), and
-   * `ActivityHandler.onInvokeActivity` turns a normal return into a 200
-   * invoke response / a thrown error into a 501/500 — so this method must
-   * handle every failure itself (fail closed to a card) rather than throw.
-   *
-   * Note: in production, `TeamsSSOTokenExchangeMiddleware` (index.ts) has
-   * already deduplicated concurrent exchanges and performed the exchange
-   * once before this runs; `exchangeSsoTokenForOid` therefore falls back to
-   * `getUserToken` when the direct exchange reports the token as already
-   * redeemed.
-   */
-  protected override async handleTeamsSigninTokenExchange(
-    context: TurnContext,
-    _query: SigninStateVerificationQuery,
-  ): Promise<void> {
-    // The runtime payload of a signin/tokenExchange invoke is a
-    // TokenExchangeInvokeRequest ({ id, connectionName, token }) even though
-    // the base class types the parameter as SigninStateVerificationQuery.
-    const value = context.activity.value as { token?: string } | undefined;
-    const ssoToken = typeof value?.token === "string" ? value.token : "";
-
-    let oid: string | null = null;
-    if (ssoToken.length > 0) {
-      try {
-        oid = await this.deps.exchangeSsoTokenForOid(context, ssoToken);
-      } catch (error) {
-        this.logger.error({ err: error }, "KbBot: token exchange failed");
-        oid = null;
-      }
-    }
-
-    if (!oid) {
-      // Exchange could not produce a verified identity — fail closed:
-      // restart the sign-in flow, never answer, never fall back.
-      await this.startSignInFallback(context);
-      return;
-    }
-
-    const key = pendingQuestionKey(context);
-    let pending: PendingQuestion | null = null;
-    if (key) {
-      try {
-        const items = await this.deps.storage.read([key]);
-        const record = items[key] as Partial<PendingQuestion> | undefined;
-        if (
-          typeof record?.question === "string" &&
-          record.question.length > 0
-        ) {
-          pending = {
-            question: record.question,
-            // Fail-safe: an unrecognized stored kind is treated as channel
-            // (the narrower scope), mirroring classifyConversation.
-            conversationKind:
-              record.conversationKind === "dm" ? "dm" : "channel",
-          };
-        }
-        await this.deps.storage.delete([key]);
-      } catch (error) {
-        this.logger.error(
-          { err: error },
-          "KbBot: failed to read pending question",
-        );
-      }
-    }
-
-    if (!pending) {
-      // Signed in, but the original question is gone (restart, expired
-      // storage). Ask the user to re-send rather than guessing.
-      await context.sendActivity({
-        attachments: [errorCard(SIGNED_IN_ASK_AGAIN_MESSAGE)],
-      });
-      return;
-    }
-
-    await this.answer(context, oid, pending.question, pending.conversationKind);
-  }
-
-  /** Sign-in restart used from the invoke path (no question to stash — one
-   * is already pending or was never stored). */
-  private async startSignInFallback(context: TurnContext): Promise<void> {
-    try {
-      const card = await this.deps.getSignInCard(context);
-      await context.sendActivity({ attachments: [card] });
-    } catch (error) {
-      this.logger.error({ err: error }, "KbBot: failed to build sign-in card");
-      await context.sendActivity({
-        attachments: [errorCard(SIGN_IN_FALLBACK_MESSAGE)],
-      });
     }
   }
 
@@ -542,9 +456,9 @@ export class KbBot extends TeamsActivityHandler {
     error: unknown,
   ): Promise<void> {
     if (error instanceof KbUserFacingError) {
-      await context.sendActivity({
-        attachments: [errorCard(error.message)],
-      });
+      await context.sendActivity(
+        MessageFactory.attachment(errorCard(error.message)),
+      );
       return;
     }
 
@@ -554,17 +468,18 @@ export class KbBot extends TeamsActivityHandler {
     // could leak internal details (connection strings, stack traces, etc.).
     this.logger.error(
       { err: error },
-      "KbBot: unexpected error handling message",
+      "KbAgent: unexpected error handling message",
     );
-    await context.sendActivity({
-      attachments: [errorCard(GENERIC_ERROR_MESSAGE)],
-    });
+    await context.sendActivity(
+      MessageFactory.attachment(errorCard(GENERIC_ERROR_MESSAGE)),
+    );
   }
 }
 
 /** One page of conversation members, as returned by
  * `TeamsInfo.getPagedMembers` (`TeamsPagedMembersResult`,
- * botframework-schema/lib/teams/index.d.ts: `{ continuationToken, members }`). */
+ * agents-hosting-extensions-teams `client/teamsConnectorClient.types.ts`:
+ * `{ continuationToken, members }`). */
 export interface MemberPage {
   continuationToken?: string;
   members: Pick<TeamsChannelAccount, "id" | "aadObjectId">[];
@@ -572,15 +487,15 @@ export interface MemberPage {
 
 /** Fetches one page of the current conversation's roster. Injectable so the
  * pagination + fail-closed logic below is unit-testable without TeamsInfo's
- * static, Graph-backed call. */
+ * static, connector-backed call. */
 export type FetchMemberPage = (
   context: TurnContext,
   continuationToken?: string,
 ) => Promise<MemberPage>;
 
 const defaultFetchMemberPage: FetchMemberPage = (context, continuationToken) =>
-  // Paged (non-deprecated) roster API — signature confirmed against the
-  // installed botbuilder@4.23.3 (teamsInfo.d.ts:75):
+  // Paged roster API — signature confirmed against the installed
+  // @microsoft/agents-hosting-extensions-teams@1.10.2 (src/teamsInfo.ts:196):
   //   getPagedMembers(context, pageSize?, continuationToken?)
   //     → Promise<TeamsPagedMembersResult>
   TeamsInfo.getPagedMembers(context, undefined, continuationToken);
@@ -626,38 +541,27 @@ export function createTeamsGetMemberOids(
 }
 
 /**
- * Builds the production `BotDeps`, wired to the real SSO token service
- * (`auth.ts`), the real DB-backed scope resolvers + signer (`scope.ts`),
- * the real RAG API client (`rag-client.ts`), and the real paged Teams
- * member-roster lookup above.
+ * Builds the production `BotDeps`, wired to the SDK SSO handler (`auth.ts`),
+ * the real DB-backed scope resolvers + signer (`scope.ts`), the real RAG API
+ * client (`rag-client.ts`), and the real paged Teams member-roster lookup
+ * above.
  *
  * `resolveScope` delegates directly to `scope.ts`'s `mintScope` — the
  * dm/channel resolver-selection branch lives ONLY there. This file must
  * never re-implement that branch: a copy here that isn't kept in sync with
  * `scope.ts` is exactly how a channel answer could leak the asker's
  * personal grants.
- *
- * @param storage The same `Storage` instance the
- * `TeamsSSOTokenExchangeMiddleware` is constructed with (index.ts), reused
- * for the pending-question stash.
  */
 export function createProductionBotDeps(
   config: BotConfig,
   storage: Storage,
   logger: Logger,
 ): BotDeps {
-  const connectionName = config.botOauthConnectionName;
-  const authDeps = createProductionAuthDeps(connectionName);
+  const authDeps = createProductionAuthDeps(SSO_HANDLER_ID);
   const scopeDeps = createProductionScopeDeps(config);
-  const exchangeSsoToken = createSsoTokenExchanger(connectionName);
 
   return {
     resolveUserOid: (context) => resolveUserOid(context, authDeps),
-    getSignInCard: createSignInCardFactory(connectionName),
-    exchangeSsoTokenForOid: async (context, ssoToken) => {
-      const jwt = await exchangeSsoToken(context, ssoToken);
-      return jwt ? decodeOidFromJwt(jwt) : null;
-    },
     getMemberOids: createTeamsGetMemberOids(),
     resolveScope: (input) => mintScope(input, scopeDeps),
     askKb: (input) => askKb(input, { ragApiUrl: config.ragApiUrl, fetch }),

@@ -1,8 +1,12 @@
 import type { AppSpec, EnvVar } from "../app-spec.js";
 import type { InfraOutputs } from "../infra-outputs.js";
-import { DATABASE_URL_EDGE_SECRET } from "../secrets.js";
+import {
+  BOT_APP_PASSWORD_SECRET,
+  DATABASE_URL_EDGE_SECRET,
+} from "../secrets.js";
 import type { DeploySettings } from "../settings.js";
 import {
+  BOT_SETTINGS,
   SCANNER_APP,
   cloudEnv,
   finalize,
@@ -54,11 +58,17 @@ function teamsBotEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   if (!bot) {
     throw new Error("features.teamsBot is on but auth.bot is unset");
   }
+  // The Agents SDK's connection settings (D-42), validated by the bot's
+  // loadBotConfig. Under FederatedCredentials the edge identity signs, so no
+  // app password exists anywhere.
   return [
     ...clientEnv(s, o),
-    plain("MICROSOFT_APP_ID", bot.appId),
-    secret("MICROSOFT_APP_PASSWORD", "microsoft-app-password"),
-    plain("MICROSOFT_APP_TENANT_ID", s.auth.tenantId),
+    plain(`${BOT_SETTINGS}clientId`, bot.appId),
+    plain(`${BOT_SETTINGS}tenantId`, s.auth.tenantId),
+    plain(`${BOT_SETTINGS}authType`, bot.authType),
+    ...(bot.authType === "ClientSecret"
+      ? [secret(`${BOT_SETTINGS}clientSecret`, BOT_APP_PASSWORD_SECRET)]
+      : [plain(`${BOT_SETTINGS}federatedClientId`, o.edgeIdentityClientId)]),
     plain("BOT_ENTRA_SSO_SCOPE", `${bot.appIdUri}/${bot.ssoScope}`),
     plain("BOT_OAUTH_CONNECTION_NAME", bot.oauthConnectionName),
     secret("INTERNAL_SCOPE_JWT_SECRET", "scope-secret-teams-bot"),

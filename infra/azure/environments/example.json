@@ -49,7 +49,8 @@
       "appId": "00000000-0000-0000-0000-000000000006",
       "appIdUri": "api://example.invalid/00000000-0000-0000-0000-000000000006",
       "ssoScope": "access_as_user",
-      "oauthConnectionName": "sso"
+      "oauthConnectionName": "sso",
+      "authType": "FederatedCredentials"
     }
   },
   "sensitivePatternSets": "us-identifiers",
