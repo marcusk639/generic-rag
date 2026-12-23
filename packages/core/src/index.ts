@@ -13,6 +13,7 @@ export * from "./internal-scope-auth.js";
 export * from "./oidc-auth.js";
 export * from "./auth-provider-factory.js";
 export * from "./egress-policy.js";
+export * from "./app-insights.js";
 export * from "./generation-credentials.js";
 export * from "./sensitive-scanner.js";
 export * from "./secret-patterns.js";

@@ -19,6 +19,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@azure/monitor-opentelemetry": "^1",
     "@rag/connectors": "workspace:*",
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",

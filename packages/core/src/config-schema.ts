@@ -560,12 +560,16 @@ export const Config = z
       .optional(),
 
     /**
-     * Optional error-reporting DSN (Sentry-compatible). When set, unhandled
-     * errors and failed sync jobs are reported to Sentry. Safe to omit in dev.
+     * Optional error reporting. `sentryDsn` (Sentry-compatible) reports
+     * unhandled errors and failed sync jobs to Sentry;
+     * `appInsightsConnectionString` exports OpenTelemetry to Application
+     * Insights. The two are mutually exclusive (loadConfig refuses both).
+     * Safe to omit in dev.
      */
     monitoring: z
       .object({
-        sentryDsn: z.string().url(),
+        sentryDsn: z.string().url().optional(),
+        appInsightsConnectionString: z.string().min(1).optional(),
       })
       .optional(),
 

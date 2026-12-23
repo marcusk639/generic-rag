@@ -1,0 +1,44 @@
+name: Azure access sweep
+
+# Hourly backstop for the just-in-time private-access leases: closes any lease
+# that outlived its expiry (for example a cancelled runner), then fails the run
+# if public access is still open anywhere without a live lease.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ matrix.environment }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(vars.AZURE_ENVIRONMENTS) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/azure-cli-setup
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+
+      - name: Close expired leases
+        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" close-expired
+
+      - name: Report drift
+        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" status

@@ -40,44 +40,45 @@ measured.
 
 ## Index
 
-| ID                                                                         | Decision                                                            | Date       | Status                                  |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------- | --------------------------------------- |
-| [D-01](#d-01-rag-system-is-the-platform-of-record)                         | rag-system is the platform; the earlier backend retired, not ported | 2026-06-23 | active                                  |
-| [D-02](#d-02-single-vm-and-docker-compose-for-tenant-1)                    | Single VM + docker-compose for tenant #1 (D1)                       | 2026-06-14 | superseded-by-D-03                      |
-| [D-03](#d-03-a-managed-paas-is-the-deployment-target)                      | A managed PaaS is the deployment target                             | 2026-06-21 | superseded                              |
-| [D-04](#d-04-host-the-web-app-on-the-same-paas-not-vercel)                 | Host the web app on the same PaaS, not Vercel                       | 2026-06-21 | superseded                              |
-| [D-05](#d-05-one-isolated-deployment-per-tenant)                           | One isolated deployment per tenant; no `tenant_id`; no forks (D5)   | 2026-06-14 | active                                  |
-| [D-06](#d-06-postgres-and-pgvector-for-everything)                         | Postgres + pgvector for vectors, data and queue                     | 2026-05-29 | revisit-when-vectors-reach-millions     |
-| [D-07](#d-07-pg-boss-is-the-job-queue)                                     | pg-boss is the job queue                                            | 2026-06-19 | revisit-when-an-outgrow-trigger-fires   |
-| [D-08](#d-08-serialize-syncs-with-the-singleton-queue-policy)              | Serialize syncs with the `singleton` queue policy                   | 2026-06-20 | active                                  |
-| [D-09](#d-09-parse-documents-in-a-python-sidecar)                          | Parse documents in a Python sidecar                                 | 2026-05-29 | active                                  |
-| [D-10](#d-10-fuse-dense-and-sparse-results-with-rrf)                       | Fuse dense and sparse results with RRF                              | 2026-05-26 | active                                  |
-| [D-11](#d-11-mandatory-filters-run-inside-the-candidate-ctes)              | Mandatory filters run inside the candidate CTEs                     | 2026-10-03 | active                                  |
-| [D-12](#d-12-structure-aware-chunking)                                     | Structure-aware chunking: heading path, table chunker               | 2026-05-26 | active                                  |
-| [D-13](#d-13-content-hash-short-circuit)                                   | Content-hash short-circuit on re-ingest                             | 2026-05-26 | active                                  |
-| [D-14](#d-14-embeddings-are-immutable-per-model)                           | Embeddings are immutable per provider and model                     | 2026-05-29 | active                                  |
-| [D-15](#d-15-drizzle-migrations-are-hand-checked-and-when-gated)           | Drizzle migrations: bootstrap outside the journal, `when` gating    | 2026-05-26 | active                                  |
-| [D-16](#d-16-originals-in-object-storage-and-404-not-403)                  | Originals in object storage; out-of-scope download is 404           | 2026-06-26 | active                                  |
-| [D-17](#d-17-prefer-deletion-over-abstraction)                             | `@rag/runtime` outside core; prefer deletion over abstraction       | 2026-06-08 | active                                  |
-| [D-18](#d-18-the-generator-interface-lives-in-core)                        | The `Generator` interface lives in `@rag/core`                      | 2026-06-23 | active                                  |
-| [D-19](#d-19-constant-time-bearer-token-comparison)                        | Constant-time bearer comparison (SHA-256 + `timingSafeEqual`)       | 2026-05-26 | active                                  |
-| [D-20](#d-20-bff-mints-a-scope-assertion-jwt)                              | The BFF mints a short-lived scope-assertion JWT                     | 2026-07-06 | active                                  |
-| [D-21](#d-21-scope-secret-handling)                                        | Scope secrets: 64+ chars, sign one, verify many, JSON-or-CSV        | 2026-07-06 | active                                  |
-| [D-22](#d-22-identity-is-the-aad-oid-and-admin-is-a-group)                 | Identity is the AAD `oid`; admin is an AAD group                    | 2026-07-06 | active                                  |
-| [D-23](#d-23-browser-talks-only-to-the-bff)                                | The browser talks only to the BFF                                   | 2026-06-16 | active                                  |
-| [D-24](#d-24-teams-bot-is-a-bff-with-channel-intersection-scope)           | Teams bot is a BFF; channel scope is the member intersection        | 2026-07-16 | active                                  |
-| [D-25](#d-25-direct-grants-get-their-own-table)                            | Direct grants get their own table, not a NULL sentinel              | 2026-07-10 | active                                  |
-| [D-26](#d-26-audit-stores-the-raw-oid-and-a-question-hash)                 | Audit stores the raw `oid` and only a question hash                 | 2026-07-08 | active                                  |
-| [D-27](#d-27-conversation-memory-b0)                                       | Conversation memory B0: client-held history, retrieval-only         | 2026-08-01 | revisit-when-question-retention-decided |
-| [D-28](#d-28-chat-sessions-are-ephemeral-in-the-browser)                   | Chat sessions are ephemeral in the browser                          | 2026-06-16 | active                                  |
-| [D-29](#d-29-reranker-built-but-off)                                       | Reranker built but off by default                                   | 2026-06-26 | revisit-when-vendor-dpa-and-gain-shown  |
-| [D-30](#d-30-uploads-are-validated-at-the-bff-and-the-api)                 | Uploads are validated at both the BFF and the API                   | 2026-06-16 | active                                  |
-| [D-31](#d-31-dates-are-evidence-not-a-verdict)                             | Dates in the prompt are evidence, not a verdict                     | 2026-08-03 | active                                  |
-| [D-32](#d-32-core-enforces-packs-supply-policy)                            | Core enforces; packs supply policy; no dynamic loading or npm       | 2026-08-03 | active                                  |
-| [D-33](#d-33-egress-hardening-rules)                                       | Egress hardening rules learned from local generation                | 2026-08-03 | active                                  |
-| [D-34](#d-34-never-auto-relax-the-sensitive-data-gate-for-local-endpoints) | Never auto-relax the sensitive-data gate for "local" endpoints      | 2026-08-03 | active                                  |
-| [D-35](#d-35-content-safety-layering)                                      | Content-safety layering (pointer)                                   | 2026-08-03 | active                                  |
-| [D-36](#d-36-approaches-deliberately-not-adopted)                          | Approaches deliberately not adopted                                 | various    | not adopted                             |
+| ID                                                                                                  | Decision                                                                                  | Date       | Status                                  |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- | --------------------------------------- |
+| [D-01](#d-01-rag-system-is-the-platform-of-record)                                                  | rag-system is the platform; the earlier backend retired, not ported                       | 2026-06-23 | active                                  |
+| [D-02](#d-02-single-vm-and-docker-compose-for-tenant-1)                                             | Single VM + docker-compose for tenant #1 (D1)                                             | 2026-06-14 | superseded-by-D-03                      |
+| [D-03](#d-03-a-managed-paas-is-the-deployment-target)                                               | A managed PaaS is the deployment target                                                   | 2026-06-21 | superseded                              |
+| [D-04](#d-04-host-the-web-app-on-the-same-paas-not-vercel)                                          | Host the web app on the same PaaS, not Vercel                                             | 2026-06-21 | superseded                              |
+| [D-05](#d-05-one-isolated-deployment-per-tenant)                                                    | One isolated deployment per tenant; no `tenant_id`; no forks (D5)                         | 2026-06-14 | active                                  |
+| [D-06](#d-06-postgres-and-pgvector-for-everything)                                                  | Postgres + pgvector for vectors, data and queue                                           | 2026-05-29 | revisit-when-vectors-reach-millions     |
+| [D-07](#d-07-pg-boss-is-the-job-queue)                                                              | pg-boss is the job queue                                                                  | 2026-06-19 | revisit-when-an-outgrow-trigger-fires   |
+| [D-08](#d-08-serialize-syncs-with-the-singleton-queue-policy)                                       | Serialize syncs with the `singleton` queue policy                                         | 2026-06-20 | active                                  |
+| [D-09](#d-09-parse-documents-in-a-python-sidecar)                                                   | Parse documents in a Python sidecar                                                       | 2026-05-29 | active                                  |
+| [D-10](#d-10-fuse-dense-and-sparse-results-with-rrf)                                                | Fuse dense and sparse results with RRF                                                    | 2026-05-26 | active                                  |
+| [D-11](#d-11-mandatory-filters-run-inside-the-candidate-ctes)                                       | Mandatory filters run inside the candidate CTEs                                           | 2026-10-03 | active                                  |
+| [D-12](#d-12-structure-aware-chunking)                                                              | Structure-aware chunking: heading path, table chunker                                     | 2026-05-26 | active                                  |
+| [D-13](#d-13-content-hash-short-circuit)                                                            | Content-hash short-circuit on re-ingest                                                   | 2026-05-26 | active                                  |
+| [D-14](#d-14-embeddings-are-immutable-per-model)                                                    | Embeddings are immutable per provider and model                                           | 2026-05-29 | active                                  |
+| [D-15](#d-15-drizzle-migrations-are-hand-checked-and-when-gated)                                    | Drizzle migrations: bootstrap outside the journal, `when` gating                          | 2026-05-26 | active                                  |
+| [D-16](#d-16-originals-in-object-storage-and-404-not-403)                                           | Originals in object storage; out-of-scope download is 404                                 | 2026-06-26 | active                                  |
+| [D-17](#d-17-prefer-deletion-over-abstraction)                                                      | `@rag/runtime` outside core; prefer deletion over abstraction                             | 2026-06-08 | active                                  |
+| [D-18](#d-18-the-generator-interface-lives-in-core)                                                 | The `Generator` interface lives in `@rag/core`                                            | 2026-06-23 | active                                  |
+| [D-19](#d-19-constant-time-bearer-token-comparison)                                                 | Constant-time bearer comparison (SHA-256 + `timingSafeEqual`)                             | 2026-05-26 | active                                  |
+| [D-20](#d-20-bff-mints-a-scope-assertion-jwt)                                                       | The BFF mints a short-lived scope-assertion JWT                                           | 2026-07-06 | active                                  |
+| [D-21](#d-21-scope-secret-handling)                                                                 | Scope secrets: 64+ chars, sign one, verify many, JSON-or-CSV                              | 2026-07-06 | active                                  |
+| [D-22](#d-22-identity-is-the-aad-oid-and-admin-is-a-group)                                          | Identity is the AAD `oid`; admin is an AAD group                                          | 2026-07-06 | active                                  |
+| [D-23](#d-23-browser-talks-only-to-the-bff)                                                         | The browser talks only to the BFF                                                         | 2026-06-16 | active                                  |
+| [D-24](#d-24-teams-bot-is-a-bff-with-channel-intersection-scope)                                    | Teams bot is a BFF; channel scope is the member intersection                              | 2026-07-16 | active                                  |
+| [D-25](#d-25-direct-grants-get-their-own-table)                                                     | Direct grants get their own table, not a NULL sentinel                                    | 2026-07-10 | active                                  |
+| [D-26](#d-26-audit-stores-the-raw-oid-and-a-question-hash)                                          | Audit stores the raw `oid` and only a question hash                                       | 2026-07-08 | active                                  |
+| [D-27](#d-27-conversation-memory-b0)                                                                | Conversation memory B0: client-held history, retrieval-only                               | 2026-08-01 | revisit-when-question-retention-decided |
+| [D-28](#d-28-chat-sessions-are-ephemeral-in-the-browser)                                            | Chat sessions are ephemeral in the browser                                                | 2026-06-16 | active                                  |
+| [D-29](#d-29-reranker-built-but-off)                                                                | Reranker built but off by default                                                         | 2026-06-26 | revisit-when-vendor-dpa-and-gain-shown  |
+| [D-30](#d-30-uploads-are-validated-at-the-bff-and-the-api)                                          | Uploads are validated at both the BFF and the API                                         | 2026-06-16 | active                                  |
+| [D-31](#d-31-dates-are-evidence-not-a-verdict)                                                      | Dates in the prompt are evidence, not a verdict                                           | 2026-08-03 | active                                  |
+| [D-32](#d-32-core-enforces-packs-supply-policy)                                                     | Core enforces; packs supply policy; no dynamic loading or npm                             | 2026-08-03 | active                                  |
+| [D-33](#d-33-egress-hardening-rules)                                                                | Egress hardening rules learned from local generation                                      | 2026-08-03 | active                                  |
+| [D-34](#d-34-never-auto-relax-the-sensitive-data-gate-for-local-endpoints)                          | Never auto-relax the sensitive-data gate for "local" endpoints                            | 2026-08-03 | active                                  |
+| [D-35](#d-35-content-safety-layering)                                                               | Content-safety layering (pointer)                                                         | 2026-08-03 | active                                  |
+| [D-36](#d-36-approaches-deliberately-not-adopted)                                                   | Approaches deliberately not adopted                                                       | various    | not adopted                             |
+| [D-38](#d-38-azure-reference-deployment-container-apps-flexible-server-terraform-private-endpoints) | Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints | 2026-12-18 | active                                  |
 
 ## Platform
 
@@ -112,7 +113,7 @@ measured.
 - **Why:** managed hosting with a private network between services, for no more ops effort than one VM.
 - **Rejected:** D-02's single VM; managed Postgres (production runs the `postgres-ssl` image for the reasons in the
   root `AGENTS.md`).
-- **Status:** superseded. The deployment target is now each operator's choice; the repo ships a Dockerfile per
+- **Status:** superseded. The managed-Postgres rejection is reversed for Azure by D-38. The deployment target is otherwise each operator's choice; the repo ships a Dockerfile per
   app and `docker/compose.prod.yml`, and no platform config. The migration-ownership rule survives: see
   [`packages/db/AGENTS.md`](../../packages/db/AGENTS.md).
 
@@ -548,6 +549,27 @@ Rejected alternatives for D-07:
 - **Consequences:** the sensitivity-label gate checks every label a document carries, so a change that admits on
   one path admits everywhere (root `AGENTS.md`, "Effort calibration"; D-37).
 - **Status:** active. **Source:** [`../compliance/CONTENT-SAFETY-DESIGN.md`](../compliance/CONTENT-SAFETY-DESIGN.md).
+
+### D-38: Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints
+
+- **Date:** 2026-12-18 (owner decisions on Terraform and private access: 2026-12-16).
+- **Decision:** the reference Azure deployment runs the seven services on Azure Container Apps, with Postgres
+  Flexible Server 16, Azure OpenAI, Blob Storage, Key Vault and Container Registry. Terraform is the IaC tool. Key Vault, ACR,
+  Postgres, Blob, Azure OpenAI and Application Insights ingestion have private endpoints and public network access
+  off, and are reached from outside the VNet by just-in-time leases. The Terraform state account is closed with no
+  endpoint (leases only), and Log Analytics ingestion stays public
+  ([runbook section 5](../operations/AZURE-DEPLOYMENT.md#5-private-access)). Procedure:
+  [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
+- **Why:** managed point-in-time restore, high availability and encryption at rest, plus Flexible Server PG16
+  shipping pgvector 0.8.7, meet D-03's original managed-Postgres objections, which were extension parity,
+  image-change REINDEX and WAL archiving. Terraform and private-by-default are owner decisions.
+- **Rejected:** a Postgres container on Azure Files (unsupported storage for Postgres); AKS (operations weight);
+  Bicep (the owner chose Terraform); self-hosted VNet runners and Front Door (the owner chose JIT access and
+  Container Apps public ingress).
+- **Consequences:** the REINDEX hazard moves to Azure-managed minor upgrades. `hnsw.iterative_scan` is available
+  (D-11). `docker/compose.prod.yml` stays the self-host option. Every data-plane operation from outside the VNet
+  needs a lease.
+- **Status:** active. **Source:** [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md); `infra/azure/`.
 
 ### D-37: Runtime sensitivity labels replace the A–D classes
 

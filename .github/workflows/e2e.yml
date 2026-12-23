@@ -37,6 +37,13 @@ jobs:
       EMBEDDING_PROVIDER: local
 
     steps:
+      # The parser image plus node_modules (onnxruntime-node) ran the runner out
+      # of disk. These preinstalled toolchains are unused here and take ~25 GB.
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@v7
 
       - name: Apply pgvector init bootstrap to Postgres

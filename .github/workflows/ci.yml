@@ -18,7 +18,7 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     # Same definition as e2e.yml. Only the unit-test step sees it, through
     # TEST_DATABASE_URL, so the live DB tests (consumer-prompt locking and
@@ -42,6 +42,14 @@ jobs:
           --health-retries 10
 
     steps:
+      # The unit-test step's e2e suites build the compose images (the parser
+      # image is several GB) and ran the runner out of disk. These preinstalled
+      # toolchains are unused here and take ~25 GB.
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@v7
 
       # pnpm/action-setup is not on the org's allowed-actions list; corepack
@@ -76,10 +84,48 @@ jobs:
       - name: Docs integrity
         run: node scripts/check-docs.mjs
 
+      # @rag/infra-azure runs in its own job below. Its Terraform providers
+      # (~800 MB) on top of the e2e suite's compose images filled this runner's
+      # disk, and this job already runs close to its timeout.
       - name: Unit tests
-        run: pnpm test
+        run: pnpm -r --filter '!@rag/infra-azure' run test
         env:
           TEST_DATABASE_URL: postgres://rag:rag@localhost:55432/rag
+
+  infra-azure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm/action-setup is not on the org's allowed-actions list; corepack
+      # ships with Node. Before setup-node so its `cache: pnpm` finds pnpm.
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@9.12.0 --activate
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build infra-azure dependencies
+        run: pnpm --filter '@rag/infra-azure...' build
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Terraform format
+        run: terraform fmt -check -recursive infra/azure/terraform
+
+      - name: Unit and Terraform tests
+        run: pnpm --filter @rag/infra-azure run test
+        env:
+          REQUIRE_TERRAFORM: "1"
 
   audit:
     runs-on: ubuntu-latest
