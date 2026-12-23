@@ -149,13 +149,20 @@ export function createGraphGroupResolver(
   }
 
   async function read(oid: string): Promise<CallerDirectoryFacts> {
+    // Stamped before the first Graph call: the answer is no newer than this.
+    const resolvedAt = now();
     const user = await getJson(
       `${endpoints.graphBaseUrl}/users/${oid}?$select=userType`,
     );
     // Not in this directory (an app's object id, or another tenant's user):
     // a definitive answer, so no groups and no tenant principal.
     if (user === null) {
-      return { groupIds: [], tenantMember: false, tenantId: opts.tenantId };
+      return {
+        groupIds: [],
+        tenantMember: false,
+        tenantId: opts.tenantId,
+        resolvedAt,
+      };
     }
     const parsed = UserBody.safeParse(user);
     if (!parsed.success) {
@@ -168,6 +175,7 @@ export function createGraphGroupResolver(
       // anything new gets no tenant: principal (fail closed).
       tenantMember: parsed.data.userType === "Member",
       tenantId: opts.tenantId,
+      resolvedAt,
     };
   }
 
@@ -184,7 +192,9 @@ export function createGraphGroupResolver(
         cache.delete(oldest);
       }
     }
-    cache.set(oid, { facts, until: at + ttlMs });
+    // Expires cacheSeconds after the read, the same deadline an MCP session
+    // holding these facts gets (isSessionScopeStale).
+    cache.set(oid, { facts, until: facts.resolvedAt + ttlMs });
   }
 
   return {

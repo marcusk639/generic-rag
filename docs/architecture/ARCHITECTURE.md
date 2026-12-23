@@ -564,7 +564,8 @@ documents SharePoint lets them read. The decision is
 - **Staleness is bounded.** A grant revoked in SharePoint stops being served after the next
   `rag.refresh_acls` run (every `ACL_REFRESH_CRON`, `apps/worker/src/handlers/refresh-acls.ts`). A
   removed group membership stops being served after `ACL_GROUP_CACHE_SECONDS`; an MCP session
-  holding directory principals is retired at that age.
+  holding directory principals is retired `ACL_GROUP_CACHE_SECONDS` after its directory read
+  (`CallerDirectoryFacts.resolvedAt`), when the cache entry it came from also expires.
 - **Fidelity suite.** `tests/e2e/src/specs/document-acl.spec.ts` drives the real connector and the
   real group resolver against an in-memory tenant with six permission patterns and asserts every
   read path for every identity. It can be pointed at a live site with `E2E_ACL_TARGET=live`

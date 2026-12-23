@@ -225,6 +225,7 @@ describe("createGraphGroupResolver", () => {
       groupIds: [groupId(1)],
       tenantMember: false,
       tenantId: TENANT,
+      resolvedAt: expect.any(Number),
     });
   });
 
@@ -242,6 +243,7 @@ describe("createGraphGroupResolver", () => {
       groupIds: [],
       tenantMember: false,
       tenantId: TENANT,
+      resolvedAt: expect.any(Number),
     });
     expect(graph.calls.some((c) => c.url.includes("transitiveMemberOf"))).toBe(
       false,
@@ -262,6 +264,20 @@ describe("createGraphGroupResolver", () => {
     now += 2_000; // 301 s after the first read
     await resolver.resolve(OID);
     expect(graph.calls.length).toBe(first * 2);
+  });
+
+  // Final review #4: an MCP session's staleness deadline is resolvedAt +
+  // cacheSeconds, so a cache hit must report when Graph was read, not now.
+  it("reports when the directory was read: a cache hit keeps the read's resolvedAt", async () => {
+    let now = 1_000_000;
+    const graph = fakeGraph({ groups: [groupId(1)] });
+    const { resolver } = build(graph, { now: () => now });
+
+    expect((await resolver.resolve(OID)).resolvedAt).toBe(1_000_000);
+    now += 270_000; // 90% of the 300 s window
+    expect((await resolver.resolve(OID)).resolvedAt).toBe(1_000_000);
+    now += 30_000; // the entry has expired: a fresh read
+    expect((await resolver.resolve(OID)).resolvedAt).toBe(1_300_000);
   });
 
   it("never caches a failure", async () => {

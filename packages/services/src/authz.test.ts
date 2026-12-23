@@ -6,7 +6,10 @@ import {
   type GroupResolver,
   type Principal,
 } from "@rag/core";
-import { resolveAuthorizationScope } from "./authz.js";
+import {
+  resolveAuthorizationScope,
+  resolveAuthorizationScopeWithAge,
+} from "./authz.js";
 
 const TENANT = "72f988bf-86f1-41af-91ab-2d7cd011db47";
 const OID = "0F8FAD5B-D9CB-469F-A165-70867728950E";
@@ -24,6 +27,7 @@ const member: CallerDirectoryFacts = {
   groupIds: [G1, G2],
   tenantMember: true,
   tenantId: TENANT,
+  resolvedAt: 1_000_000,
 };
 
 function scoped(extra: Partial<Extract<Principal, { kind: "scoped" }>> = {}) {
@@ -163,5 +167,29 @@ describe("resolveAuthorizationScope", () => {
       `user:${OID.toLowerCase()}`,
       `group:${G1}`,
     ]);
+  });
+});
+
+// Final review #4: an MCP session ages from when the directory was read.
+describe("resolveAuthorizationScopeWithAge", () => {
+  it("reports the resolver's resolvedAt with directory principals", async () => {
+    const result = await resolveAuthorizationScopeWithAge(
+      scoped({ subject: OID }),
+      { groupResolver: resolverOf(member) },
+    );
+    expect(result.resolvedAt).toBe(1_000_000);
+    expect(result.scope.aclPrincipals).toContain(`group:${G1}`);
+  });
+
+  it("reports null when the directory was not read", async () => {
+    const cases: Array<[Principal, { groupResolver?: GroupResolver }]> = [
+      [{ kind: "admin" } as Principal, { groupResolver: resolverOf(member) }],
+      [scoped({ subject: OID }), {}],
+      [scoped(), { groupResolver: resolverOf(member) }],
+    ];
+    for (const [principal, deps] of cases) {
+      const result = await resolveAuthorizationScopeWithAge(principal, deps);
+      expect(result.resolvedAt).toBeNull();
+    }
   });
 });

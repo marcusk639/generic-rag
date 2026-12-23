@@ -1,5 +1,8 @@
 export { type ServiceDeps, type Queue } from "./deps.js";
-export { resolveAuthorizationScope } from "./authz.js";
+export {
+  resolveAuthorizationScope,
+  resolveAuthorizationScopeWithAge,
+} from "./authz.js";
 export {
   AccessGroupForbiddenError,
   GenerationNotConfiguredError,

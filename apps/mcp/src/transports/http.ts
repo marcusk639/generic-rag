@@ -15,7 +15,7 @@ import {
   type GroupResolver,
   type Principal,
 } from "@rag/core";
-import { resolveAuthorizationScope } from "@rag/services";
+import { resolveAuthorizationScopeWithAge } from "@rag/services";
 import type { Logger } from "pino";
 
 /**
@@ -52,6 +52,12 @@ export interface McpSession {
   consumerId: string | null;
   /** `null` only on {@link DENY_ALL_SESSION}. */
   principal: Principal | null;
+  /**
+   * When the directory principals in `scope` were read (epoch ms,
+   * `CallerDirectoryFacts.resolvedAt`); absent when it holds none. The
+   * session ages from this, not from its initialize (isSessionScopeStale).
+   */
+  scopeResolvedAt?: number;
 }
 
 /** The fail-closed session for a credential that does not authenticate. */
@@ -64,7 +70,7 @@ export const DENY_ALL_SESSION: McpSession = {
 /**
  * A session's binding from its `Authorization` header. Only the verified
  * principal contributes: there is no header, body field or tool argument that
- * can name a consumer. The scope comes from `resolveAuthorizationScope`, so a
+ * can name a consumer. The scope comes from `resolveAuthorizationScopeWithAge`, so a
  * caller with a directory identity carries its per-document ACL principals
  * (D-39); it rejects with `GroupResolutionError` when the directory cannot be
  * read, and the initialize request then fails with 503 (never a guessed set).
@@ -78,31 +84,39 @@ export async function resolveMcpSession(
     ? authorization.slice(7).trim()
     : "";
   const principal = await authProvider.authenticate(credential);
-  return principal
-    ? {
-        scope: await resolveAuthorizationScope(principal, deps),
-        consumerId: principal.consumerId ?? null,
-        principal,
-      }
-    : DENY_ALL_SESSION;
+  if (!principal) return DENY_ALL_SESSION;
+  const { scope, resolvedAt } = await resolveAuthorizationScopeWithAge(
+    principal,
+    deps,
+  );
+  return {
+    scope,
+    consumerId: principal.consumerId ?? null,
+    principal,
+    ...(resolvedAt === null ? {} : { scopeResolvedAt: resolvedAt }),
+  };
 }
 
 /**
  * Whether a session's bound scope must be re-resolved. A session keeps the
  * scope of its initialize request, so one holding directory principals
- * (groups read from Graph) is retired once it is older than the group cache
- * window: a revoked membership then reaches an open session no later than it
- * reaches a fresh request. Source-level and admin scopes are not affected.
+ * (groups read from Graph) is retired once the group cache window has passed
+ * since the directory was READ (`resolvedAtMs`), the moment the resolver's
+ * cache entry also expires, not since the session began: a session started on
+ * a nearly expired cache entry would otherwise keep a revoked membership for up
+ * to twice the window. Without a read time it is stale (fail closed).
+ * Source-level and admin scopes are not affected.
  */
 export function isSessionScopeStale(
   scope: AuthorizationScope,
-  boundAtMs: number,
+  resolvedAtMs: number | undefined,
   nowMs: number,
   maxAgeMs: number | undefined,
 ): boolean {
   if (maxAgeMs === undefined) return false;
   if (!scope.aclPrincipals || scope.aclPrincipals.length === 0) return false;
-  return nowMs - boundAtMs > maxAgeMs;
+  if (resolvedAtMs === undefined || !Number.isFinite(resolvedAtMs)) return true;
+  return nowMs - resolvedAtMs >= maxAgeMs;
 }
 
 export interface HttpTransportOptions {
@@ -136,7 +150,8 @@ export interface HttpTransportOptions {
    */
   groupResolver?: GroupResolver;
   /**
-   * Retire a session holding directory principals after this long
+   * Retire a session holding directory principals this long after its
+   * directory read
    * (ACL_GROUP_CACHE_SECONDS); see `isSessionScopeStale`. The client then
    * gets 404 for the session id, which the MCP spec answers by
    * re-initializing.
@@ -220,10 +235,11 @@ export async function startHttp(opts: HttpTransportOptions): Promise<void> {
     Number(process.env.MCP_MAX_SESSIONS ?? 1000),
   );
   const transports = new Map<string, StreamableHTTPServerTransport>();
-  // sessionId -> the scope it was bound with and when (isSessionScopeStale).
+  // sessionId -> the scope it was bound with and when its directory
+  // principals were read (isSessionScopeStale).
   const bindings = new Map<
     string,
-    { scope: AuthorizationScope; boundAt: number }
+    { scope: AuthorizationScope; resolvedAt: number | undefined }
   >();
 
   /**
@@ -242,7 +258,7 @@ export async function startHttp(opts: HttpTransportOptions): Promise<void> {
       binding &&
       isSessionScopeStale(
         binding.scope,
-        binding.boundAt,
+        binding.resolvedAt,
         Date.now(),
         scopeMaxAgeMs,
       )
@@ -312,14 +328,16 @@ export async function startHttp(opts: HttpTransportOptions): Promise<void> {
         // consumer prompt. A directory failure rejects here, before any
         // session exists.
         const session = await sessionForRequest(req);
-        const boundAt = Date.now();
 
         transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (sid) => {
             logger.info({ sessionId: sid }, "MCP session initialized");
             transports.set(sid, transport!);
-            bindings.set(sid, { scope: session.scope, boundAt });
+            bindings.set(sid, {
+              scope: session.scope,
+              resolvedAt: session.scopeResolvedAt,
+            });
           },
         });
 

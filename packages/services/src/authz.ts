@@ -35,7 +35,22 @@ export async function resolveAuthorizationScope(
   principal: Principal,
   deps: { groupResolver?: GroupResolver },
 ): Promise<AuthorizationScope> {
-  if (principal.kind === "admin") return ADMIN_SCOPE;
+  return (await resolveAuthorizationScopeWithAge(principal, deps)).scope;
+}
+
+/**
+ * {@link resolveAuthorizationScope}, plus when the directory was read
+ * (`CallerDirectoryFacts.resolvedAt`, epoch ms; `null` when it was not read).
+ * An MCP session binds its scope once, so it must age from the read, not from
+ * its initialize: a cached read can already be nearly ACL_GROUP_CACHE_SECONDS
+ * old.
+ */
+export async function resolveAuthorizationScopeWithAge(
+  principal: Principal,
+  deps: { groupResolver?: GroupResolver },
+): Promise<{ scope: AuthorizationScope; resolvedAt: number | null }> {
+  if (principal.kind === "admin")
+    return { scope: ADMIN_SCOPE, resolvedAt: null };
   const sourceOnly: AuthorizationScope = {
     enforcedSourceIds: principal.allowedSourceIds,
     aclPrincipals: [],
@@ -48,7 +63,7 @@ export async function resolveAuthorizationScope(
     !GUID.test(subject) ||
     deps.groupResolver === undefined
   ) {
-    return sourceOnly;
+    return { scope: sourceOnly, resolvedAt: null };
   }
 
   let facts: CallerDirectoryFacts;
@@ -58,7 +73,14 @@ export async function resolveAuthorizationScope(
     if (err instanceof GroupResolutionError) throw err;
     throw new GroupResolutionError("group resolver failed", { cause: err });
   }
-  return { ...sourceOnly, aclPrincipals: principalsOf(subject, facts) };
+  if (!Number.isFinite(facts.resolvedAt)) {
+    // Without a read time a session could not age out: a broken answer.
+    throw new GroupResolutionError("group resolver returned no read time");
+  }
+  return {
+    scope: { ...sourceOnly, aclPrincipals: principalsOf(subject, facts) },
+    resolvedAt: facts.resolvedAt,
+  };
 }
 
 function principalsOf(subject: string, facts: CallerDirectoryFacts): string[] {

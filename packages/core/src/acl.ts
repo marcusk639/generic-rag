@@ -61,6 +61,12 @@ export interface CallerDirectoryFacts {
   /** False for guests (`userType` Guest): they get no `tenant:` principal. */
   tenantMember: boolean;
   tenantId: string;
+  /**
+   * When the directory was read (epoch ms). A cached answer keeps its read's
+   * time, so a holder of these facts (an MCP session) ages from the read, not
+   * from when it asked.
+   */
+  resolvedAt: number;
 }
 
 /**

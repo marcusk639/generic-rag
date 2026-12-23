@@ -95,6 +95,7 @@ describe("resolveMcpSession — per-document ACL principals (D-39)", () => {
       groupIds: [GROUP],
       tenantMember: true,
       tenantId: TENANT,
+      resolvedAt: 1_000,
     }));
     const session = await resolveMcpSession(subjectProvider, "Bearer jwt", {
       groupResolver: { resolve },
@@ -150,6 +151,58 @@ describe("isSessionScopeStale", () => {
         300_000,
       ),
     ).toBe(false);
+  });
+
+  it("is stale from exactly resolvedAt + the window, when the resolver's cache entry expires", () => {
+    expect(isSessionScopeStale(withGroups, 0, 299_999, 300_000)).toBe(false);
+    expect(isSessionScopeStale(withGroups, 0, 300_000, 300_000)).toBe(true);
+  });
+
+  it("fails closed: directory principals with no resolvedAt are stale", () => {
+    expect(isSessionScopeStale(withGroups, undefined, 0, 300_000)).toBe(true);
+  });
+
+  // Final review #4: the session must not add its own window on top of the
+  // cache entry's age (up to 2x ACL_GROUP_CACHE_SECONDS of a revoked group).
+  it("a session initialized on a 90%-aged cache entry is stale at resolvedAt + cacheSeconds", async () => {
+    const CACHE_MS = 300_000;
+    const resolvedAt = 5_000_000;
+    let clock = resolvedAt + 0.9 * CACHE_MS; // initialize happens now
+    const OID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const session = await resolveMcpSession(
+      {
+        authenticate: async (): Promise<Principal> => ({
+          kind: "scoped",
+          allowedSourceIds: ["s1"],
+          subject: OID,
+        }),
+      },
+      "Bearer jwt",
+      {
+        groupResolver: {
+          // A cache hit: the facts were read 270 s ago.
+          resolve: async () => ({
+            groupIds: [],
+            tenantMember: false,
+            tenantId: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+            resolvedAt,
+          }),
+        },
+      },
+    );
+    expect(session.scopeResolvedAt).toBe(resolvedAt);
+    const stale = () =>
+      isSessionScopeStale(
+        session.scope,
+        session.scopeResolvedAt,
+        clock,
+        CACHE_MS,
+      );
+    expect(stale()).toBe(false);
+    clock = resolvedAt + CACHE_MS - 1;
+    expect(stale()).toBe(false);
+    clock = resolvedAt + CACHE_MS;
+    expect(stale()).toBe(true);
   });
 
   it("is never stale when no window is configured", () => {

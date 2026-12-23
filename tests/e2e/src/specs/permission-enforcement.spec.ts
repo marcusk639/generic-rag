@@ -45,7 +45,12 @@ const OPEN_TITLE = "Retention schedule (open source)";
 
 const directory: GroupResolver = {
   async resolve(): Promise<CallerDirectoryFacts> {
-    return { groupIds: [], tenantMember: false, tenantId: TENANT };
+    return {
+      groupIds: [],
+      tenantMember: false,
+      tenantId: TENANT,
+      resolvedAt: Date.now(),
+    };
   },
 };
 

@@ -33,6 +33,7 @@ const FACTS: CallerDirectoryFacts = {
   groupIds: [GROUP],
   tenantMember: true,
   tenantId: TENANT,
+  resolvedAt: 0,
 };
 
 function makeDeps(groupResolver?: GroupResolver) {
