@@ -90,7 +90,8 @@ as must keep existing, or archiving stops silently.
 Dense (pgvector cosine) + sparse (tsvector) fused with RRF in
 `packages/db/src/hybrid-search.ts`. Invariants:
 
-- **Mandatory filters (unreadable, withdrawn, label enforcement) run INSIDE the
+- **Mandatory filters (source scope, withdrawn, label enforcement, the
+  per-document ACL `aclPredicate` in `acl-enforcement.ts`) run INSIDE the
   dense/sparse CTEs, before pool truncation**, so they cannot cost a
   candidate-pool slot. Do not move them outward.
 - **Optional caller narrowing (`sourceIds`, the metadata filter) is still

@@ -45,6 +45,7 @@ vi.mock("@rag/db", () => ({
   // The label boundary (getDocumentById) is pinned in @rag/services; here
   // every document is servable and unlabelled.
   isDocumentServable: vi.fn().mockResolvedValue(true),
+  isDocumentReadableBy: vi.fn().mockResolvedValue(true),
   getDocumentLabel: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@rag/runtime", () => ({ captureException: captureExceptionMock }));
@@ -58,9 +59,13 @@ import { registerAsk } from "./tools/ask.js";
 import { registerPurgeSource } from "./tools/purge-source.js";
 import { buildServer, buildDocumentResourceHandler } from "./server.js";
 
-const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
+const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
 const SCOPED_SCOPE: AuthorizationScope = {
   enforcedSourceIds: ["11111111-1111-1111-1111-111111111111"],
+  aclPrincipals: [],
 };
 const SCOPED_PRINCIPAL: Principal = {
   kind: "scoped",
@@ -253,7 +258,7 @@ describe("documents:// resource — error sanitization", () => {
     });
     const handler = buildDocumentResourceHandler(
       makeDeps(),
-      { enforcedSourceIds: [SRC_ALLOWED] },
+      { enforcedSourceIds: [SRC_ALLOWED], aclPrincipals: [] },
       pino({ level: "silent" }),
     );
 
@@ -274,7 +279,7 @@ describe("documents:// resource — error sanitization", () => {
     });
     const handler = buildDocumentResourceHandler(
       makeDeps(),
-      { enforcedSourceIds: [SRC_ALLOWED] },
+      { enforcedSourceIds: [SRC_ALLOWED], aclPrincipals: [] },
       pino({ level: "silent" }),
     );
 

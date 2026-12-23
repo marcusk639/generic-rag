@@ -149,6 +149,7 @@ maybe("hybridSearch iterative HNSW scan (live Postgres)", () => {
       embeddingProvider: PROVIDER,
       embeddingModel: MODEL,
       enforcedSourceIds: [sourceId],
+      aclPrincipals: null,
       neverAllowLabels: [],
       iterativeScan,
     });

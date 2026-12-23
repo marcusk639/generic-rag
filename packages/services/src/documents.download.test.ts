@@ -30,6 +30,8 @@ vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getDocument: getDocumentMock,
   isDocumentServable: isDocumentServableMock,
+  // The per-document ACL is pinned in `documents.acl.test.ts`.
+  isDocumentReadableBy: vi.fn(async () => true),
 }));
 
 const DOC_ID = "doc-1";
@@ -44,7 +46,10 @@ const ROW = {
   originalSizeBytes: 10,
   metadata: {},
 };
-const RESTRICTED: AuthorizationScope = { enforcedSourceIds: ["other-src"] };
+const RESTRICTED: AuthorizationScope = {
+  enforcedSourceIds: ["other-src"],
+  aclPrincipals: [],
+};
 const NOT_FOUND = `Document ${DOC_ID} not found`;
 const NOT_STORED = `Original file for document ${DOC_ID} is not available for download`;
 /** Provider text: names an account and a request id. Must never leave. */
@@ -294,7 +299,7 @@ describe("getDocumentDownload", () => {
     await getDocumentDownload(
       deps,
       DOC_ID,
-      { enforcedSourceIds: [SOURCE_ID] },
+      { enforcedSourceIds: [SOURCE_ID], aclPrincipals: [] },
       caller,
     );
     await settle();

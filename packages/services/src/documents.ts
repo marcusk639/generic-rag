@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
 import {
+  enforcedAclPrincipals,
   isSourceAllowed,
   NotFoundError,
   ObjectNotFoundError,
@@ -11,7 +12,12 @@ import {
   type DocumentMetadata,
   type ObjectStore,
 } from "@rag/core";
-import { getDocument, getDocumentLabel, isDocumentServable } from "@rag/db";
+import {
+  getDocument,
+  getDocumentLabel,
+  isDocumentReadableBy,
+  isDocumentServable,
+} from "@rag/db";
 import { assertAuditCallerArgument, type AuditCaller } from "./audit.js";
 import type { ServiceDeps } from "./deps.js";
 import {
@@ -40,12 +46,15 @@ export async function getDocumentById(
 ) {
   const row = await readableDocument(deps, id, scope);
   const label = await getDocumentLabel(deps.db, id);
-  // The label's internal columns stay internal; only its NAME is returned.
+  // The label's and the ACL's internal columns stay internal; only the
+  // label's NAME is returned.
   const {
     labelId: _labelId,
     gateLabelIds: _gateLabelIds,
     quarantinedAt: _quarantinedAt,
     quarantineReason: _quarantineReason,
+    aclMode: _aclMode,
+    aclSyncedAt: _aclSyncedAt,
     ...rest
   } = row;
   return {
@@ -56,11 +65,12 @@ export async function getDocumentById(
 }
 
 /**
- * The row, if `scope` may read it AND the current label policy serves it.
- * Out of scope, unservable (label refused, retired, never-allow, or
+ * The row, if `scope` may read it (its source AND, for a `document`-mode row,
+ * its per-document ACL) AND the current label policy serves it. Out of
+ * scope, not granted, unservable (label refused, retired, never-allow, or
  * quarantined) and missing are the same `NotFoundError`, so a caller cannot
- * tell a withheld document from a missing one. Scope is checked first, so an
- * out-of-scope id costs no label query.
+ * tell a withheld document from a missing one. Source scope is checked first,
+ * so an out-of-scope id costs no further query.
  */
 async function readableDocument(
   deps: ServiceDeps,
@@ -71,6 +81,7 @@ async function readableDocument(
   if (
     !row ||
     !isSourceAllowed(scope, row.sourceId) ||
+    !(await isDocumentReadableBy(deps.db, id, enforcedAclPrincipals(scope))) ||
     !(await isDocumentServable(deps.db, id, deps.neverAllowLabels))
   ) {
     throw new NotFoundError(`Document ${id} not found`);

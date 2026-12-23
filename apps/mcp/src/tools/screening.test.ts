@@ -44,7 +44,7 @@ function tools(spec: ScreeningSpec) {
     },
   } as unknown as McpServer;
   const caller: AuditCaller = { principal: { kind: "admin" }, channel: "mcp" };
-  const scope = { enforcedSourceIds: null };
+  const scope = { enforcedSourceIds: null, aclPrincipals: null };
   registerSearchDocuments(server, deps, scope, caller);
   registerAsk(server, deps, scope, null, caller);
   return {

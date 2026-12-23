@@ -164,7 +164,10 @@ describe("listPublicSources", () => {
 
   it("returns every row for the admin scope (enforcedSourceIds: null)", async () => {
     listSources.mockResolvedValue([ROW_A, ROW_B]);
-    const scope: AuthorizationScope = { enforcedSourceIds: null };
+    const scope: AuthorizationScope = {
+      enforcedSourceIds: null,
+      aclPrincipals: null,
+    };
 
     const result = await listPublicSources(deps, scope);
 
@@ -173,7 +176,10 @@ describe("listPublicSources", () => {
 
   it("filters to only the rows within a scoped principal's allowedSourceIds", async () => {
     listSources.mockResolvedValue([ROW_A, ROW_B]);
-    const scope: AuthorizationScope = { enforcedSourceIds: ["src-a"] };
+    const scope: AuthorizationScope = {
+      enforcedSourceIds: ["src-a"],
+      aclPrincipals: [],
+    };
 
     const result = await listPublicSources(deps, scope);
 
@@ -182,7 +188,10 @@ describe("listPublicSources", () => {
 
   it("returns [] for the deny-all scope (empty enforcedSourceIds), matching DENY_ALL_SCOPE semantics", async () => {
     listSources.mockResolvedValue([ROW_A, ROW_B]);
-    const scope: AuthorizationScope = { enforcedSourceIds: [] };
+    const scope: AuthorizationScope = {
+      enforcedSourceIds: [],
+      aclPrincipals: [],
+    };
 
     const result = await listPublicSources(deps, scope);
 
@@ -194,7 +203,10 @@ describe("listPublicSources", () => {
     toPublicSource.mockImplementation((row: { id: string }) => ({
       id: row.id,
     }));
-    const scope: AuthorizationScope = { enforcedSourceIds: null };
+    const scope: AuthorizationScope = {
+      enforcedSourceIds: null,
+      aclPrincipals: null,
+    };
 
     const result = await listPublicSources(deps, scope);
 

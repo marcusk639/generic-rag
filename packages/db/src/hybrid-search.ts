@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { RetrievalResult, SourceKind } from "@rag/core";
+import { aclPredicate } from "./acl-enforcement.js";
 import type { Db } from "./client.js";
 import {
   type IterativeScanMode,
@@ -70,6 +71,14 @@ export interface HybridSearchOptions {
    * with no readable sources; never pass `null` for an untrusted caller.
    */
   enforcedSourceIds: string[] | null;
+  /**
+   * MANDATORY per-document ACL boundary (D-39), the caller's principal
+   * strings. `null` => admin (no document-level filter); `[]` => only
+   * `source`-mode documents; `[...]` => also the `document`-mode documents
+   * with an entry for one of them. Required so a caller cannot forget it.
+   * Not short-circuited on `[]`: source-mode documents stay visible.
+   */
+  aclPrincipals: readonly string[] | null;
   /**
    * MANDATORY sensitivity-label boundary: `LABELS_NEVER_ALLOW`. Every query
    * serves only documents whose labels the CURRENT policy allows (read in the
@@ -201,6 +210,9 @@ export async function hybridSearch(
     opts.neverAllowLabels,
   );
   const labelFilter = sql`AND ${servableDocumentPredicate(excludedLabelIds)}`;
+  // The per-document ACL is the fourth mandatory filter, in the same place for
+  // the same reason: a chunk the caller cannot read must not take a pool slot.
+  const aclFilter = aclPredicate(opts.aclPrincipals);
   const mandatoryPreFilter = sql`
           AND EXISTS (
             SELECT 1 FROM documents doc
@@ -208,6 +220,7 @@ export async function hybridSearch(
               AND doc.lifecycle_status = 'active'
               ${enforcedSourceFilter}
               ${labelFilter}
+              ${aclFilter}
           )`;
 
   const metadataConditions = Object.entries(opts.metadataFilter ?? {}).map(
@@ -398,8 +411,9 @@ export async function hybridSearch(
         FROM dense_hits d
         FULL OUTER JOIN sparse_hits s ON d.chunk_id = s.chunk_id
       )
-      -- Final join, plus the OPTIONAL caller filters. The two mandatory
-      -- filters already ran inside the CTEs; they are repeated below rather
+      -- Final join, plus the OPTIONAL caller filters. The mandatory filters
+      -- (source scope, lifecycle, label, per-document ACL) already ran inside
+      -- the CTEs; they are repeated below rather
       -- than moved, so this SELECT stays correct on its own and a future
       -- change to a CTE cannot quietly widen what is served.
       SELECT
@@ -451,6 +465,7 @@ export async function hybridSearch(
       AND doc.lifecycle_status = 'active'
       ${enforcedSourceFilter}
       ${labelFilter}
+      ${aclFilter}
       ${sourceFilter}
       ${sql.join(metadataConditions, sql` `)}
       ORDER BY f.rrf_score DESC

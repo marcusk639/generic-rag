@@ -33,6 +33,7 @@ const baseOpts = {
   topK: 8,
   embeddingProvider: "test-provider",
   embeddingModel: "test-model",
+  aclPrincipals: [] as string[],
   neverAllowLabels: [],
 };
 
@@ -61,6 +62,16 @@ describe("hybridSearch — mandatory ACL fail-closed short-circuit", () => {
     // not from an early empty return).
     await expect(
       hybridSearch(explodingDb, { ...baseOpts, enforcedSourceIds: null }),
+    ).rejects.toThrow(/DB must not be queried/);
+  });
+
+  it("does NOT short-circuit on aclPrincipals [] — source-mode documents stay visible", async () => {
+    await expect(
+      hybridSearch(explodingDb, {
+        ...baseOpts,
+        enforcedSourceIds: null,
+        aclPrincipals: [],
+      }),
     ).rejects.toThrow(/DB must not be queried/);
   });
 

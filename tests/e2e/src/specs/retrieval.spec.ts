@@ -193,7 +193,7 @@ describe("E2E: hybrid retrieval", () => {
     // filter and a query that matches both.
     const scopedToA = await retriever.search(
       { query: "quantum mechanics", topK: 10 },
-      { enforcedSourceIds: [sourceA] },
+      { enforcedSourceIds: [sourceA], aclPrincipals: [] },
     );
     expect(scopedToA.length).toBeGreaterThan(0);
     for (const r of scopedToA) {
@@ -204,14 +204,14 @@ describe("E2E: hybrid retrieval", () => {
     // closed); the caller cannot widen beyond its scope.
     const scopedAaskingB = await retriever.search(
       { query: "quantum mechanics", topK: 10, sourceIds: [sourceB] },
-      { enforcedSourceIds: [sourceA] },
+      { enforcedSourceIds: [sourceA], aclPrincipals: [] },
     );
     expect(scopedAaskingB).toEqual([]);
 
     // Empty scope => fail closed regardless of query.
     const denied = await retriever.search(
       { query: "quantum mechanics", topK: 10 },
-      { enforcedSourceIds: [] },
+      { enforcedSourceIds: [], aclPrincipals: [] },
     );
     expect(denied).toEqual([]);
   });

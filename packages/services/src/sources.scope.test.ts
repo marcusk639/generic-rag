@@ -48,7 +48,10 @@ const { createSource, getSource, triggerSync, purgeSource, stageUpload } =
 
 const SRC_A = "src-a";
 const SRC_B = "src-b";
-const SCOPED_A: AuthorizationScope = { enforcedSourceIds: [SRC_A] };
+const SCOPED_A: AuthorizationScope = {
+  enforcedSourceIds: [SRC_A],
+  aclPrincipals: [],
+};
 
 const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
 const objectStore = {

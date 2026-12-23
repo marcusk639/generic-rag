@@ -67,6 +67,37 @@ describe("Retriever.search", () => {
     );
   });
 
+  it("passes the scope's ACL principals; admin passes null", async () => {
+    hybridSearch.mockResolvedValue([]);
+    const retriever = new Retriever({} as never, new FakeEmbedder(), DEFAULTS);
+    await retriever.search({ query: "q" }, ADMIN_SCOPE);
+    expect(hybridSearch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ aclPrincipals: null }),
+    );
+    await retriever.search(
+      { query: "q" },
+      { enforcedSourceIds: ["s1"], aclPrincipals: ["user:a", "group:b"] },
+    );
+    expect(hybridSearch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ aclPrincipals: ["user:a", "group:b"] }),
+    );
+  });
+
+  it("a source-scoped scope with a null ACL fails closed to []", async () => {
+    hybridSearch.mockResolvedValue([]);
+    const retriever = new Retriever({} as never, new FakeEmbedder(), DEFAULTS);
+    await retriever.search(
+      { query: "q" },
+      { enforcedSourceIds: ["s1"], aclPrincipals: null },
+    );
+    expect(hybridSearch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ aclPrincipals: [] }),
+    );
+  });
+
   it("restricts dense matching to the active embedder's provider/model (mixed-model corpora aren't cross-comparable)", async () => {
     hybridSearch.mockResolvedValue([]);
     const embedder = new FakeEmbedder();

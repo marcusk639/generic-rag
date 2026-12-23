@@ -27,7 +27,7 @@ describe("resolveMcpSession", () => {
     await expect(
       resolveMcpSession(provider, "Bearer web-tok"),
     ).resolves.toEqual({
-      scope: { enforcedSourceIds: ["s1"] },
+      scope: { enforcedSourceIds: ["s1"], aclPrincipals: [] },
       consumerId: "web",
       principal: expect.objectContaining({
         kind: "scoped",
@@ -43,7 +43,7 @@ describe("resolveMcpSession", () => {
     await expect(
       resolveMcpSession(provider, "Bearer plain-admin"),
     ).resolves.toEqual({
-      scope: { enforcedSourceIds: null },
+      scope: { enforcedSourceIds: null, aclPrincipals: null },
       consumerId: null,
       principal: expect.objectContaining({ kind: "admin" }),
     });

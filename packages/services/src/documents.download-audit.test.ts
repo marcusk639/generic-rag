@@ -20,6 +20,7 @@ vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getDocument: getDocumentMock,
   isDocumentServable: isDocumentServableMock,
+  isDocumentReadableBy: async () => true,
 }));
 
 const DOC_ID = "3f2b8c1e-9a4d-4e6b-8c2f-1a2b3c4d5e6f";

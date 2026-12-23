@@ -238,6 +238,7 @@ describe("promptSourceId", () => {
   const scoped = (ids: string[]): AuthorizationScope => ({
     ...ADMIN_SCOPE,
     enforcedSourceIds: ids,
+    aclPrincipals: [],
   });
 
   it("returns null for undefined or an empty list", () => {

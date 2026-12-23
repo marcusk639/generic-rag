@@ -249,7 +249,7 @@ describe("askQuestion with a source prompt", () => {
   it("an out-of-scope [A] never reads source_prompts", async () => {
     db.activeSource.set(SRC_A, sourceRecord(SRC_A));
     const h = harness();
-    await ask(h, [SRC_A], { ...ADMIN_SCOPE, enforcedSourceIds: [SRC_B] });
+    await ask(h, [SRC_A], { enforcedSourceIds: [SRC_B], aclPrincipals: [] });
     expect(db.getActiveSourcePrompt).not.toHaveBeenCalled();
     expect(h.rows[0]).toMatchObject({ sourcePromptId: null });
   });

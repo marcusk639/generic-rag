@@ -1,5 +1,6 @@
 import {
   effectiveSourceFilter,
+  enforcedAclPrincipals,
   type AuthorizationScope,
   type EmbeddingProvider,
   type Reranker,
@@ -104,6 +105,9 @@ export class Retriever {
       embeddingModel: this.embedder.model,
       // Mandatory ACL boundary (already intersected with the caller filter).
       enforcedSourceIds,
+      // Mandatory per-document ACL boundary (D-39). A source-scoped scope
+      // never gets the admin null here (enforcedAclPrincipals fails closed).
+      aclPrincipals: enforcedAclPrincipals(authz),
       // Mandatory label boundary: current policy + never-allow ceiling.
       neverAllowLabels: this.defaults.neverAllowLabels,
       // The optional caller filter is folded into `enforcedSourceIds` above,

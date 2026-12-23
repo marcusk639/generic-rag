@@ -30,7 +30,10 @@ import { registerSearchDocuments } from "./search-documents.js";
  * must reject an oversized call before any service runs. A real McpServer and
  * Client over the in-memory transport, so the SDK conversion is exercised.
  */
-const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
+const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
 const UUID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
 const deps = {

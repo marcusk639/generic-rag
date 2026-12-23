@@ -27,6 +27,7 @@ vi.mock("@rag/db", async (importOriginal) => ({
   getActiveConsumerPrompt: getActiveConsumerPromptMock,
   getDocument: getDocumentMock,
   isDocumentServable: async () => true,
+  isDocumentReadableBy: async () => true,
 }));
 
 /**

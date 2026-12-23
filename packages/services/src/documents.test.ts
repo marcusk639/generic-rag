@@ -16,6 +16,8 @@ const { getDocumentMock, isDocumentServableMock, getDocumentLabelMock } =
 vi.mock("@rag/db", () => ({
   getDocument: getDocumentMock,
   isDocumentServable: isDocumentServableMock,
+  // The per-document ACL is pinned in `documents.acl.test.ts`.
+  isDocumentReadableBy: vi.fn(async () => true),
   getDocumentLabel: getDocumentLabelMock,
   // Download audit rows are pinned in `documents.download.test.ts`.
   logAskEvent: vi.fn(async () => {}),
@@ -60,7 +62,10 @@ const ROW = {
   originalSizeBytes: 10,
 };
 
-const RESTRICTED: AuthorizationScope = { enforcedSourceIds: ["other-src"] };
+const RESTRICTED: AuthorizationScope = {
+  enforcedSourceIds: ["other-src"],
+  aclPrincipals: [],
+};
 
 describe("getDocumentDownload", () => {
   it("streams the original with a sanitized attachment filename when in scope", async () => {

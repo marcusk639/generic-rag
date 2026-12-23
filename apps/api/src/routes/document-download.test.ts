@@ -18,6 +18,7 @@ vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getDocument: getDocumentMock,
   isDocumentServable: async () => true,
+  isDocumentReadableBy: async () => true,
 }));
 
 const SRC_A = "11111111-1111-1111-1111-111111111111";
