@@ -6,8 +6,8 @@
 # (packageManager, ci.yml), Azure CLI 2.90 or newer (runbook section 2).
 # Every download is pinned and checked against the checksum its publisher
 # lists; the Azure CLI comes from Microsoft's signed apt repository, whose key
-# is checked against its published fingerprint. No Docker: images are still
-# built on GitHub-hosted runners until Task F3.
+# is checked against its published fingerprint. No Docker: on this runner the
+# images are built by ACR Tasks on the registry's agent pool (D-44).
 #
 #   docker build --platform linux/amd64 -t <acr>/rag-ci-runner:<tag> infra/azure/runner
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09

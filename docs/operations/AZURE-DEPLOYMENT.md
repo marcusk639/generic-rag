@@ -112,7 +112,8 @@ Create these yourself; the CLI refuses to run without the first two (`preflight`
 5. **Model quota** in the region for the embedding model and the generation model, at the deployment type you chose.
 6. **Tools** locally: Terraform 1.11 or newer, Azure CLI 2.90 or newer, Node 22, pnpm.
 7. **GHCR warm base.** The app Dockerfiles pull a base image from `ghcr.io`; that package must be readable by the
-   workflow's `GITHUB_TOKEN`.
+   workflow's `GITHUB_TOKEN`. With the in-VNet runner (D-44) ACR Tasks pulls it without credentials, so it must be
+   public.
 
 ## 3. Entra app registrations
 
@@ -390,8 +391,8 @@ The `ci` identity holds what the deployer holds (section 2), narrowed:
   Cognitive Services OpenAI User, Storage Blob Data Contributor, Storage Blob Delegator). It cannot grant Owner,
   User Access Administrator, Role Based Access Control Administrator or Contributor, so it cannot change its own
   roles; that takes the bootstrap deployer.
-- Key Vault Secrets Officer and AcrPull. No AcrPush: images are still built on GitHub-hosted runners in an `acr`
-  lease until Task F3.
+- Key Vault Secrets Officer, AcrPull and AcrPush, each on its resource (the registry, not the group). The in-VNet
+  build (below) queues ACR Tasks runs, which its Contributor already allows; AcrPush is its explicit push grant.
 - On the state account, only Reader on the account and Storage Blob Data Contributor on the state container
   (step 5). Reader serves the CLI's preflight (`az storage account show`) and `status`; Storage Account Contributor
   and Tag Contributor serve leases, which an in-VNet run does not open.
@@ -430,8 +431,9 @@ Setting it up, in order:
 
 6. **Switch the workflows.** Set the repository variable `RAG_RUNNER` to `vnet` (repository Settings, Secrets and
    variables, Actions, Variables). Leave it unset until steps 1 to 5 are done: the first infra run, which creates the
-   runner, must run GitHub-hosted with leases. Then dispatch **Azure deploy** once and check that the `infra` and
-   `apps` jobs ran on a `rag-vnet` runner and that `status` reports no lease. To go back, delete the variable; the
+   runner and the build agent pool, must run GitHub-hosted with leases. Then dispatch **Azure deploy** once and check
+   that the `infra`, `build` and `apps` jobs ran on a `rag-vnet` runner, that each build row's log shows an `az acr build`
+   run on the `ragbuild` pool, and that `status` reports no lease. To go back, delete the variable; the
    jobs return to `ubuntu-latest` with leases.
 
 With `RAG_RUNNER` = `vnet` (Task F2):
@@ -444,10 +446,28 @@ With `RAG_RUNNER` = `vnet` (Task F2):
   `AZURE_TENANT_ID`, instead of the GitHub OIDC login. The deploy CLI points Terraform at the same identity
   (`ARM_USE_MSI`, `ARM_CLIENT_ID`, `ARM_MSI_ENDPOINT=$IDENTITY_ENDPOINT`, `ARM_MSI_API_VERSION=2019-08-01`,
   `ARM_USE_OIDC=false`; `infra/azure/src/runner.ts`) for the providers and the state backend.
+- The `build` job runs there too (D-44, Task F3). The runner has no Docker, so each matrix row runs
+  `az acr build --agent-pool ragbuild` as the `ci` identity: ACR Tasks builds the image on the registry's agent
+  pool, which Terraform creates with `ci.runner: "vnet"` in its own subnet `snet-acr-tasks`
+  (`infra/azure/terraform/infra/build-pool.tf`, tier S2, one instance). The pool reaches the registry over its
+  private endpoint and pulls public base images through the subnet's NAT gateway. The image names and tags are the
+  GitHub-hosted path's (`<acr>/<image>:<sha>`), so the apps phase finds them. The Docker steps and the `acr` lease
+  are skipped.
 - No lease is opened by those jobs, so the deploy creates no `rag-jit-*` tag.
-- Still GitHub-hosted with leases: the `build` job (the runner has no Docker; its `acr` lease stays until Task F3),
-  the hourly sweep (it closes operators' and the build's leases, which takes the deployer's Tag Contributor and
-  Storage Account Contributor), and every operator lease from a laptop.
+- Still GitHub-hosted with leases: the hourly sweep (it closes operators' leases, which takes the deployer's Tag
+  Contributor and Storage Account Contributor) and every operator lease from a laptop. Without `RAG_RUNNER` the
+  `build` job is unchanged: Docker on `ubuntu-latest` inside an `acr` lease.
+
+The agent pool (one S2 instance) and the NAT gateway are billed while they exist, between deploys too: a pool with
+zero instances cannot run a task. To pause them, `az acr agentpool update --registry <acr> --name ragbuild --count 0`,
+and set it back to 1 before the next deploy; the next infra run also sets it back to 1. Agent pools are a preview
+feature, Linux only, available in the regions the
+[agent pool page](https://learn.microsoft.com/azure/container-registry/tasks-agent-pools) lists (it includes USGov
+Arizona, Texas and Virginia), with a default quota of 16 vCPU per registry.
+
+The pool's builds pull `node`, `python` and `ollama/ollama` from Docker Hub (anonymous, so its rate limits apply to
+the NAT IP), the warm base from GHCR and the scan model from the Ollama registry. `az acr build` passes no
+base-image credentials, so the GHCR warm-base package must be public for the in-VNet build (section 2, step 7).
 
 Any job that names the labels `self-hosted, rag-vnet` gets the `ci` identity's token from the job's identity
 endpoint, whichever workflow, branch or GitHub Environment it runs in: Environment protection rules gate the OIDC
@@ -459,7 +479,10 @@ platform's KEDA version reads these metadata keys (`owner`, `repos`, `runnerScop
 `targetWorkflowQueueLength`, `applicationID`, `installationID`, from the KEDA 2.22 docs), and both in Azure
 Government (section 13). Also unverified: `az login --identity` inside a Container Apps job, and Terraform's
 managed-identity sign-in through `IDENTITY_ENDPOINT` with API version `2019-08-01` (the azurerm guide's Container Apps
-value) for the azurerm backend as well as the providers.
+value) for the azurerm backend as well as the providers. For the build (D-44): an agent-pool `az acr build` end to
+end with the registry's public access off (the runner uploads the context to, and streams the log from,
+Microsoft-managed storage), the Dockerfiles under ACR Tasks' `docker build`, a warm base pulled without
+credentials, and agent pools and NAT gateways in the target Government subscription.
 
 ### Not adopted
 
@@ -757,8 +780,8 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 - **Front Door, WAF, custom domains and IP restrictions on external apps.** The owner kept Container Apps public
   ingress for web, the bot and MCP.
 - **A VPN or Bastion.** See section 5. (Self-hosted VNet runners were on this list; D-43 reverses that, and with
-  `RAG_RUNNER` = `vnet` the `infra` and `apps` jobs run there without leases, section 5. The image build and the
-  sweep stay GitHub-hosted with leases until Task F3.)
+  `RAG_RUNNER` = `vnet` the `infra`, `build` and `apps` jobs run there without leases, the build on an ACR Tasks
+  agent pool in the VNet (D-44), section 5. The sweep stays GitHub-hosted.)
 - **Per-app identities.** Two shared identities (`core`: api, mcp, worker, migrate; `edge`: parser, web, bot, scanner)
   keep role assignments few. Split them if a compromise of one app must not reach the others' roles.
 

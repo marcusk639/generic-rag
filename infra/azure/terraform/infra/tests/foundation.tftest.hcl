@@ -165,6 +165,13 @@ run "the_registry_is_premium_with_no_admin_user_and_no_public_network_access" {
     condition     = azurerm_container_registry.this.network_rule_set[0].default_action == "Deny" && azurerm_container_registry.this.network_rule_bypass_option == "AzureServices" && azurerm_container_registry.this.data_endpoint_enabled == true
     error_message = "ACR must default-deny, bypass AzureServices and enable data endpoints"
   }
+
+  # D-44: ACR Tasks never bypass the network rules; the in-VNet build runs on
+  # an agent pool inside the VNet instead.
+  assert {
+    condition     = azurerm_container_registry.this.network_rule_bypass_for_tasks_enabled == false
+    error_message = "ACR must not let ACR Tasks bypass its network rules"
+  }
 }
 
 run "key_vault_and_the_registry_have_private_endpoints_for_vault_and_registry" {

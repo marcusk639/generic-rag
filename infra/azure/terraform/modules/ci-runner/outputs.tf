@@ -43,6 +43,10 @@ output "role_assignment_condition" {
   value = azurerm_role_assignment.role_assignments.condition
 }
 
+output "acr_push_scope" {
+  value = azurerm_role_assignment.acr_push.scope
+}
+
 output "identity_id" {
   value = azurerm_user_assigned_identity.ci.id
 }

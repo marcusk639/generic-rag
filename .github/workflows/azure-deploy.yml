@@ -6,9 +6,10 @@ name: Azure deploy
 # AZURE_SUBSCRIPTION_ID, AZURE_DEPLOY_SETTINGS) and no stored credentials.
 #
 # With the repository variable RAG_RUNNER = vnet (D-43, Task F2), infra and
-# apps run on the in-VNet runner as its ci identity and open no leases. The
-# image build stays GitHub-hosted with its ACR lease until Task F3. The first
-# infra run, which creates the runner, runs with RAG_RUNNER unset (leases).
+# apps run on the in-VNet runner as its ci identity and open no leases, and
+# the images are built by ACR Tasks on the registry's agent pool in the VNet
+# (D-44, Task F3), also without a lease. The first infra run, which creates
+# the runner and the pool, runs with RAG_RUNNER unset (leases).
 
 on:
   workflow_dispatch:
@@ -59,9 +60,11 @@ jobs:
 
   build:
     needs: infra
-    # GitHub-hosted with an ACR lease even when RAG_RUNNER is vnet: the
-    # in-VNet runner has no Docker (Task F3 moves the build).
-    runs-on: ubuntu-latest
+    # D-44 (Task F3): with RAG_RUNNER = vnet the in-VNet runner (no Docker)
+    # queues each image on the registry's ACR Tasks agent pool in the VNet
+    # and opens no lease. Otherwise, as before: GitHub-hosted Docker with an
+    # ACR lease. Both push <acr_login_server>/<image>:<github.sha>.
+    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
     environment: ${{ inputs.environment }}
     env:
@@ -69,6 +72,8 @@ jobs:
       ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # azurerm_container_registry_agent_pool.build (terraform/infra/build-pool.tf).
+      ACR_BUILD_POOL: ragbuild
       # Every step below is gated on this, so the optional scanner row is
       # skipped when the environment does not enable the content scanner.
       BUILD_IMAGE: ${{ matrix.image != 'rag-ollama-scanner' || fromJSON(vars.AZURE_DEPLOY_SETTINGS).features.contentScanner }}
@@ -113,13 +118,47 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+          runner: ${{ vars.RAG_RUNNER }}
 
+      # In the VNet: ACR Tasks builds the row on the agent pool, which reaches
+      # the registry over its private endpoint. az acr build uploads the
+      # context (root .dockerignore applies), streams the log and exits
+      # non-zero when the run fails or times out. --file is relative to the
+      # working directory for a local context, as with docker build.
+      - name: Build ${{ matrix.image }} on the registry's agent pool
+        if: env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER == 'vnet'
+        shell: bash
+        env:
+          ACR_NAME: ${{ needs.infra.outputs.acr_name }}
+          IMAGE: ${{ matrix.image }}
+          TAG: ${{ github.sha }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CONTEXT: ${{ matrix.context }}
+          BUILD_ARGS: ${{ matrix.build-args }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$BUILD_ARGS" ]; then
+            args+=(--build-arg "$BUILD_ARGS")
+          fi
+          az acr build \
+            --registry "$ACR_NAME" \
+            --agent-pool "$ACR_BUILD_POOL" \
+            --image "$IMAGE:$TAG" \
+            --file "$DOCKERFILE" \
+            --platform linux/amd64 \
+            --timeout 4800 \
+            ${args[@]+"${args[@]}"} \
+            "$CONTEXT"
+
+      # GitHub-hosted (RAG_RUNNER unset, and the bootstrap run that creates
+      # the runner): Docker on the runner, inside an ACR lease.
       - uses: docker/setup-buildx-action@v4
-        if: env.BUILD_IMAGE == 'true'
+        if: env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER != 'vnet'
 
       # The app Dockerfiles pull the warm-base image from GHCR.
       - name: Log in to ghcr.io
-        if: env.BUILD_IMAGE == 'true'
+        if: env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER != 'vnet'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -127,17 +166,17 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Open registry access
-        if: env.BUILD_IMAGE == 'true'
+        if: env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER != 'vnet'
         run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" open acr --minutes 90
 
       - name: Log in to ACR
-        if: env.BUILD_IMAGE == 'true'
+        if: env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER != 'vnet'
         env:
           ACR_NAME: ${{ needs.infra.outputs.acr_name }}
         run: az acr login --name "$ACR_NAME"
 
       - name: Build and push ${{ matrix.image }}
-        if: env.BUILD_IMAGE == 'true'
+        if: env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER != 'vnet'
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
@@ -149,7 +188,7 @@ jobs:
 
       # Runs after a failed build too, so the registry never stays open.
       - name: Close registry access
-        if: always() && env.BUILD_IMAGE == 'true'
+        if: always() && env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER != 'vnet'
         run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" close acr
 
   apps:

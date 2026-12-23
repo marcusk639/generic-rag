@@ -1,6 +1,7 @@
 # The in-VNet GitHub Actions runner (D-43, Task F1): an event-triggered
 # Container Apps job with the KEDA github-runner scaler, a `ci` identity, and a
-# private endpoint on the Terraform state account.
+# private endpoint on the Terraform state account. Task F3 (D-44): the ACR
+# Tasks agent pool that builds the images inside the VNet.
 
 mock_provider "azurerm" {}
 mock_provider "azapi" {}
@@ -62,6 +63,22 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = azurerm_subnet.acr_tasks
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.Network/virtualNetworks/vnet-rag-test/subnets/snet-acr-tasks"
+  }
+}
+
+override_resource {
+  target          = azurerm_nat_gateway.acr_tasks
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.Network/natGateways/ng-rag-test-acr-tasks"
+  }
+}
+
 variables {
   name                  = "test"
   name_salt             = ""
@@ -102,6 +119,103 @@ run "github_hosted_creates_no_runner_and_no_state_endpoint" {
   assert {
     condition     = output.ci_runner_job_name == "" && output.ci_identity_client_id == ""
     error_message = "without the in-VNet runner the ci outputs are empty"
+  }
+
+  # Task F3: GitHub-hosted deployments keep building with Docker and an acr
+  # lease, so none of the in-VNet build resources exist.
+  assert {
+    condition = (
+      length(azurerm_container_registry_agent_pool.build) == 0 &&
+      length(azurerm_subnet.acr_tasks) == 0 &&
+      length(azurerm_nat_gateway.acr_tasks) == 0 &&
+      length(azurerm_public_ip.acr_tasks_nat) == 0
+    )
+    error_message = "the GitHub-hosted runner must create no build agent pool, subnet or NAT gateway"
+  }
+}
+
+run "vnet_builds_images_on_an_acr_agent_pool_in_its_own_subnet" {
+  command = plan
+
+  variables {
+    ci_runner                 = "vnet"
+    ci_github_app_id          = "123456"
+    ci_github_installation_id = "7890123"
+    ci_runner_image_tag       = "2026-12-23"
+  }
+
+  # D-44: `az acr build --agent-pool ragbuild` in the workflow; the name is
+  # also pinned by src/workflow.test.ts.
+  assert {
+    condition = (
+      length(azurerm_container_registry_agent_pool.build) == 1 &&
+      azurerm_container_registry_agent_pool.build[0].name == "ragbuild" &&
+      azurerm_container_registry_agent_pool.build[0].container_registry_name == azurerm_container_registry.this.name
+    )
+    error_message = "the in-VNet runner needs one agent pool named ragbuild on the environment's registry"
+  }
+
+  assert {
+    condition = (
+      azurerm_container_registry_agent_pool.build[0].tier == "S2" &&
+      azurerm_container_registry_agent_pool.build[0].instance_count == 1
+    )
+    error_message = "the agent pool must be tier S2 with one instance (a pool with zero instances cannot run a task)"
+  }
+
+  assert {
+    condition     = azurerm_container_registry_agent_pool.build[0].virtual_network_subnet_id == azurerm_subnet.acr_tasks[0].id
+    error_message = "the agent pool must run in snet-acr-tasks, so it reaches the registry over its private endpoint"
+  }
+
+  assert {
+    condition = (
+      azurerm_subnet.acr_tasks[0].address_prefixes[0] == "10.40.3.0/24" &&
+      length(azurerm_subnet.acr_tasks[0].delegation) == 0
+    )
+    error_message = "snet-acr-tasks must be cidrsubnet(address_space, 8, 3) and undelegated"
+  }
+
+  # The pool pulls base images from public registries: explicit outbound
+  # through a NAT gateway, never the retiring default outbound access.
+  assert {
+    condition     = azurerm_subnet.acr_tasks[0].default_outbound_access_enabled == false
+    error_message = "snet-acr-tasks must be a private subnet (no default outbound access)"
+  }
+
+  assert {
+    condition = (
+      azurerm_subnet_nat_gateway_association.acr_tasks[0].subnet_id == azurerm_subnet.acr_tasks[0].id &&
+      azurerm_subnet_nat_gateway_association.acr_tasks[0].nat_gateway_id == azurerm_nat_gateway.acr_tasks[0].id &&
+      azurerm_public_ip.acr_tasks_nat[0].sku == "Standard" &&
+      azurerm_public_ip.acr_tasks_nat[0].allocation_method == "Static"
+    )
+    error_message = "snet-acr-tasks must egress through its NAT gateway with a static Standard public IP"
+  }
+
+  # Tasks reach the registry through the pool's VNet, not the network bypass.
+  assert {
+    condition = (
+      azurerm_container_registry.this.public_network_access_enabled == false &&
+      azurerm_container_registry.this.network_rule_bypass_for_tasks_enabled == false
+    )
+    error_message = "the registry stays closed to the public and to the ACR Tasks network bypass"
+  }
+}
+
+run "ci_identity_gets_acr_push_on_the_registry_only" {
+  command = plan
+
+  variables {
+    ci_runner                 = "vnet"
+    ci_github_app_id          = "123456"
+    ci_github_installation_id = "7890123"
+    ci_runner_image_tag       = "2026-12-23"
+  }
+
+  assert {
+    condition     = module.ci_runner[0].acr_push_scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.ContainerRegistry/registries/acrragtest"
+    error_message = "the ci identity's AcrPush must be scoped to the registry, not the resource group"
   }
 }
 

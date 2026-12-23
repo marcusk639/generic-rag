@@ -84,6 +84,7 @@ measured.
 | [D-41](#d-41-entra-token-authentication-to-postgresql)                                                        | Entra token authentication to PostgreSQL                                                  | 2026-12-23 | active                                  |
 | [D-42](#d-42-teams-bot-on-the-microsoft-365-agents-sdk-with-federated-credentials)                            | Teams bot on the Microsoft 365 Agents SDK with federated credentials                      | 2026-12-23 | active                                  |
 | [D-43](#d-43-ci-runs-inside-the-vnet-on-a-container-apps-job)                                                 | CI runs inside the VNet on a Container Apps job                                           | 2026-12-23 | active                                  |
+| [D-44](#d-44-images-are-built-by-acr-tasks-on-an-agent-pool-in-the-vnet)                                      | Images are built by ACR Tasks on an agent pool in the VNet                                | 2026-12-23 | active                                  |
 
 ## Platform
 
@@ -555,6 +556,61 @@ Rejected alternatives for D-07:
   one path admits everywhere (root `AGENTS.md`, "Effort calibration"; D-37).
 - **Status:** active. **Source:** [`../compliance/CONTENT-SAFETY-DESIGN.md`](../compliance/CONTENT-SAFETY-DESIGN.md).
 
+### D-44: Images are built by ACR Tasks on an agent pool in the VNet
+
+- **Date:** 2026-12-23.
+- **Decision:** with settings `ci.runner: "vnet"` and `vars.RAG_RUNNER = vnet`, the deploy workflow's `build` job
+  runs on the in-VNet runner (D-43) as the `ci` identity and queues each image with
+  `az acr build --agent-pool ragbuild` on a dedicated ACR Tasks agent pool (tier S2, one instance) in its own
+  undelegated subnet `snet-acr-tasks`. The pool reaches the registry over its private endpoint, so the registry keeps
+  public network access off and the ACR Tasks network bypass off (`network_rule_bypass_for_tasks_enabled = false`),
+  and the build opens no lease. The subnet is private (no default outbound access) and egresses through a NAT
+  gateway with a static IP, for the public base images and the scan model. Image names, tags
+  (`<acr_login_server>/<image>:<github.sha>`), Dockerfiles, contexts and build args are the GitHub-hosted path's,
+  so `checkImages` finds the same images. Without `vnet` the build is unchanged: Docker on `ubuntu-latest` inside
+  an `acr` lease (also the bootstrap run that creates the runner and the pool). `ci` gets AcrPush on the registry
+  only.
+- **Comparison (a written spike; nothing was run against Azure):**
+  - (a) ACR Tasks dedicated agent pool. Premium tier (the registry already is). Preview, Linux only, in a listed set
+    of regions that includes USGov Arizona, USGov Texas and USGov Virginia; default quota 16 vCPU per registry for
+    standard pools ([tasks-agent-pools](https://learn.microsoft.com/azure/container-registry/tasks-agent-pools)).
+    With public access disabled `az acr build` fails unless it runs on a dedicated agent pool
+    ([private endpoints, "Use az acr build with private endpoint and private registry"](https://learn.microsoft.com/azure/container-registry/container-registry-private-endpoints#use-az-acr-build-with-private-endpoint-and-private-registry)).
+    Since 1 June 2025 tasks bypass network rules only when `networkRuleBypassAllowedForTasks` is set, and the agent
+    pool is the documented alternative
+    ([manage-network-bypass-policy-for-tasks](https://learn.microsoft.com/azure/container-registry/manage-network-bypass-policy-for-tasks)).
+    Queuing needs the Tasks actions (`listBuildSourceUploadUrl`, `scheduleRun`, runs, agent pool read), all in
+    Contributor ([Container Registry Tasks Contributor](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/containers#container-registry-tasks-contributor)).
+    Pool outbound needs Key Vault, Storage, Event Hubs, Entra ID and Azure Monitor, plus any public registry the
+    build pulls from (same agent-pool page). `--file` for a local context is resolved against the working directory
+    and the context's `.dockerignore` applies (azure-cli `acr/build.py`, `acr/_archive_utils.py`).
+  - (b) A daemonless builder on the runner job. Container Apps doesn't allow privileged containers
+    ([containers, Limitations](https://learn.microsoft.com/azure/container-apps/containers#limitations)) and exposes no
+    seccomp, AppArmor or `/proc` masking options. Rootless BuildKit needs `unshare` and `mount` (seccomp and AppArmor
+    unconfined), unprivileged user namespaces, and `systempaths=unconfined` or the discouraged
+    `--oci-worker-no-process-sandbox` ([moby/buildkit docs/rootless.md](https://github.com/moby/buildkit/blob/master/docs/rootless.md)),
+    none of which Container Apps documents. Kaniko is archived and unmaintained, and must run as its own executor
+    image ([GoogleContainerTools/kaniko](https://github.com/GoogleContainerTools/kaniko)), not inside the runner image,
+    which runs as non-root `runner`.
+- **Why:** gap G5. (a) is documented by Microsoft to work with registry public access off, in Azure Government
+  regions, and needs no change to the Dockerfiles or the runner image. (b) depends on kernel and sandbox settings
+  Container Apps does not document, so it could only be confirmed by trial.
+- **Rejected:** (b); `networkRuleBypassAllowedForTasks = true` (tasks on shared Microsoft infrastructure would
+  bypass the registry firewall); adding the `AzureContainerRegistry` service tag IPs to the firewall (public access
+  stays on, and the ranges change); the subnet's default outbound access (retiring, and unpredictable IPs); removing
+  the GitHub-hosted path (the bootstrap run needs it before the runner and pool exist).
+- **Consequences:** the pool and the NAT gateway are billed while allocated, also between deploys; a pool with zero
+  instances cannot run a task. The pool builds one image at a time (the matrix is serial already). Build args are
+  visible to the ACR team (only `SCAN_MODEL` is passed). **Unverified until a sandbox deploy:** an agent-pool build
+  with public access off end to end (source upload and log streaming use Microsoft-managed storage from the
+  runner); Docker Hub, GHCR and the Ollama registry from the NAT IP (anonymous rate limits apply); the GHCR warm-base
+  image pulled without credentials (if the package is private the build fails at `FROM`; `az acr build` takes no
+  base-image credentials); classic `docker build` versus BuildKit behaviour of the Dockerfiles on ACR Tasks; agent
+  pools and NAT gateways being offered in the target Government subscription; the preview's agent-pool permission
+  migration.
+- **Status:** active. **Source:** `infra/azure/terraform/infra/build-pool.tf`, `.github/workflows/azure-deploy.yml`
+  (`build`); [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 5.
+
 ### D-43: CI runs inside the VNet on a Container Apps job
 
 - **Date:** 2026-12-23.
@@ -578,8 +634,8 @@ Rejected alternatives for D-07:
   roles on the state account (the deployer holds no role-assignment right there, so the `ci` identity's Storage Blob
   Data Contributor on the state container is a runbook step).
 - **Consequences:** this reverses "self-hosted VNet runners" in D-38 and runbook sections 5 and 12. Leases remain
-  for operators and, until Task F3 settles how to build images inside the VNet, for the image build, which stays on
-  GitHub-hosted runners (so `ci` has no AcrPush). The `ci` identity cannot change its own role assignments; that
+  for operators and for the GitHub-hosted path; the image build moved into the VNet in Task F3 (D-44, which also
+  gives `ci` AcrPush on the registry). The `ci` identity cannot change its own role assignments; that
   needs the bootstrap deployer. Workflows switch runners in Task F2. Unverified until a sandbox deploy: the scaler
   reading a Key Vault-referenced secret, the job's KEDA version accepting these metadata keys, and Container Apps
   jobs and the `github-runner` scaler in Azure Government.

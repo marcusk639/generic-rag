@@ -15,6 +15,7 @@ type Step = {
   uses?: string;
   run?: string;
   if?: string;
+  env?: Record<string, string>;
   with?: Record<string, unknown>;
 };
 type Job = {
@@ -215,15 +216,94 @@ describe("azure workflows", () => {
     }
   });
 
-  it("keeps the image build and the sweep on GitHub-hosted runners with OIDC (leases until F3)", () => {
-    const build = deploy.jobs.build!;
-    expect(build["runs-on"]).toBe("ubuntu-latest");
-    expect(setupStep(build)?.with?.runner).toBeUndefined();
-    expect(runs(build)).toMatch(/azure:access .*open acr/);
+  it("keeps the sweep on GitHub-hosted runners with OIDC", () => {
     for (const job of Object.values(sweep.jobs)) {
       expect(job["runs-on"]).toBe("ubuntu-latest");
       expect(setupStep(job)?.with?.runner).toBeUndefined();
     }
+  });
+
+  it("runs the image build on the in-VNet runner when vars.RAG_RUNNER is vnet, and tells the setup action", () => {
+    const build = deploy.jobs.build!;
+    expect(build["runs-on"]).toBe(VNET_RUNS_ON);
+    expect(setupStep(build)?.with?.runner).toBe("${{ vars.RAG_RUNNER }}");
+  });
+
+  it("in-VNet build opens no ACR lease: every lease and Docker step runs only off the in-VNet runner", () => {
+    const build = deploy.jobs.build!;
+    const hostedOnly = build.steps.filter(
+      (s) =>
+        /azure:access|az acr login/.test(s.run ?? "") ||
+        /^docker\//.test(s.uses ?? ""),
+    );
+    // Today's GitHub-hosted path is still there: buildx, GHCR login, the
+    // lease, az acr login, build-push, closing the lease.
+    expect(hostedOnly).toHaveLength(6);
+    expect(runs(build)).toMatch(/azure:access .*open acr/);
+    for (const s of hostedOnly) {
+      expect(s.if, s.name ?? s.uses).toContain("vars.RAG_RUNNER != 'vnet'");
+      expect(s.if, s.name ?? s.uses).toContain("env.BUILD_IMAGE == 'true'");
+    }
+  });
+
+  describe("the in-VNet build step (D-44, Task F3)", () => {
+    const build = deploy.jobs.build!;
+    const step = build.steps.find((s) => /az acr build/.test(s.run ?? ""));
+    const script = step?.run ?? "";
+
+    it("queues each image on the registry's agent pool, only on the in-VNet runner", () => {
+      expect(step?.if).toBe(
+        "env.BUILD_IMAGE == 'true' && vars.RAG_RUNNER == 'vnet'",
+      );
+      expect(script).toContain('--registry "$ACR_NAME"');
+      expect(script).toContain('--agent-pool "$ACR_BUILD_POOL"');
+      expect(step?.env?.ACR_NAME).toBe("${{ needs.infra.outputs.acr_name }}");
+      expect(script).not.toMatch(/azure:access/);
+    });
+
+    it("pushes the same image name and tag as the GitHub-hosted path, so checkImages finds them", () => {
+      // az acr build pushes <image>:<tag> to <acr_name>'s login server, which
+      // is the hosted path's ${acr_login_server}/${matrix.image}:${github.sha}.
+      expect(step?.env?.IMAGE).toBe("${{ matrix.image }}");
+      expect(step?.env?.TAG).toBe("${{ github.sha }}");
+      expect(script).toContain('--image "$IMAGE:$TAG"');
+      expect(script).toContain("--platform linux/amd64");
+      expect(script).not.toMatch(/:latest/);
+    });
+
+    it("builds the matrix row's Dockerfile, context and build args", () => {
+      expect(step?.env).toMatchObject({
+        DOCKERFILE: "${{ matrix.dockerfile }}",
+        CONTEXT: "${{ matrix.context }}",
+        BUILD_ARGS: "${{ matrix.build-args }}",
+      });
+      // az acr build resolves --file against the working directory for a
+      // local context, as docker build does.
+      expect(script).toContain('--file "$DOCKERFILE"');
+      expect(script).toMatch(/--build-arg "\$BUILD_ARGS"/);
+      expect(script).toMatch(/"\$CONTEXT"\s*$/);
+    });
+
+    it("passes every workflow value through env, never interpolated into the script", () => {
+      expect(script).not.toContain("${{");
+      expect(script).toMatch(/set -euo pipefail/);
+    });
+
+    it("times the ACR run out before the job does", () => {
+      const seconds = Number(/--timeout (\d+)/.exec(script)?.[1]);
+      expect(seconds).toBeGreaterThan(0);
+      expect(seconds).toBeLessThan((build["timeout-minutes"] ?? 0) * 60);
+    });
+
+    it("names the agent pool Terraform creates", () => {
+      const tf = read("infra/azure/terraform/infra/build-pool.tf");
+      const name =
+        /resource\s+"azurerm_container_registry_agent_pool"\s+"build"\s*\{[\s\S]*?\bname\s*=\s*"([^"]+)"/.exec(
+          tf,
+        )?.[1];
+      expect(name).toBeDefined();
+      expect(build.env?.ACR_BUILD_POOL).toBe(name);
+    });
   });
 
   it("opens leases only in the build job: infra, apps and the sweep never run azure:access open", () => {

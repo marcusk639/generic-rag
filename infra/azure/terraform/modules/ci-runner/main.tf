@@ -22,6 +22,7 @@ locals {
     contributor   = "${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"
     rbac_admin    = "${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/f58310d9-a9f6-439a-9e8d-f62e7b41a168"
     acr_pull      = "${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/7f951dda-4ed3-4680-a7ca-43fe172d538d"
+    acr_push      = "${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/8311e382-0749-4cb8-b61a-304f252e45ec"
     kv_secrets_of = "${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
   }
 
@@ -83,11 +84,22 @@ resource "azurerm_role_assignment" "kv_secrets_officer" {
   principal_type     = "ServicePrincipal"
 }
 
-# Pulls the runner image. No AcrPush: images are still built on GitHub-hosted
-# runners with an acr lease until Task F3.
+# Pulls the runner image.
 resource "azurerm_role_assignment" "acr_pull" {
   scope              = var.registry_id
   role_definition_id = local.role_ids.acr_pull
+  principal_id       = azurerm_user_assigned_identity.ci.principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+# D-44 (Task F3): the build job runs as this identity and queues `az acr build`
+# on the registry's agent pool. Queuing needs only the Tasks actions its
+# resource-group Contributor already holds, and the run pushes with its own
+# registry token; AcrPush is the explicit data-plane grant for the identity
+# that now owns the image build, scoped to the registry, never the group.
+resource "azurerm_role_assignment" "acr_push" {
+  scope              = var.registry_id
+  role_definition_id = local.role_ids.acr_push
   principal_id       = azurerm_user_assigned_identity.ci.principal_id
   principal_type     = "ServicePrincipal"
 }
