@@ -13,6 +13,13 @@ export interface InternalScopeTokenPayload {
   /** The signed-in user's stable identity key (e.g. an AAD object id). */
   sub: string;
   allowedSourceIds: string[];
+  /**
+   * The token stands for several people at once (a Teams channel or group
+   * chat): `sub` is only the asker. The verifier marks the principal
+   * `sharedScope`, so it never gets per-document ACL principals and sees only
+   * `source`-mode documents (D-39). Absent for a one-person conversation.
+   */
+  shared?: true;
 }
 
 const ALG = "HS256";
@@ -36,7 +43,10 @@ export async function signInternalScopeToken(
     );
   }
   const key = new TextEncoder().encode(secret);
-  return new SignJWT({ allowedSourceIds: payload.allowedSourceIds })
+  return new SignJWT({
+    allowedSourceIds: payload.allowedSourceIds,
+    ...(payload.shared === true ? { shared: true } : {}),
+  })
     .setProtectedHeader({ alg: ALG })
     .setSubject(payload.sub)
     .setIssuedAt()
@@ -105,6 +115,10 @@ export class InternalScopeAuthProvider implements AuthProvider {
         });
         const allowedSourceIds = payload["allowedSourceIds"];
         if (!isStringArray(allowedSourceIds)) return null;
+        // `shared` is absent or exactly `true`. Any other value is a token no
+        // signer of ours mints: refuse it rather than read it as personal.
+        const shared = payload["shared"];
+        if (shared !== undefined && shared !== true) return null;
         // The consumer is the one bound to the key that verified the token.
         // A `cid` claim is never read: every holder of a secret can write any
         // claim, so a claim cannot name a consumer — only the key can.
@@ -112,6 +126,7 @@ export class InternalScopeAuthProvider implements AuthProvider {
           kind: "scoped",
           allowedSourceIds,
           ...(typeof payload.sub === "string" ? { subject: payload.sub } : {}),
+          ...(shared === true ? { sharedScope: true as const } : {}),
           ...(consumerId !== undefined ? { consumerId } : {}),
         };
       } catch {

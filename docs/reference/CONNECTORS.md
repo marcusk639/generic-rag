@@ -94,15 +94,15 @@ The least-privilege alternative is to grant `Sites.Selected` **instead of both**
 
 `SharePointConfigSchema` is in `packages/connectors/src/sharepoint/config.ts`:
 
-| Field                | Required | Default                        | Meaning                                                                                                                                                           |
-| -------------------- | -------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `siteId`             | yes      | none                           | Composite Graph site id `"<hostname>,<site-guid>,<web-guid>"`. All three parts are required                                                                       |
-| `driveId`            | no       | none                           | Limits the sync to one document library. **If you leave it out, every library on the site is enumerated**                                                         |
-| `folderPath`         | no       | none                           | A subfolder, **relative to the drive root**. Ignored unless `driveId` is also set                                                                                 |
-| `excludePaths`       | no       | `[]`                           | Case-insensitive path fragments that are never downloaded or indexed                                                                                              |
-| `maxFileBytes`       | no       | 50 MB                          | Files larger than this are skipped and counted in `skippedOversize`                                                                                               |
-| `labelTenantId`      | no       | `MS_TENANT_ID` if it is a GUID | The Entra tenant (GUID) whose file sensitivity labels are trusted. Used only when the source reads file labels                                                    |
-| `enforcePermissions` | no       | `false`                        | Per-document permission trimming (D-39). Written only by `setSourcePermissionEnforcement`; do not edit it by hand. See [Item permissions](#item-permissions-d-39) |
+| Field                | Required | Default                        | Meaning                                                                                                                                                                                                        |
+| -------------------- | -------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `siteId`             | yes      | none                           | Composite Graph site id `"<hostname>,<site-guid>,<web-guid>"`. All three parts are required                                                                                                                    |
+| `driveId`            | no       | none                           | Limits the sync to one document library. **If you leave it out, every library on the site is enumerated**                                                                                                      |
+| `folderPath`         | no       | none                           | A subfolder, **relative to the drive root**. Ignored unless `driveId` is also set                                                                                                                              |
+| `excludePaths`       | no       | `[]`                           | Case-insensitive path fragments that are never downloaded or indexed                                                                                                                                           |
+| `maxFileBytes`       | no       | 50 MB                          | Files larger than this are skipped and counted in `skippedOversize`                                                                                                                                            |
+| `labelTenantId`      | no       | `MS_TENANT_ID` if it is a GUID | The Entra tenant (GUID) whose file sensitivity labels are trusted. Used only when the source reads file labels                                                                                                 |
+| `enforcePermissions` | no       | `false`                        | Per-document permission trimming (D-39). Set only with `POST /sources/:id/permission-enforcement` ([API.md](./API.md)); `POST /sources` refuses it in `config`. See [Item permissions](#item-permissions-d-39) |
 
 ```json
 {

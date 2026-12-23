@@ -36,7 +36,8 @@
     "teamsBot": true,
     "msGraph": true,
     "contentScanner": true,
-    "signedUrls": true
+    "signedUrls": true,
+    "aclEnforcement": false
   },
   "contentScanner": { "model": "llama3.2:3b" },
   "auth": {

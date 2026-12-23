@@ -139,6 +139,13 @@ export const DeploySettingsSchema = z
       msGraph: z.boolean(),
       contentScanner: z.boolean(),
       signedUrls: z.boolean(),
+      /**
+       * Per-document ACLs (D-39): api and mcp get ACL_ENFORCEMENT=true and
+       * the Graph app's MS_* credentials to read callers' groups. Needs
+       * msGraph. Each source is still switched on with
+       * POST /sources/:id/permission-enforcement.
+       */
+      aclEnforcement: z.boolean().default(false),
     }),
     contentScanner: z
       .object({ model: z.string().min(1) })
@@ -251,6 +258,13 @@ export const DeploySettingsSchema = z
         ctx,
         ["auth", "graphClientId"],
         "is required when features.msGraph is on",
+      );
+    }
+    if (s.features.aclEnforcement && !s.features.msGraph) {
+      fieldIssue(
+        ctx,
+        ["features", "aclEnforcement"],
+        "requires features.msGraph (caller groups are read through the Graph app)",
       );
     }
   });

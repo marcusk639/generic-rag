@@ -4,6 +4,7 @@ import {
   getSource,
   listPublicSources,
   purgeSource,
+  setPermissionEnforcement,
   stageUpload,
   triggerSync,
   type StagedFile,
@@ -45,6 +46,8 @@ const SyncBody = z.object({
 });
 
 const IdParams = z.object({ id: z.string().guid() });
+
+const PermissionEnforcementBody = z.object({ enabled: z.boolean() }).strict();
 
 export async function registerSourceRoutes(
   app: FastifyInstance,
@@ -139,6 +142,30 @@ export async function registerSourceRoutes(
       );
 
       return reply.code(202).send(result);
+    },
+  );
+
+  // POST /sources/:id/permission-enforcement — turn per-document permission
+  // trimming (D-39) on or off. Admin-only (403 otherwise, decided in the
+  // service). Enabling hides the source's documents and enqueues a full
+  // resync (202); disabling enqueues nothing (200). Same tight limit as sync.
+  typed.post(
+    "/sources/:id/permission-enforcement",
+    {
+      schema: { params: IdParams, body: PermissionEnforcementBody },
+      config: { rateLimit: { max: 6, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      const result = await setPermissionEnforcement(
+        deps,
+        await scopeFromRequest(request),
+        {
+          sourceId: request.params.id,
+          enabled: request.body.enabled,
+          actor: request.principal?.actor ?? "unknown",
+        },
+      );
+      return reply.code(result.sync ? 202 : 200).send(result);
     },
   );
 

@@ -4,6 +4,7 @@ export {
   AccessGroupForbiddenError,
   GenerationNotConfiguredError,
   LabelAdminForbiddenError,
+  PermissionEnforcementForbiddenError,
   ProtectedTermsForbiddenError,
 } from "./errors.js";
 export { searchDocuments, type SearchInput } from "./search.js";
@@ -52,8 +53,11 @@ export {
   triggerSync,
   listPublicSources,
   purgeSource,
+  setPermissionEnforcement,
   stageUpload,
   type CreateSourceInput,
+  type SetPermissionEnforcementInput,
+  type SetPermissionEnforcementResult,
   type StagedFile,
   type StageUploadResult,
   type TriggerSyncInput,

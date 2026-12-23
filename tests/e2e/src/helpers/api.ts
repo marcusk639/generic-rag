@@ -4,6 +4,7 @@ import {
   EgressPolicy,
   type ContentScreen,
   type Config,
+  type GroupResolver,
   type ProtectedTermHasher,
 } from "@rag/core";
 import {
@@ -39,6 +40,8 @@ export async function buildTestApi(opts: {
   contentScreen?: ContentScreen;
   /** Hashes protected-term imports (default null: list writes are refused). */
   protectedTermHasher?: ProtectedTermHasher | null;
+  /** Caller-group resolver for per-document ACLs (default none: ACL_ENFORCEMENT off). */
+  groupResolver?: GroupResolver;
 }): Promise<{
   app: FastifyInstance;
   config: Config;
@@ -89,6 +92,7 @@ export async function buildTestApi(opts: {
     auditLogContent: config.auditLogContent,
     generationModel: config.generation?.model ?? null,
     protectedTermHasher: opts.protectedTermHasher ?? null,
+    ...(opts.groupResolver ? { groupResolver: opts.groupResolver } : {}),
     close: async () => undefined, // owned by the spec, not by the harness
   };
 

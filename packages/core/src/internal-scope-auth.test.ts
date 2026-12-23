@@ -150,3 +150,53 @@ describe("signInternalScopeToken / InternalScopeAuthProvider", () => {
     });
   });
 });
+
+describe("shared scope tokens (a credential standing for several people)", () => {
+  async function forge(claims: Record<string, unknown>): Promise<string> {
+    const { SignJWT } = await import("jose");
+    return new SignJWT({ allowedSourceIds: ["src-a"], ...claims })
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject("aad-oid-5")
+      .setIssuedAt()
+      .setExpirationTime("60s")
+      .sign(new TextEncoder().encode(SECRET));
+  }
+
+  it("a shared token verifies to a principal marked sharedScope", async () => {
+    const token = await signInternalScopeToken(
+      { sub: "aad-oid-5", allowedSourceIds: ["src-a"], shared: true },
+      SECRET,
+    );
+    await expect(
+      new InternalScopeAuthProvider([SECRET]).authenticate(token),
+    ).resolves.toEqual({
+      kind: "scoped",
+      allowedSourceIds: ["src-a"],
+      subject: "aad-oid-5",
+      sharedScope: true,
+    });
+  });
+
+  it("a personal token carries no shared claim and no sharedScope key", async () => {
+    const token = await signInternalScopeToken(
+      { sub: "aad-oid-5", allowedSourceIds: ["src-a"] },
+      SECRET,
+    );
+    const { decodeJwt } = await import("jose");
+    expect(decodeJwt(token)).not.toHaveProperty("shared");
+    const principal = await new InternalScopeAuthProvider([
+      SECRET,
+    ]).authenticate(token);
+    expect(principal).not.toHaveProperty("sharedScope");
+  });
+
+  it.each([false, "true", 1, null])(
+    "rejects a token whose shared claim is %j (fail closed, never personal)",
+    async (value) => {
+      const token = await forge({ shared: value });
+      await expect(
+        new InternalScopeAuthProvider([SECRET]).authenticate(token),
+      ).resolves.toBeNull();
+    },
+  );
+});

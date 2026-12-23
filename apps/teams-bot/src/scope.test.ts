@@ -47,7 +47,53 @@ describe("mintScope", () => {
     expect(JSON.parse(result.token)).toEqual({
       sub: "oid-A",
       allowedSourceIds: ["src-shared-sop"],
+      shared: true,
     });
+  });
+
+  it("DM scope carries subject and no shared flag", async () => {
+    const d = deps();
+    const result = await mintScope(
+      { askerOid: "oid-A", conversationKind: "dm", memberOids: ["oid-A"] },
+      d,
+    );
+    expect(d.sign).toHaveBeenCalledOnce();
+    const payload = d.sign.mock.calls[0]![0];
+    expect(payload.sub).toBe("oid-A");
+    expect(payload).not.toHaveProperty("shared");
+    expect(JSON.parse(result.token)).not.toHaveProperty("shared");
+  });
+
+  it("channel scope is signed shared, so it never gets document-level principals", async () => {
+    const d = deps();
+    const result = await mintScope(
+      {
+        askerOid: "oid-A",
+        conversationKind: "channel",
+        memberOids: ["oid-A", "oid-B"],
+      },
+      d,
+    );
+    expect(JSON.parse(result.token)).toEqual({
+      sub: "oid-A",
+      allowedSourceIds: ["src-shared-sop"],
+      shared: true,
+    });
+  });
+
+  it("an unknown conversation kind falls back to the shared, narrower scope", async () => {
+    const d = deps();
+    const result = await mintScope(
+      {
+        askerOid: "oid-A",
+        // A value outside the type, as a renamed Teams conversationType would arrive.
+        conversationKind: "groupChat" as never,
+        memberOids: ["oid-A", "oid-B"],
+      },
+      d,
+    );
+    expect(d.resolveForUser).not.toHaveBeenCalled();
+    expect(JSON.parse(result.token)).toMatchObject({ shared: true });
   });
 
   it("fails closed: a throwing resolver propagates (no fallback scope)", async () => {

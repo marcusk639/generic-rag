@@ -40,6 +40,22 @@ export class LabelAdminForbiddenError extends RagError {
 }
 
 /**
+ * A non-admin principal tried to turn per-document permission enforcement
+ * (D-39) on or off for a source. Enforcement decides which documents every
+ * caller of the source can read, so only an admin (unrestricted) scope may
+ * change it. Same `FORBIDDEN` code as the other admin refusals; the API maps it
+ * to 403. Fixed text: `FORBIDDEN` is echoable.
+ */
+export class PermissionEnforcementForbiddenError extends RagError {
+  constructor() {
+    super(
+      "changing permission enforcement requires an admin principal",
+      "FORBIDDEN",
+    );
+  }
+}
+
+/**
  * A principal without the protected-terms capability called a protected-term
  * list operation (reads need an admin principal; writes need
  * `canManageProtectedTerms`). Same `FORBIDDEN` code as the other admin

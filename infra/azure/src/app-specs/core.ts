@@ -81,6 +81,14 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     secret("INTERNAL_SCOPE_JWT_SECRETS", "internal-scope-jwt-secrets"),
     plain("AUTH_PROVIDER", "composite"),
   ];
+  if (s.features.aclEnforcement) {
+    // Caller groups for per-document ACLs (D-39), read as the core identity's
+    // Graph app (GroupMember.Read.All + User.Read.All, runbook section 3).
+    env.push(
+      plain("ACL_ENFORCEMENT", "true"),
+      ...graphEnv(s, o.coreIdentityClientId),
+    );
+  }
   if (s.auth.oidcAudience) {
     env.push(
       plain(

@@ -142,11 +142,23 @@ secretless alternative.
 
 **Per-document ACLs (`ACL_ENFORCEMENT=true`, D-39).** The api and mcp apps then read each caller's groups from
 Graph, so the Graph app also needs the Application permissions `GroupMember.Read.All` and `User.Read.All`, with
-admin consent. Both apps need the `MS_*` variables (with `MS_TENANT_ID` as the tenant GUID) in addition to the
-worker; the infra wiring does not set them on api and mcp yet, so pass them through `settings.env` and
-`settings.secretEnv` for those apps, and under `graphAuth: "managed-identity"` they sign with the `core` identity,
-which the worker's federated credential already covers. When Graph cannot be read, requests from callers with a
-directory identity fail with 503 `GROUP_RESOLUTION_FAILED` rather than run without their groups.
+admin consent. Set `features.aclEnforcement: true` (it requires `features.msGraph`): the deploy then gives api and
+mcp `ACL_ENFORCEMENT=true` and the same `MS_*` variables as the worker (`MS_TENANT_ID` must be the tenant GUID).
+Under `graphAuth: "managed-identity"` they sign with the `core` identity, which the worker's federated credential
+already covers; under `secret` they read `ms-client-secret` from Key Vault. When Graph cannot be read, requests from
+callers with a directory identity fail with 503 `GROUP_RESOLUTION_FAILED` rather than run without their groups.
+
+The setting only lets the API read callers' groups. Each SharePoint source is switched on separately by an admin
+with `POST /sources/:id/permission-enforcement` (`{"enabled": true}`, [API.md](../reference/API.md)). That hides the
+source's documents from every scoped caller until the full resync it enqueues has written each document's access
+list, so expect the source to be unavailable to users for the length of one full sync.
+
+**Do not enforce with `graphAuth: "secret"`.** The connector reads SharePoint site-group members through
+SharePoint's app-only REST API, which is expected to refuse client-secret tokens. Every item shared through a site
+group would then be stored with an unreadable access list and hidden from everyone (fail closed). Outside Azure use
+`MS_AUTH=certificate`. On Azure the only other option is `managed-identity`, and whether SharePoint REST accepts a
+managed-identity token is spike question Q2(b), still unanswered: run the probe
+(`docs/architecture/spikes/2026-12-sharepoint-acl.md`) from inside the workload before enabling a source.
 
 `RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin check reads the token's `groups` claim.
 Only when a user is in too many groups for the token to carry them (Entra's groups overage, about 200) does it call

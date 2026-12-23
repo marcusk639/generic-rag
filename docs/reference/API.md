@@ -34,6 +34,7 @@ Each route is a thin adapter over `@rag/services`. The MCP server calls the same
 | GET    | `/sources/:id`                                                   | in scope     | 60/min     | Get one source                                           |
 | DELETE | `/sources/:id`                                                   | in scope     | **6/min**  | Purge a source and everything ingested from it           |
 | POST   | `/sources/:id/sync`                                              | in scope     | **6/min**  | Enqueue an ingestion job                                 |
+| POST   | `/sources/:id/permission-enforcement`                            | admin only   | **6/min**  | Turn per-document permission trimming on or off          |
 | POST   | `/sources/:id/documents`                                         | in scope     | 60/min     | Upload one file into a `custom` source                   |
 | GET    | `/documents/:id`                                                 | in scope     | 60/min     | Full parsed document (markdown and allowlisted metadata) |
 | GET    | `/documents/:id/download`                                        | in scope     | 60/min     | Original file bytes as an attachment                     |
@@ -86,11 +87,11 @@ Each route is a thin adapter over `@rag/services`. The MCP server calls the same
 
 `createAuthHook` (`apps/api/src/auth.ts`) reads the bearer credential and passes it to the `AuthProvider` built by `buildAuthProvider` (`packages/runtime/src/index.ts`). Under `AUTH_PROVIDER=composite`, the default, the verifiers are tried in this order:
 
-| Verifier       | Credential                                                                         | Resolves to                                                                                                                                         |
-| -------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| static-token   | A value from `API_TOKENS` or a `token` in `API_PRINCIPALS`                         | `API_TOKENS` give admin (deny-all when `API_ENFORCE_SCOPING=true`); `API_PRINCIPALS` entries give their `allowedSourceIds`, or admin with `isAdmin` |
-| oidc           | An IdP JWT (only when `OIDC_ISSUER` and `OIDC_AUDIENCE` are set)                   | Admin if a claim value is in `OIDC_ADMIN_CLAIMS`; otherwise the union of `OIDC_SCOPE_MAP` entries                                                   |
-| internal-scope | An HS256 JWT signed by the web BFF (only when `INTERNAL_SCOPE_JWT_SECRETS` is set) | Its `sub` and `allowedSourceIds` claims; the token expires after 60 s                                                                               |
+| Verifier       | Credential                                                                                          | Resolves to                                                                                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| static-token   | A value from `API_TOKENS` or a `token` in `API_PRINCIPALS`                                          | `API_TOKENS` give admin (deny-all when `API_ENFORCE_SCOPING=true`); `API_PRINCIPALS` entries give their `allowedSourceIds`, or admin with `isAdmin`                            |
+| oidc           | An IdP JWT (only when `OIDC_ISSUER` and `OIDC_AUDIENCE` are set)                                    | Admin if a claim value is in `OIDC_ADMIN_CLAIMS`; otherwise the union of `OIDC_SCOPE_MAP` entries                                                                              |
+| internal-scope | An HS256 JWT signed by the web BFF or the Teams bot (only when `INTERNAL_SCOPE_JWT_SECRETS` is set) | Its `sub` and `allowedSourceIds` claims, plus `shared: true` for a Teams channel or group chat (such a caller sees only `source`-mode documents); the token expires after 60 s |
 
 Each verifier can also attach a `consumerId` — the consumer whose generation prompt `/ask` uses — and only from configuration bound to the credential: an `API_PRINCIPALS` entry's `consumerId`, an `OIDC_CONSUMER_MAP` entry for the token's `azp`/`appid`, or the `consumerId` bound to the `INTERNAL_SCOPE_JWT_SECRETS` signer that verified the token. No request body field or header can set it. The global prompt-management capability (any consumer) comes only from an `API_PRINCIPALS` entry with `isAdmin` and `canManagePrompts`, or an OIDC admin carrying an `OIDC_PROMPT_ADMIN_CLAIMS` value. The client-admin capability (own consumer only) comes only from an `API_PRINCIPALS` entry with a `consumerId` and `canManageOwnPrompt`, or an OIDC token whose client is mapped in `OIDC_CONSUMER_MAP` and that carries an `OIDC_CONSUMER_PROMPT_ADMIN_CLAIMS` value. Scope tokens (web BFF, Teams bot) never carry either.
 
@@ -100,12 +101,12 @@ A credential that no verifier accepts gets 401 `UNAUTHORIZED` ("Missing bearer t
 
 Rate limiting uses `@fastify/rate-limit`, registered in `buildServer` (`apps/api/src/server.ts`).
 
-| Scope                                           | Limit         | Where set                                             |
-| ----------------------------------------------- | ------------- | ----------------------------------------------------- |
-| Every route except `/health`, `/ready`          | 60 per minute | `server.ts`                                           |
-| `POST /ask`, `POST /ask/stream`                 | 10 per minute | `routes/ask.ts` route `config.rateLimit`              |
-| `POST /sources/:id/sync`, `DELETE /sources/:id` | 6 per minute  | `routes/sources.ts` route `config.rateLimit`          |
-| Consumer-prompt PUT, preview and DELETE         | 20 per minute | `routes/consumer-prompts.ts` route `config.rateLimit` |
+| Scope                                                                                       | Limit         | Where set                                             |
+| ------------------------------------------------------------------------------------------- | ------------- | ----------------------------------------------------- |
+| Every route except `/health`, `/ready`                                                      | 60 per minute | `server.ts`                                           |
+| `POST /ask`, `POST /ask/stream`                                                             | 10 per minute | `routes/ask.ts` route `config.rateLimit`              |
+| `POST /sources/:id/sync`, `POST /sources/:id/permission-enforcement`, `DELETE /sources/:id` | 6 per minute  | `routes/sources.ts` route `config.rateLimit`          |
+| Consumer-prompt PUT, preview and DELETE                                                     | 20 per minute | `routes/consumer-prompts.ts` route `config.rateLimit` |
 
 The bucket key is the JWT `sub` claim when the bearer is a JWT, then the first 48 characters of a non-JWT token, then the client IP. The `sub` is read before verification. That is acceptable for bucketing, because a forged `sub` only escapes the forger's own limit. When a limit is exceeded, the server returns 429 with code `CLIENT_ERROR`.
 
@@ -132,7 +133,7 @@ The bucket key is the JWT `sub` claim when the bearer is a JWT, then the first 4
 | --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `VALIDATION_ERROR`          | 400    | Schema failure, malformed JSON, bad upload (wrong kind, MIME type, empty file)                                                                                                                                                                   |
 | `UNAUTHORIZED`              | 401    | Auth hook (missing or rejected credential)                                                                                                                                                                                                       |
-| `FORBIDDEN`                 | 403    | `POST /sources` or any access-group route from a non-admin principal; a consumer-prompt route without the prompt-management capability for that consumer                                                                                         |
+| `FORBIDDEN`                 | 403    | `POST /sources`, `POST /sources/:id/permission-enforcement` or any access-group route from a non-admin principal; a consumer-prompt route without the prompt-management capability for that consumer                                             |
 | `CONFLICT`                  | 409    | A consumer-prompt write lost a race; an access-group name is taken (sent by the route, not a `RagError`)                                                                                                                                         |
 | `PRECONDITION_FAILED`       | 412    | Consumer-prompt `If-Match` does not match the active prompt (route)                                                                                                                                                                              |
 | `PROMPT_REJECTED`           | 422    | Consumer-prompt screening found a problem; the body carries the report (route)                                                                                                                                                                   |
@@ -200,6 +201,38 @@ Enqueues a background sync and returns at once. The worker does the work (see [A
 Returns **202** with `{ "jobId": "<pg-boss id>", "ingestionId": "<ingestion_jobs id>", "mode": "full" }`. `triggerSync` is the only code that creates `ingestion_jobs` rows.
 
 A second sync for the same source does **not** return an error. The `rag.sync_source` queue runs under pg-boss's `singleton` policy, which allows one _active_ job per `singletonKey` (`sync:<sourceId>`). A new trigger is queued behind the active job and returns 202. The route returns 409 `SYNC_ALREADY_RUNNING` only when pg-boss returns no job id for the insert (`enqueueSync` in `packages/ingestion/src/queue.ts`). In that case the `ingestion_jobs` row it just created is deleted. Returns 404 if the source is unknown or out of scope.
+
+### POST /sources/:id/permission-enforcement
+
+Admin only. Turns per-document permission trimming (D-39) on or off for one source. A non-admin principal gets 403 `FORBIDDEN` before any database read. `:id` must be a UUID. The body is required and has exactly one field:
+
+```json
+{ "enabled": true }
+```
+
+**Enabling** works only on a `sharepoint` source (any other kind gets 400 `VALIDATION_ERROR`). In one transaction (`setSourcePermissionEnforcement`, `packages/db/src/document-acl.ts`) it sets the source's `enforcePermissions`, puts every existing document of the source in `document` mode with no access entries, and clears the source's cursor. Only after that commits, `setPermissionEnforcement` (`packages/services/src/sources.ts`) enqueues a **full** sync through `triggerSync`. Returns **202**:
+
+```json
+{
+  "sourceId": "<uuid>",
+  "enforcePermissions": true,
+  "sync": {
+    "jobId": "<pg-boss id>",
+    "ingestionId": "<ingestion_jobs id>",
+    "mode": "full"
+  }
+}
+```
+
+Until that sync reaches a document, the document is hidden from every scoped caller. Admins still see it. As the sync re-reads each item, it writes the item's SharePoint permissions as the document's access list, and the document is then served only to callers whose principals match it. A sync already running when enforcement is turned on cannot cancel the resync: the full job queues behind it (`singleton` policy) and starts from a null cursor whatever cursor the running sync writes when it finishes. Enabling a source that already enforces does not hide its documents again. It only enqueues another full sync, which is how to recover when the enqueue failed (the request then returned an error, and the documents stay hidden).
+
+**Disabling** works on any source. It returns every document of the source to `source` mode, deletes their access entries, keeps the cursor and enqueues nothing. Returns **200** with `"sync": null`.
+
+Returns 404 if the source does not exist. `enforcePermissions` cannot be set in `POST /sources`' `config` (400): this endpoint is its only writer.
+
+The API serves document-level access only when it can read callers' groups: set `ACL_ENFORCEMENT=true` with the `MS_*` Graph credentials on api and mcp (on Azure, `features.aclEnforcement`). Without it, every scoped caller sees only `source`-mode documents, so an enforcing source is hidden from all of them. A shared scope token (a Teams channel or group chat, `shared: true`) never gets document-level principals.
+
+**Use `MS_AUTH=certificate` (or managed identity once it is confirmed) for an enforcing source.** SharePoint's app-only REST API is expected to refuse client-secret tokens, and the connector reads site-group members through it. With `MS_AUTH=secret`, every item shared through a SharePoint site group would then be stored with an unreadable access list, hidden from everyone (it fails closed). This is not yet verified against a live tenant (spike Q2, [`2026-12-sharepoint-acl.md`](../architecture/spikes/2026-12-sharepoint-acl.md)).
 
 ### POST /sources/:id/documents
 

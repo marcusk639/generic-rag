@@ -567,7 +567,11 @@ Rejected alternatives for D-07:
     caller. A `resolved` reading with any malformed principal is stored the same way, never as a partial list.
   - Enforcement is per source (`sources.config.enforcePermissions`) and changes only through
     `setSourcePermissionEnforcement`. Turning it on hides every existing document of the source and nulls its cursor,
-    so the next sync is a full one that writes each ACL. Turning it off returns them to `source` mode.
+    so the next sync is a full one that writes each ACL. Turning it off returns them to `source` mode. Admins switch
+    it with `POST /sources/:id/permission-enforcement` (SharePoint sources only), which enqueues that full sync
+    after the toggle commits.
+  - A scope token that stands for several people (a Teams channel or group chat) carries `shared: true`. Such a
+    caller never gets document-level principals, so it sees only `source`-mode documents.
   - `upsertDocument` reads the source's enforcement at write time under a lock that the toggle waits for. A new
     document of an enforcing source is inserted hidden, and an ACL reading is ignored for a source that does not
     enforce, so a sync that started before a toggle cannot leave a document visible or stranded.
