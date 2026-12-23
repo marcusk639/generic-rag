@@ -1,0 +1,68 @@
+import type { DeploySettings } from "./settings.js";
+
+type DeploymentType = DeploySettings["openai"]["deploymentType"];
+
+const OPENAI_SKU = {
+  standard: "Standard",
+  "datazone-us": "DataZoneStandard",
+  global: "GlobalStandard",
+} as const satisfies Record<DeploymentType, string>;
+
+const POSTGRES_TIER_PREFIX = {
+  Burstable: "B",
+  GeneralPurpose: "GP",
+  MemoryOptimized: "MO",
+} as const satisfies Record<DeploySettings["postgres"]["tier"], string>;
+
+export function openaiSkuName(
+  t: DeploymentType,
+): "Standard" | "DataZoneStandard" | "GlobalStandard" {
+  return OPENAI_SKU[t];
+}
+
+/** azurerm SKU: tier prefix and the size joined by `_` (`Standard_B1ms` -> `B_Standard_B1ms`). */
+export function postgresSkuName(p: DeploySettings["postgres"]): string {
+  return `${POSTGRES_TIER_PREFIX[p.tier]}_${p.skuName}`;
+}
+
+/** The non-secret `infra` variables, written as one JSON var file. */
+export function buildInfraVars(
+  s: DeploySettings,
+  passwordVersion = 1,
+): Record<string, unknown> {
+  const g = s.openai.generation;
+  return {
+    name: s.name,
+    name_salt: s.nameSalt,
+    location: s.location,
+    resource_group_name: s.resourceGroup,
+    address_space: s.network.addressSpace,
+    deployer_principal_id: s.deployerPrincipalId,
+    operator_principal_ids: s.operatorPrincipalIds,
+    app_insights_enabled: s.features.appInsights,
+    teams_bot_enabled: s.features.teamsBot,
+    tenant_id: s.auth.tenantId,
+    bot_app_id: s.features.teamsBot ? (s.auth.bot?.appId ?? "") : "",
+    openai_sku_name: openaiSkuName(s.openai.deploymentType),
+    embedding_capacity_k: s.openai.embeddingCapacityK,
+    generation_enabled: g !== null,
+    generation_model: g?.model ?? "",
+    generation_version: g?.version ?? "",
+    generation_capacity_k: g?.capacityK ?? 0,
+    generation_sku_name: openaiSkuName(
+      g?.deploymentType ?? s.openai.deploymentType,
+    ),
+    postgres_sku_name: postgresSkuName(s.postgres),
+    postgres_storage_mb: s.postgres.storageGb * 1024,
+    postgres_high_availability: s.postgres.highAvailability,
+    postgres_geo_redundant_backup: s.postgres.geoRedundantBackup,
+    postgres_admin_password_version: passwordVersion,
+  };
+}
+
+/** Goes in its own 0600 temp var file, never next to the non-secret vars. */
+export function buildInfraSecretVars(postgresAdminPassword: string): {
+  postgres_admin_password: string;
+} {
+  return { postgres_admin_password: postgresAdminPassword };
+}

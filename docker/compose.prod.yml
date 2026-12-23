@@ -292,6 +292,9 @@ services:
       # Teams SSO on-behalf-of exchange scope, e.g.
       # api://botid-<MICROSOFT_APP_ID>/access_as_user.
       BOT_ENTRA_SSO_SCOPE: ${BOT_ENTRA_SSO_SCOPE}
+      # Name of the OAuth connection setting on the Azure Bot resource; the
+      # bot refuses to start without it.
+      BOT_OAUTH_CONNECTION_NAME: ${BOT_OAUTH_CONNECTION_NAME}
       # Signs/verifies the per-request scope-assertion JWT — must match the
       # api/mcp services' INTERNAL_SCOPE_JWT_SECRETS list (see the web service
       # above for the same requirement).
@@ -465,6 +468,8 @@ services:
       DATABASE_SSL: ${DATABASE_SSL:-disable}
       PARSER_URL: http://parser:8000
       PARSER_SECRET: ${PARSER_SECRET}
+      # The worker serves no requests, but loadConfig refuses to start without a token.
+      API_TOKENS: ${API_TOKENS:-}
       PARSER_TIMEOUT_MS: ${PARSER_TIMEOUT_MS:-60000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
       # Azure OpenAI is the default; gemini | openai | local stay selectable.

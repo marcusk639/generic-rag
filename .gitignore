@@ -106,3 +106,7 @@ docs/archive/plans/
 # `.client-dictionary.json` is the suffix earlier builds wrote.
 *.term-list.json
 *.client-dictionary.json
+
+# Real Azure environment settings (only the example is committed)
+infra/azure/environments/*.json
+!infra/azure/environments/example.json

@@ -1,0 +1,173 @@
+name: Azure deploy
+
+# Manual rollout of one GitHub Environment: Terraform infra, images built on
+# the runner and pushed to ACR inside a just-in-time lease, then the apps.
+# The Environment holds only variables (AZURE_CLIENT_ID, AZURE_TENANT_ID,
+# AZURE_SUBSCRIPTION_ID, AZURE_DEPLOY_SETTINGS) and no stored credentials.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: GitHub Environment to deploy (one per Azure environment)
+        required: true
+        type: string
+
+concurrency:
+  group: azure-deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+  packages: read
+
+jobs:
+  infra:
+    runs-on: ubuntu-latest
+    # Above the 120-minute infra lease, so the CLI closes it before a timeout.
+    timeout-minutes: 150
+    environment: ${{ inputs.environment }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    outputs:
+      acr_login_server: ${{ steps.deploy.outputs.acr_login_server }}
+      acr_name: ${{ steps.deploy.outputs.acr_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/azure-cli-setup
+        id: setup
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+
+      - name: Roll out the infrastructure
+        id: deploy
+        run: pnpm azure:deploy --settings "$RUNNER_TEMP/settings.json" --phase infra
+
+  build:
+    needs: infra
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: ${{ inputs.environment }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Every step below is gated on this, so the optional scanner row is
+      # skipped when the environment does not enable the content scanner.
+      BUILD_IMAGE: ${{ matrix.image != 'rag-ollama-scanner' || fromJSON(vars.AZURE_DEPLOY_SETTINGS).features.contentScanner }}
+    strategy:
+      fail-fast: false
+      # One at a time: `close acr` closes every lease this identity holds on
+      # the registry, so parallel rows would close each other's access.
+      max-parallel: 1
+      matrix:
+        include:
+          - image: rag-api
+            dockerfile: apps/api/Dockerfile
+            context: .
+          - image: rag-mcp
+            dockerfile: apps/mcp/Dockerfile
+            context: .
+          - image: rag-worker
+            dockerfile: apps/worker/Dockerfile
+            context: .
+          - image: rag-web
+            dockerfile: apps/web/Dockerfile
+            context: .
+          - image: rag-teams-bot
+            dockerfile: apps/teams-bot/Dockerfile
+            context: .
+          - image: rag-parser
+            dockerfile: services/parser-py/Dockerfile
+            context: services/parser-py
+          - image: rag-ollama-scanner
+            dockerfile: docker/ollama-scanner/Dockerfile
+            context: docker/ollama-scanner
+            # The model baked into the image follows settings (schema default as fallback).
+            build-args: SCAN_MODEL=${{ fromJSON(vars.AZURE_DEPLOY_SETTINGS).contentScanner.model || 'llama3.2:3b' }}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.BUILD_IMAGE == 'true'
+
+      - uses: ./.github/actions/azure-cli-setup
+        if: env.BUILD_IMAGE == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+
+      - uses: docker/setup-buildx-action@v4
+        if: env.BUILD_IMAGE == 'true'
+
+      # The app Dockerfiles pull the warm-base image from GHCR.
+      - name: Log in to ghcr.io
+        if: env.BUILD_IMAGE == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Open registry access
+        if: env.BUILD_IMAGE == 'true'
+        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" open acr --minutes 90
+
+      - name: Log in to ACR
+        if: env.BUILD_IMAGE == 'true'
+        env:
+          ACR_NAME: ${{ needs.infra.outputs.acr_name }}
+        run: az acr login --name "$ACR_NAME"
+
+      - name: Build and push ${{ matrix.image }}
+        if: env.BUILD_IMAGE == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          build-args: ${{ matrix.build-args }}
+          push: true
+          tags: ${{ needs.infra.outputs.acr_login_server }}/${{ matrix.image }}:${{ github.sha }}
+
+      # Runs after a failed build too, so the registry never stays open.
+      - name: Close registry access
+        if: always() && env.BUILD_IMAGE == 'true'
+        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" close acr
+
+  apps:
+    needs: [infra, build]
+    runs-on: ubuntu-latest
+    # Above the 240-minute apps lease, so the CLI closes it before a timeout.
+    timeout-minutes: 300
+    environment: ${{ inputs.environment }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/azure-cli-setup
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
+
+      - name: Roll out the apps
+        run: pnpm azure:deploy --settings "$RUNNER_TEMP/settings.json" --phase apps --tag ${{ github.sha }}
+
+      # Exits 1 on drift (public access open with no live lease).
+      - name: Check for access drift
+        run: pnpm azure:access --settings "$RUNNER_TEMP/settings.json" status

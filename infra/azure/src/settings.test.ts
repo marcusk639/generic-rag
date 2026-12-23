@@ -1,0 +1,202 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadSettings, type DeploySettings } from "./settings.js";
+
+const examplePath = join(import.meta.dirname, "../environments/example.json");
+/** Untyped view of the settings JSON so tests can break individual fields. */
+type RawSettings = {
+  name: string;
+  nameSalt: string;
+  location: string;
+  complianceMode: string;
+  openai: { deploymentType: string; generation?: Record<string, unknown> };
+  features: Record<string, boolean>;
+  auth: Record<string, unknown>;
+  terraformState?: Record<string, unknown>;
+  deployerPrincipalId?: unknown;
+  operatorPrincipalIds?: unknown;
+  secretEnv?: Record<string, Record<string, string>>;
+};
+const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
+
+/** Writes `mutate(example)` to a temp file and loads it. */
+function load(mutate: (s: RawSettings) => void): DeploySettings {
+  const s = structuredClone(example);
+  mutate(s);
+  const file = join(mkdtempSync(join(tmpdir(), "infra-azure-")), "env.json");
+  writeFileSync(file, JSON.stringify(s));
+  return loadSettings(file);
+}
+
+describe("loadSettings", () => {
+  it("accepts the example environment", () => {
+    const s = loadSettings(examplePath);
+    expect(s.name).toBe("example");
+    expect(s.openai.deploymentType).toBe("datazone-us");
+  });
+
+  it("rejects global deployments under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.openai.deploymentType = "global";
+      }),
+    ).toThrow(/deploymentType/);
+  });
+
+  it("rejects a global generation override under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.openai.generation = {
+          ...s.openai.generation,
+          deploymentType: "global",
+        };
+      }),
+    ).toThrow(/generation\.deploymentType/);
+  });
+
+  it("rejects a location outside US_AZURE_REGIONS under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.location = "westeurope";
+      }),
+    ).toThrow(/location/);
+  });
+
+  it("requires the content scanner under strict", () => {
+    expect(() =>
+      load((s) => {
+        s.complianceMode = "strict";
+        s.features.contentScanner = false;
+      }),
+    ).toThrow(/contentScanner/);
+  });
+
+  it("requires bot settings when teamsBot is on", () => {
+    expect(() =>
+      load((s) => {
+        s.features.teamsBot = true;
+        delete s.auth.bot;
+      }),
+    ).toThrow(/auth\.bot/);
+  });
+
+  it("requires graphClientId when msGraph is on", () => {
+    expect(() =>
+      load((s) => {
+        s.features.msGraph = true;
+        delete s.auth.graphClientId;
+      }),
+    ).toThrow(/graphClientId/);
+  });
+
+  it("rejects a name that is not 2-8 lowercase alphanumerics", () => {
+    expect(() =>
+      load((s) => {
+        s.name = "Prod-1";
+      }),
+    ).toThrow(/name/);
+  });
+
+  it("rejects a nameSalt longer than 4 lowercase alphanumerics", () => {
+    expect(() =>
+      load((s) => {
+        s.nameSalt = "abcde";
+      }),
+    ).toThrow(/nameSalt/);
+  });
+
+  it("requires terraformState with a valid storage account name", () => {
+    expect(() =>
+      load((s) => {
+        s.terraformState = {
+          resourceGroup: "rg-tfstate",
+          storageAccount: "Bad-Name",
+        };
+      }),
+    ).toThrow(/terraformState\.storageAccount/);
+    expect(() =>
+      load((s) => {
+        delete s.terraformState;
+      }),
+    ).toThrow(/terraformState/);
+  });
+
+  it("defaults the terraformState container to tfstate", () => {
+    expect(loadSettings(examplePath).terraformState.container).toBe("tfstate");
+  });
+
+  it("defaults operatorPrincipalIds to an empty list", () => {
+    expect(
+      load((s) => {
+        delete s.operatorPrincipalIds;
+      }).operatorPrincipalIds,
+    ).toEqual([]);
+  });
+
+  it("accepts operatorPrincipalIds as a list of object ids", () => {
+    const ids = [
+      "00000000-0000-0000-0000-0000000000a1",
+      "00000000-0000-0000-0000-0000000000a2",
+    ];
+    expect(
+      load((s) => {
+        s.operatorPrincipalIds = ids;
+      }).operatorPrincipalIds,
+    ).toEqual(ids);
+  });
+
+  it("rejects an operatorPrincipalIds entry that is not a uuid", () => {
+    expect(() =>
+      load((s) => {
+        s.operatorPrincipalIds = ["alice@example.com"];
+      }),
+    ).toThrow(/operatorPrincipalIds/);
+  });
+
+  it("rejects an operator who is also the deployer or listed twice, ignoring case", () => {
+    const a = "00000000-0000-0000-0000-0000000000a1";
+    expect(() =>
+      load((s) => {
+        s.deployerPrincipalId = a;
+        s.operatorPrincipalIds = [a.toUpperCase()];
+      }),
+    ).toThrow(/operatorPrincipalIds.*listed twice/s);
+    expect(() =>
+      load((s) => {
+        s.operatorPrincipalIds = [a, a];
+      }),
+    ).toThrow(/listed twice/);
+  });
+
+  it("accepts secretEnv values that are valid Key Vault and Container Apps secret names", () => {
+    const s = load((s) => {
+      s.secretEnv = {
+        worker: { GOOGLE_CLIENT_SECRET: "google-client-secret" },
+      };
+    });
+    expect(s.secretEnv.worker).toEqual({
+      GOOGLE_CLIENT_SECRET: "google-client-secret",
+    });
+  });
+
+  it.each([
+    "Google-Secret",
+    "google_secret",
+    "-google",
+    "google-",
+    "google.secret",
+    "",
+    "a".repeat(128),
+  ])("rejects the secretEnv secret name %j", (bad) => {
+    expect(() =>
+      load((s) => {
+        s.secretEnv = { shared: { SOME_SECRET: bad } };
+      }),
+    ).toThrow(/secretEnv/);
+  });
+});
