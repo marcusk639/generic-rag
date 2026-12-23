@@ -229,3 +229,31 @@ describe("GraphClient.postAction", () => {
     ).rejects.toBeInstanceOf(ConnectorAuthError);
   });
 });
+
+describe("GraphClient.getJson options", () => {
+  it("sends extra headers without letting them replace Authorization or Accept", async () => {
+    const { graph, fetchImpl } = client(Response.json({ ok: true }));
+    await graph.getJson("/x", {
+      headers: {
+        Prefer: "a",
+        Authorization: "Bearer stolen",
+        Accept: "text/html",
+      },
+    });
+    const headers = fetchImpl.mock.calls[0]?.[1]?.headers as Record<
+      string,
+      string
+    >;
+    expect(headers.Prefer).toBe("a");
+    expect(headers.Authorization).toBe("Bearer tok");
+    expect(headers.Accept).toBe("application/json");
+  });
+
+  it("applies timeoutMs as an abort signal on each attempt, and none without it", async () => {
+    const { graph, fetchImpl } = client(Response.json({}), Response.json({}));
+    await graph.getJson("/x", { timeoutMs: 30_000 });
+    await graph.getJson("/x");
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(fetchImpl.mock.calls[1]?.[1]?.signal).toBeUndefined();
+  });
+});

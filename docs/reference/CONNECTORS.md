@@ -94,14 +94,15 @@ The least-privilege alternative is to grant `Sites.Selected` **instead of both**
 
 `SharePointConfigSchema` is in `packages/connectors/src/sharepoint/config.ts`:
 
-| Field           | Required | Default                        | Meaning                                                                                                        |
-| --------------- | -------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `siteId`        | yes      | none                           | Composite Graph site id `"<hostname>,<site-guid>,<web-guid>"`. All three parts are required                    |
-| `driveId`       | no       | none                           | Limits the sync to one document library. **If you leave it out, every library on the site is enumerated**      |
-| `folderPath`    | no       | none                           | A subfolder, **relative to the drive root**. Ignored unless `driveId` is also set                              |
-| `excludePaths`  | no       | `[]`                           | Case-insensitive path fragments that are never downloaded or indexed                                           |
-| `maxFileBytes`  | no       | 50 MB                          | Files larger than this are skipped and counted in `skippedOversize`                                            |
-| `labelTenantId` | no       | `MS_TENANT_ID` if it is a GUID | The Entra tenant (GUID) whose file sensitivity labels are trusted. Used only when the source reads file labels |
+| Field                | Required | Default                        | Meaning                                                                                                                                                           |
+| -------------------- | -------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `siteId`             | yes      | none                           | Composite Graph site id `"<hostname>,<site-guid>,<web-guid>"`. All three parts are required                                                                       |
+| `driveId`            | no       | none                           | Limits the sync to one document library. **If you leave it out, every library on the site is enumerated**                                                         |
+| `folderPath`         | no       | none                           | A subfolder, **relative to the drive root**. Ignored unless `driveId` is also set                                                                                 |
+| `excludePaths`       | no       | `[]`                           | Case-insensitive path fragments that are never downloaded or indexed                                                                                              |
+| `maxFileBytes`       | no       | 50 MB                          | Files larger than this are skipped and counted in `skippedOversize`                                                                                               |
+| `labelTenantId`      | no       | `MS_TENANT_ID` if it is a GUID | The Entra tenant (GUID) whose file sensitivity labels are trusted. Used only when the source reads file labels                                                    |
+| `enforcePermissions` | no       | `false`                        | Per-document permission trimming (D-39). Written only by `setSourcePermissionEnforcement`; do not edit it by hand. See [Item permissions](#item-permissions-d-39) |
 
 ```json
 {
@@ -137,6 +138,14 @@ When the source's `labelSource` is `file` or `file-required` (set with `PUT /adm
 - **Encryption.** `423 Locked` (`fileDoubleKeyEncrypted`, `fileDecryptionNotSupported`, `fileDecryptionDeferred`, `unknownFutureValue`) refuses the file as protected without downloading it; the code is recorded on the `ingest_log` row (`[file label: <code>]`; only such tokens are recorded, never response text). A label assignment carries **no** protection flag, so a protected file SharePoint CAN open is not detected by this call. Block it by leaving labels that apply encryption out of the policy's allow-list; encrypted content that does reach the parser fails to parse and is quarantined. (`GET /security/dataSecurityAndGovernance/sensitivityLabels` documents a `hasProtection` property, but its presence in responses is unverified and it is not used.)
 - **Side effect.** When SharePoint's stored label metadata for a file is stale, this call extracts the label from the content and **updates the item's stored label metadata**. A sync of a `file`/`file-required` source can therefore modify SharePoint item metadata, although the connector otherwise only reads.
 - **No label.** An empty `labels` array means the file carries none: `file` falls back to the source's declared label, `file-required` refuses it.
+
+### Item permissions (D-39)
+
+When the source's `enforcePermissions` is true, the connector reads each item's access list with Microsoft Graph v1.0 `GET /drives/{drive-id}/items/{item-id}/permissions` (`packages/connectors/src/sharepoint/permissions.ts`) and hands it to the pipeline as `SourceDocument.acl`. `readAcl(externalId)` reads the same list without downloading the content, for the scheduled refresh. **The mapping is provisional:** the live-tenant spike (Task B0, [spike doc](../architecture/spikes/2026-12-sharepoint-acl.md)) has not run, so it follows D-39's assumptions and may change once it does.
+
+- **Mapping.** `grantedToV2.user` becomes `user:<oid>` and `grantedToV2.group` becomes `group:<oid>`. Sharing links with scope `anonymous` or `organization` are ignored (they never widen access), `existingAccess` links grant nothing new, and `users` links map their `grantedToIdentitiesV2`. Application grants and grants whose `expirationDateTime` has passed are skipped. Roles are not distinguished.
+- **Site groups.** A `siteGroup` grant is expanded through SharePoint REST (`/_api/web/sitegroups/getbyid({id})/users`, `site-groups.ts`) with an app-only token for `https://{siteHost}/.default`. Members map by login-name claim: users through their `AadObjectId` (never a UPN), Entra and security groups to `group:`, this tenant's "Everyone except external users" to `tenant:<tid>`. Group owners (`_o`), "Everyone", apps and the system account are ignored. Results are cached per sync job; failures are not cached. SharePoint app-only REST is expected to need `MS_AUTH=certificate` (B0 Q2).
+- **Fail closed.** Any HTTP error (403 included), throttling past the retries, a timeout (30 s per attempt), a malformed body, an unmappable grant or member, an unresolvable site group, or an `MS_TENANT_ID` that is not a GUID makes the reading `unreadable`: the document is stored with zero entries, visible to no scoped caller, and logged as `sharepoint.acl_unreadable` (ids and a reason code only). The file is still ingested, so a later refresh can reveal it without a re-download. An enforcing source whose `MS_TENANT_ID` is not a GUID fails at construction.
 
 ### Sync behaviour
 

@@ -1,5 +1,6 @@
 import type { Logger } from "pino";
 import {
+  type AclReading,
   type Connector,
   type ConnectorListOptions,
   type ConnectorListResult,
@@ -17,6 +18,16 @@ import {
 } from "./client.js";
 import { SharePointConfigSchema, type SharePointConfig } from "./config.js";
 import { labelTenantIdFrom, readFileLabel } from "./file-label.js";
+import { createTokenProvider } from "../microsoft/token-provider.js";
+import { readItemAcl } from "./permissions.js";
+import {
+  createSiteGroupExpander,
+  type SiteGroupExpander,
+} from "./site-groups.js";
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Timeout for the one site lookup that site-group expansion needs. */
+const SITE_LOOKUP_TIMEOUT_MS = 30_000;
 
 /** Connector options the source row decides, not the connector config. */
 export interface SharePointConnectorOptions {
@@ -25,6 +36,14 @@ export interface SharePointConnectorOptions {
    * Set when the source's label_source is `file` or `file-required`.
    */
   readFileLabels?: boolean;
+  /**
+   * Read each item's permissions into `SourceDocument.acl` (D-39). The
+   * factory sets it from the source's `enforcePermissions`; when omitted the
+   * connector config's `enforcePermissions` decides.
+   */
+  readPermissions?: boolean;
+  /** Test seam; production expands through SharePoint REST. */
+  siteGroups?: SiteGroupExpander;
 }
 
 interface DriveItem {
@@ -122,6 +141,12 @@ export class SharePointConnector implements Connector {
   private readonly logger: Logger;
   private readonly readFileLabels: boolean;
   private readonly labelTenantId: string | null;
+  private readonly readPermissions: boolean;
+  private readonly tenantId: string;
+  private readonly credentials: GraphCredentials;
+  private siteGroupsImpl: SiteGroupExpander | undefined;
+  /** The site's webUrl, read once; a failed read is retried, never cached. */
+  private siteWebUrlRead: Promise<string | null> | undefined;
 
   constructor(
     rawConfig: unknown,
@@ -146,6 +171,68 @@ export class SharePointConnector implements Connector {
       this.config.labelTenantId,
       credentials.tenantId,
     );
+    this.credentials = credentials;
+    this.tenantId = credentials.tenantId;
+    this.siteGroupsImpl = options.siteGroups;
+    this.readPermissions =
+      options.readPermissions ?? this.config.enforcePermissions;
+    // A tenant: principal and the everyone-except-external match need the
+    // tenant's GUID; a half-configured enforcing source fails here, not as
+    // a library of silently hidden documents.
+    if (this.readPermissions && !GUID.test(this.tenantId)) {
+      throw new ValidationError(
+        "sharepoint enforcePermissions requires MS_TENANT_ID to be the tenant GUID",
+      );
+    }
+  }
+
+  /**
+   * Read one item's access list (D-39) without downloading its content: the
+   * scheduled ACL refresh calls this. Every failure is `unreadable`.
+   */
+  async readAcl(externalId: string): Promise<AclReading> {
+    const sep = externalId.indexOf(":");
+    if (sep <= 0 || sep === externalId.length - 1) {
+      return { kind: "unreadable", reason: "invalidExternalId" };
+    }
+    return this.readItemAcl(
+      externalId.slice(0, sep),
+      externalId.slice(sep + 1),
+    );
+  }
+
+  private readItemAcl(driveId: string, itemId: string): Promise<AclReading> {
+    return readItemAcl(this.graph, this.siteGroups(), driveId, itemId, {
+      tenantId: this.tenantId,
+      siteWebUrl: () => this.siteWebUrl(),
+      log: this.logger,
+    });
+  }
+
+  /** Built on first use, so a source that never reads ACLs builds no MSAL app. */
+  private siteGroups(): SiteGroupExpander {
+    this.siteGroupsImpl ??= createSiteGroupExpander(
+      createTokenProvider(this.credentials),
+      { tenantId: this.tenantId, log: this.logger },
+    );
+    return this.siteGroupsImpl;
+  }
+
+  private siteWebUrl(): Promise<string | null> {
+    this.siteWebUrlRead ??= this.graph
+      .getJson<{ webUrl?: unknown }>(
+        `/sites/${encodeURIComponent(this.config.siteId)}?$select=webUrl`,
+        { timeoutMs: SITE_LOOKUP_TIMEOUT_MS },
+      )
+      .then(
+        (site) => (typeof site.webUrl === "string" ? site.webUrl : null),
+        () => null,
+      )
+      .then((url) => {
+        if (url === null) this.siteWebUrlRead = undefined;
+        return url;
+      });
+    return this.siteWebUrlRead;
   }
 
   /** Cheap-ish auth probe: fetch the configured site. */
@@ -420,6 +507,11 @@ export class SharePointConnector implements Connector {
         "sharepoint file label could not be used; the gate will refuse this file",
       );
     }
+    // The access list is read separately from the content: an unreadable one
+    // still ingests the file, hidden (zero entries) until a refresh reads it.
+    const acl = this.readPermissions
+      ? await this.readItemAcl(driveId, item.id)
+      : undefined;
     const skipContent =
       fileLabel?.status === "unreadable" || fileLabel?.status === "protected";
     const { bytes, contentType } = skipContent
@@ -454,6 +546,7 @@ export class SharePointConnector implements Connector {
         },
       },
       ...(fileLabel ? { fileLabel } : {}),
+      ...(acl ? { acl } : {}),
     };
   }
 }

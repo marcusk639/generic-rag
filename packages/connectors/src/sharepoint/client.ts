@@ -19,8 +19,16 @@ export type { GraphCredentials };
  * interface (which `GraphClient` implements) so the connector can be unit
  * tested with a fake Graph reader instead of hitting live Microsoft Graph.
  */
+/** Per-call options for `GraphReader.getJson`. */
+export interface GraphGetOptions {
+  /** Extra request headers; they never replace Authorization or Accept. */
+  headers?: Record<string, string>;
+  /** Abort each attempt after this many ms (a timeout throws `TimeoutError`). */
+  timeoutMs?: number;
+}
+
 export interface GraphReader {
-  getJson<T>(urlOrPath: string): Promise<T>;
+  getJson<T>(urlOrPath: string, opts?: GraphGetOptions): Promise<T>;
   getBytes(urlOrPath: string): Promise<{ bytes: Buffer; contentType: string }>;
   /**
    * POST an OData action with no body (e.g. `extractSensitivityLabels`).
@@ -84,7 +92,7 @@ export class GraphClient implements GraphReader {
    * Pass an absolute URL (https://graph.microsoft.com/...) for things like
    * `@odata.nextLink` and `@odata.deltaLink` — those must be honored verbatim.
    */
-  async getJson<T>(urlOrPath: string): Promise<T> {
+  async getJson<T>(urlOrPath: string, opts: GraphGetOptions = {}): Promise<T> {
     const url = this.toAbsolute(urlOrPath);
     let res: Response;
     try {
@@ -93,9 +101,13 @@ export class GraphClient implements GraphReader {
       res = await this.retry.send(async () =>
         this.fetchImpl(url, {
           headers: {
+            ...opts.headers,
             Authorization: `Bearer ${await this.getToken()}`,
             Accept: "application/json",
           },
+          ...(opts.timeoutMs !== undefined
+            ? { signal: AbortSignal.timeout(opts.timeoutMs) }
+            : {}),
         }),
       );
     } catch (err) {

@@ -42,6 +42,14 @@ export const SharePointConfigSchema = z.object({
    * every labelled file is refused.
    */
   labelTenantId: z.string().uuid().optional(),
+  /**
+   * Per-document permission trimming (D-39): read each item's SharePoint
+   * permissions into its access list. Written ONLY by
+   * setSourcePermissionEnforcement (@rag/db), which flips the source's
+   * documents into document mode in the same transaction; never set it by
+   * editing the config directly.
+   */
+  enforcePermissions: z.boolean().default(false),
 });
 
 export type SharePointConfig = z.infer<typeof SharePointConfigSchema>;

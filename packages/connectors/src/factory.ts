@@ -69,6 +69,8 @@ export function createConnector(
         readFileLabels:
           source.labelSource === "file" ||
           source.labelSource === "file-required",
+        // D-39: written only by setSourcePermissionEnforcement (@rag/db).
+        readPermissions: source.config.enforcePermissions === true,
       });
     }
     case "outlook": {
