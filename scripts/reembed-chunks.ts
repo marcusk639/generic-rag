@@ -24,7 +24,7 @@ import { EgressPolicy, loadConfig } from "@rag/core";
 import type { Config } from "@rag/core";
 import { createEmbeddingProvider } from "@rag/rag";
 import type { EmbeddingProvider } from "@rag/core";
-import { createDb, pgSslOption } from "@rag/db";
+import { createDb, databaseAuthFor, pgSslOption } from "@rag/db";
 
 export function buildReembedEmbedder(
   config: Config,
@@ -43,6 +43,11 @@ async function main(): Promise<void> {
   const embedder = buildReembedEmbedder(config);
   const { pool, close } = createDb(config.databaseUrl, {
     ssl: pgSslOption(config.databaseSsl),
+    auth: databaseAuthFor(
+      config.databaseAuth,
+      config.cloud.azure,
+      config.azureClientId,
+    ),
   });
 
   try {

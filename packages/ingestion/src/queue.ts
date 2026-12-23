@@ -1,5 +1,10 @@
 import { PgBoss, type SendOptions } from "pg-boss";
-import type { pgSslOption } from "@rag/db";
+import {
+  resolvePgConnection,
+  type DatabaseAuth,
+  type pgSslOption,
+  type TokenSource,
+} from "@rag/db";
 import { SyncAlreadyRunningError } from "./errors.js";
 
 /** How long completed jobs stay in the job table (observability window). */
@@ -79,6 +84,10 @@ export interface QueueOptions {
    * `databaseUrl` overrides it (node-postgres precedence).
    */
   ssl?: ReturnType<typeof pgSslOption>;
+  /** DATABASE_AUTH; default password. */
+  auth?: DatabaseAuth;
+  /** Test seam: the Entra token source. */
+  tokenSource?: TokenSource;
   /**
    * Cron schedule (5-field crontab syntax) for the recurring docs-gap-digest
    * job. Required (not optional/defaulted here) so a schedule can never be
@@ -99,10 +108,18 @@ export interface QueueOptions {
 }
 
 export async function createQueue(opts: QueueOptions): Promise<PgBoss> {
+  // Discrete fields, never connectionString: pg drops a password function
+  // (the Entra token) when both are given.
   const boss = new PgBoss({
-    connectionString: opts.databaseUrl,
-    schema: opts.schema ?? "pgboss_v12",
     ...(opts.ssl !== undefined ? { ssl: opts.ssl } : {}),
+    ...resolvePgConnection(
+      opts.databaseUrl,
+      opts.auth ?? { kind: "password" },
+      {
+        ...(opts.tokenSource ? { tokenSource: opts.tokenSource } : {}),
+      },
+    ),
+    schema: opts.schema ?? "pgboss_v12",
   });
 
   boss.on("error", (err: Error) => {

@@ -1,5 +1,6 @@
 export * from "./schema.js";
 export * from "./client.js";
+export * from "./connection.js";
 export * from "./queries.js";
 export * from "./access-scope.js";
 export * from "./access-groups.js";

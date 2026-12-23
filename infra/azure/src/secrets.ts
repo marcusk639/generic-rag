@@ -45,6 +45,19 @@ export function databaseUrl(
   return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${fqdn}:5432/rag`;
 }
 
+/** With postgres.auth entra, the edge apps' URL (their own Entra role). */
+export const DATABASE_URL_EDGE_SECRET = "database-url-edge";
+
+/** The managed identity's name, which is also its Postgres Entra role. */
+export function identityName(s: DeploySettings, key: "core" | "edge"): string {
+  return `id-rag-${s.name}-${key}`;
+}
+
+/** `postgresql://<Entra role>@<fqdn>:5432/rag`: no password, the token is it. */
+export function entraDatabaseUrl(role: string, fqdn: string): string {
+  return `postgresql://${encodeURIComponent(role)}@${fqdn}:5432/rag`;
+}
+
 /** Secrets a person must set before the apps roll out, deduped in catalogue order. */
 export function requiredOperatorSecrets(s: DeploySettings): string[] {
   const names = ["auth-entra-client-secret"];

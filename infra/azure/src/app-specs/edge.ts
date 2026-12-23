@@ -1,5 +1,6 @@
 import type { AppSpec, EnvVar } from "../app-spec.js";
 import type { InfraOutputs } from "../infra-outputs.js";
+import { DATABASE_URL_EDGE_SECRET } from "../secrets.js";
 import type { DeploySettings } from "../settings.js";
 import {
   SCANNER_APP,
@@ -17,12 +18,16 @@ function clientEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const apiUrl = s.apiExternal
     ? `https://rag-api.${o.containerAppsDefaultDomain}`
     : "http://rag-api";
+  const entra = s.postgres.auth === "entra";
   return [
     plain("NODE_ENV", "production"),
     ...cloudEnv(s),
     plain("RAG_API_URL", apiUrl),
-    secret("DATABASE_URL", "database-url"),
+    // The edge identity, for the Postgres token and managed-identity Graph.
+    plain("AZURE_CLIENT_ID", o.edgeIdentityClientId),
+    secret("DATABASE_URL", entra ? DATABASE_URL_EDGE_SECRET : "database-url"),
     plain("DATABASE_SSL", "require"),
+    ...(entra ? [plain("DATABASE_AUTH", "entra")] : []),
   ];
 }
 

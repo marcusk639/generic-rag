@@ -9,6 +9,9 @@ export interface InfraOutputs {
   coreIdentityClientId: string;
   edgeIdentityId: string;
   edgeIdentityClientId: string;
+  /** Entra object ids: the Postgres Entra admin (core) and the edge role. */
+  coreIdentityPrincipalId: string;
+  edgeIdentityPrincipalId: string;
   containerAppsEnvironmentId: string;
   containerAppsDefaultDomain: string;
   appInsightsConnectionString: string; // "" when disabled
@@ -62,6 +65,8 @@ const OutputsSchema = z.object({
   coreIdentityClientId: nonEmpty,
   edgeIdentityId: nonEmpty,
   edgeIdentityClientId: nonEmpty,
+  coreIdentityPrincipalId: nonEmpty,
+  edgeIdentityPrincipalId: nonEmpty,
   containerAppsEnvironmentId: nonEmpty,
   containerAppsDefaultDomain: nonEmpty,
   appInsightsConnectionString: str,

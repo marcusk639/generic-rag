@@ -57,6 +57,8 @@ export function buildInfraVars(
     postgres_storage_mb: s.postgres.storageGb * 1024,
     postgres_high_availability: s.postgres.highAvailability,
     postgres_geo_redundant_backup: s.postgres.geoRedundantBackup,
+    postgres_entra_auth: s.postgres.auth === "entra",
+    postgres_password_auth: s.postgres.passwordAuth,
     postgres_admin_password_version: passwordVersion,
   };
 }

@@ -432,6 +432,9 @@ export function loadConfig(
           ? "test"
           : "development",
     databaseSsl: env.DATABASE_SSL || undefined,
+    azureClientId: env.AZURE_CLIENT_ID || undefined,
+    databaseAuth: (env.DATABASE_AUTH || undefined) as
+      "password" | "entra" | undefined,
     embedding: {
       provider,
       // Provider-aware, and `||` not `??`.

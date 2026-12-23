@@ -121,6 +121,14 @@ export const DeploySettingsSchema = z
       storageGb: z.number().int().min(32),
       highAvailability: z.boolean(),
       geoRedundantBackup: z.boolean(),
+      /**
+       * `entra` (D-41): the apps connect as their identity's Entra role with a
+       * token, and `database-url` carries no password. `core` is the server's
+       * Entra administrator; the migrate job creates the `edge` role.
+       */
+      auth: z.enum(["password", "entra"]).default("password"),
+      /** Keep password login on (the first entra apply); set false after cutover. */
+      passwordAuth: z.boolean().default(true),
     }),
     apiExternal: z.boolean().default(false),
     mcpExternal: z.boolean().default(true),

@@ -15,7 +15,9 @@ resource "azurerm_postgresql_flexible_server" "this" {
   administrator_password_wo_version = var.postgres_admin_password_version
 
   authentication {
-    password_auth_enabled = true
+    active_directory_auth_enabled = var.postgres_entra_auth
+    password_auth_enabled         = var.postgres_password_auth
+    tenant_id                     = var.postgres_entra_auth ? data.azurerm_client_config.current.tenant_id : null
   }
 
   dynamic "high_availability" {
@@ -30,6 +32,18 @@ resource "azurerm_postgresql_flexible_server" "this" {
   lifecycle {
     ignore_changes = [zone, high_availability[0].standby_availability_zone, public_network_access_enabled, tags]
   }
+}
+
+# The core identity (api, mcp, worker, migrate) administers Entra roles; the
+# migrate job creates the edge identity's login role (DATABASE_ENTRA_ROLES).
+resource "azurerm_postgresql_flexible_server_active_directory_administrator" "core" {
+  count               = var.postgres_entra_auth ? 1 : 0
+  server_name         = azurerm_postgresql_flexible_server.this.name
+  resource_group_name = local.rg_name
+  tenant_id           = data.azurerm_client_config.current.tenant_id
+  object_id           = azurerm_user_assigned_identity.this["core"].principal_id
+  principal_name      = azurerm_user_assigned_identity.this["core"].name
+  principal_type      = "ServicePrincipal"
 }
 
 module "postgres_endpoint" {

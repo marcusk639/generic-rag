@@ -280,7 +280,16 @@ Open only what you need and close it afterwards. Find names with `az keyvault li
   line. The portal's secret blade needs a lease for the browser's IP too.
 - **Push an image by hand.** `open acr`, `az acr login --name <acr>`, `docker push <acr>.azurecr.io/<image>:<sha>`,
   `close acr`. The images must be `linux/amd64`.
-- **`psql`.** `open keyvault postgres` (the password is in Key Vault). `open postgres` prints the command:
+- **`psql`.** `open postgres` prints the command. With `postgres.auth: "entra"`, sign in as a member of the server's
+  Entra administrators (or as a role the migrate job created) and use a token as the password:
+
+  ```bash
+  export PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
+  psql "host=<fqdn> port=5432 dbname=rag user=<your Entra principal name> sslmode=verify-full"
+  ```
+
+  The token lasts about an hour; fetch a new one for a long `pg_dump`. While password login is still on
+  (`postgres.passwordAuth: true`), the `ragadmin` password is in Key Vault (`open keyvault postgres`):
 
   ```bash
   psql "host=<fqdn> port=5432 dbname=rag user=ragadmin sslmode=verify-full"
@@ -603,7 +612,6 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 - **Azure AI Content Safety as the Layer 1.5 scan.** It is a hosted API, which `content-safety.ts` refuses by design.
 - **Service Bus.** D-07 keeps pg-boss.
 - **Cohere Rerank on Foundry.** D-29 keeps the reranker off, and strict refuses hosted rerankers.
-- **Entra authentication to Postgres.** It touches seven connection sites, including libpq tools.
 - **Front Door, WAF, custom domains and IP restrictions on external apps.** The owner kept Container Apps public
   ingress for web, the bot and MCP.
 - **Self-hosted VNet runners, a VPN or Bastion.** See section 5.
@@ -612,8 +620,12 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 
 Follow-up for the operator before go-live:
 
-- **A non-admin Postgres role.** Every app connects as `ragadmin`, a member of `azure_pg_admin` (not a superuser).
-  Creating least-privilege roles per app is an explicit go-live decision.
+- **Switch Postgres to Entra auth** ([D-41](../architecture/DECISIONS.md)). Set `postgres.auth: "entra"` and run
+  `--phase infra` then `--phase apps`: the core identity becomes the server's Entra administrator, the migrate job
+  creates the edge identity's role (member of `rag_app`, DML on `public` only), and `database-url` /
+  `database-url-edge` carry no password. Once every app is healthy, set `postgres.passwordAuth: false` and run
+  `--phase infra` again to turn password login off. The core apps still connect as the Entra administrator, so a
+  least-privilege role for api, mcp and worker remains a go-live decision.
 
 A first sandbox deploy ran on 2026-12-18 (eastus2, `complianceMode: "none"`, scanner, Teams bot and Graph off) and was
 then deleted. It confirmed:

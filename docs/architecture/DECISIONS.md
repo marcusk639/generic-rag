@@ -80,6 +80,7 @@ measured.
 | [D-36](#d-36-approaches-deliberately-not-adopted)                                                             | Approaches deliberately not adopted                                                       | various    | not adopted                             |
 | [D-38](#d-38-azure-reference-deployment-container-apps-flexible-server-terraform-private-endpoints)           | Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints | 2026-12-18 | active                                  |
 | [D-40](#d-40-cloud-profile-one-endpoint-table-for-azure-public-azure-government-and-the-microsoft-365-clouds) | Cloud profile: one endpoint table for Azure public, Azure Government and Microsoft 365    | 2026-12-23 | active                                  |
+| [D-41](#d-41-entra-token-authentication-to-postgresql)                                                        | Entra token authentication to PostgreSQL                                                  | 2026-12-23 | active                                  |
 
 ## Platform
 
@@ -550,6 +551,27 @@ Rejected alternatives for D-07:
 - **Consequences:** the sensitivity-label gate checks every label a document carries, so a change that admits on
   one path admits everywhere (root `AGENTS.md`, "Effort calibration"; D-37).
 - **Status:** active. **Source:** [`../compliance/CONTENT-SAFETY-DESIGN.md`](../compliance/CONTENT-SAFETY-DESIGN.md).
+
+### D-41: Entra token authentication to PostgreSQL
+
+- **Date:** 2026-12-23.
+- **Decision:** `DATABASE_AUTH=entra` makes every service connect with a Microsoft Entra token from its managed
+  identity, for the Azure cloud's Postgres scope, fetched for every new connection. Every pool (app, read-only,
+  migrate, pg-boss, web, bot, CLIs) is built from discrete fields by `resolvePgConnection`, never from a
+  `connectionString`. On Azure (`postgres.auth: "entra"`) the `core` identity is the server's Entra administrator;
+  the migrate job creates the `edge` identity's login role with `pgaadauth_create_principal_with_oid` and makes it a
+  member of `rag_app` (DML on schema `public`). `database-url` and `database-url-edge` carry no password, and
+  password login is turned off after cutover.
+- **Why:** workload identities instead of shared secrets; a Postgres password in Key Vault is a long-lived secret
+  every app can read. pg 8.23.1 silently drops a `password` function whenever `connectionString` is also passed
+  (pinned in `packages/db/src/connection.test.ts`), so discrete fields are the only way to send a token.
+- **Rejected:** a token baked into `DATABASE_URL` at deploy (it expires within the hour); a pgbouncer in front
+  (another component to run); one shared role for core and edge (the bot and web need no DDL).
+- **Consequences:** this reverses the "Entra authentication to Postgres" exclusion in the runbook. The core apps
+  still connect as the Entra administrator; a least-privilege role for them is a later step. libpq tools use
+  `PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms ...)`.
+- **Status:** active. **Source:** `packages/db/src/connection.ts`, `packages/db/src/entra-roles.ts`;
+  [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
 
 ### D-40: Cloud profile: one endpoint table for Azure public, Azure Government and the Microsoft 365 clouds
 

@@ -44,6 +44,8 @@ const exampleOutputsBase: InfraOutputs = {
   coreIdentityClientId: "00000000-0000-0000-0000-00000000000c",
   edgeIdentityId: `${RG}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-rag-example-edge`,
   edgeIdentityClientId: "00000000-0000-0000-0000-00000000000e",
+  coreIdentityPrincipalId: "00000000-0000-0000-0000-0000000000c1",
+  edgeIdentityPrincipalId: "00000000-0000-0000-0000-0000000000e1",
   containerAppsEnvironmentId: `${RG}/providers/Microsoft.App/managedEnvironments/cae-rag-example`,
   containerAppsDefaultDomain: "example.eastus2.azurecontainerapps.io",
   appInsightsConnectionString:

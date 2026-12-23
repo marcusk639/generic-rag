@@ -73,6 +73,30 @@ describe("cloud profile env", () => {
   });
 });
 
+describe("Entra auth to Postgres (postgres.auth entra)", () => {
+  it("api, mcp, worker and migrate send DATABASE_AUTH=entra", () => {
+    const list = specs({ postgres: { auth: "entra" } });
+    for (const name of ["rag-api", "rag-mcp", "rag-worker", "rag-migrate"]) {
+      expect(envOf(get(list, name)).DATABASE_AUTH, name).toBe("entra");
+    }
+    expect(envOf(get(specs(), "rag-api")).DATABASE_AUTH).toBeUndefined();
+  });
+
+  it("migrate runs as the core identity and creates the edge identity's role", () => {
+    const env = envOf(
+      get(specs({ postgres: { auth: "entra" } }), "rag-migrate"),
+    );
+    expect(env.AZURE_CLIENT_ID).toBe(exampleOutputs().coreIdentityClientId);
+    expect(JSON.parse(env.DATABASE_ENTRA_ROLES ?? "[]")).toEqual([
+      {
+        name: "id-rag-example-edge",
+        objectId: exampleOutputs().edgeIdentityPrincipalId,
+        type: "service",
+      },
+    ]);
+  });
+});
+
 describe("Graph credentials on the worker (the core app that runs connectors)", () => {
   it("managed-identity uses the core identity and emits no client secret", () => {
     const worker = get(

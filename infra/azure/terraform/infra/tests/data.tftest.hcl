@@ -300,3 +300,67 @@ run "the_core_identity_gets_openai_user_blob_data_contributor_and_blob_delegator
     error_message = "role definition ids must be subscription-qualified"
   }
 }
+
+run "postgres_password_only_by_default" {
+
+  command = plan
+
+
+
+  assert {
+
+    condition = azurerm_postgresql_flexible_server.this.authentication[0].active_directory_auth_enabled == false
+
+    error_message = "Entra auth must stay off unless postgres_entra_auth is set"
+
+  }
+
+
+
+  assert {
+
+    condition = length(azurerm_postgresql_flexible_server_active_directory_administrator.core) == 0
+
+    error_message = "no Entra administrator without Entra auth"
+
+  }
+
+}
+
+
+
+run "postgres_entra_auth_makes_the_core_identity_the_entra_admin" {
+
+  command = plan
+
+
+
+  variables {
+
+    postgres_entra_auth = true
+
+    postgres_password_auth = false
+
+  }
+
+
+
+  assert {
+
+    condition = azurerm_postgresql_flexible_server.this.authentication[0].active_directory_auth_enabled && !azurerm_postgresql_flexible_server.this.authentication[0].password_auth_enabled
+
+    error_message = "Entra auth on and password auth off after cutover"
+
+  }
+
+
+
+  assert {
+
+    condition = azurerm_postgresql_flexible_server_active_directory_administrator.core[0].principal_name == "id-rag-test-core" && azurerm_postgresql_flexible_server_active_directory_administrator.core[0].principal_type == "ServicePrincipal"
+
+    error_message = "the core identity must be the Entra administrator"
+
+  }
+
+}

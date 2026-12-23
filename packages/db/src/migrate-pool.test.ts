@@ -23,6 +23,14 @@ vi.mock("pg", () => {
 const { applyMigrations, main } = await import("./migrate.js");
 
 const URL = "postgres://u:p@localhost:5432/db";
+/** The discrete fields resolvePgConnection derives from URL. */
+const FIELDS = {
+  host: "localhost",
+  port: 5432,
+  user: "u",
+  password: "p",
+  database: "db",
+};
 
 describe("applyMigrations pool options", () => {
   beforeEach(() => {
@@ -36,7 +44,7 @@ describe("applyMigrations pool options", () => {
       applyMigrations(URL, { ssl: { rejectUnauthorized: false } }),
     ).rejects.toThrow(/no database/);
     expect(pools.opts).toEqual([
-      { connectionString: URL, max: 2, ssl: { rejectUnauthorized: false } },
+      { ...FIELDS, max: 2, ssl: { rejectUnauthorized: false } },
     ]);
   });
 
@@ -47,7 +55,7 @@ describe("applyMigrations pool options", () => {
       main({ DATABASE_URL: URL, DATABASE_SSL: "no-verify" }),
     ).rejects.toThrow(/no database/);
     expect(pools.opts).toEqual([
-      { connectionString: URL, max: 2, ssl: { rejectUnauthorized: false } },
+      { ...FIELDS, max: 2, ssl: { rejectUnauthorized: false } },
     ]);
   });
 
@@ -60,6 +68,30 @@ describe("applyMigrations pool options", () => {
 
   it("keeps the one-argument call working with no ssl key (e2e callers)", async () => {
     await expect(applyMigrations(URL)).rejects.toThrow(/no database/);
-    expect(pools.opts).toEqual([{ connectionString: URL, max: 2 }]);
+    expect(pools.opts).toEqual([{ ...FIELDS, max: 2 }]);
+    expect(pools.opts[0]).not.toHaveProperty("connectionString");
+  });
+
+  it("main with DATABASE_AUTH=entra connects with a token password and no URL password", async () => {
+    await expect(
+      main({
+        DATABASE_URL: "postgres://id-rag-core@db.example:5432/rag",
+        DATABASE_AUTH: "entra",
+        AZURE_CLIENT_ID: "core-mi",
+      }),
+    ).rejects.toThrow(/no database/);
+    expect(pools.opts[0]).toMatchObject({ user: "id-rag-core", max: 2 });
+    expect(typeof pools.opts[0]?.password).toBe("function");
+  });
+
+  it("main rejects malformed DATABASE_ENTRA_ROLES before opening any pool", async () => {
+    await expect(
+      main({
+        DATABASE_URL: "postgres://id-rag-core@db.example:5432/rag",
+        DATABASE_AUTH: "entra",
+        DATABASE_ENTRA_ROLES: '[{"name":"x"}]',
+      }),
+    ).rejects.toThrow(/DATABASE_ENTRA_ROLES/);
+    expect(pools.opts).toEqual([]);
   });
 });

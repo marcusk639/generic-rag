@@ -2,6 +2,7 @@ import { withAccess, type AccessDeps } from "./access/jit.js";
 import { buildInfraSecretVars, buildInfraVars } from "./infra-vars.js";
 import { parseInfraOutputs, type InfraOutputs } from "./infra-outputs.js";
 import {
+  DATABASE_URL_EDGE_SECRET,
   DATABASE_URL_SECRET,
   GENERATED_SECRETS,
   POSTGRES_PASSWORD_SECRET,
@@ -9,7 +10,9 @@ import {
   SCOPE_SECRETS_SECRET,
   SCOPE_WEB_SECRET,
   databaseUrl,
+  entraDatabaseUrl,
   generateSecret,
+  identityName,
 } from "./secrets.js";
 import type { DeploySettings } from "./settings.js";
 import { backendConfigArgs, type Tf } from "./tf.js";
@@ -236,6 +239,7 @@ async function runInfraRoot(
  * never replaced.
  */
 async function seedSecrets(
+  s: DeploySettings,
   o: InfraOutputs,
   password: string,
   version: number,
@@ -280,10 +284,23 @@ async function seedSecrets(
   }
 
   const derived: [string, string][] = [
-    [
-      DATABASE_URL_SECRET,
-      databaseUrl(o.postgresAdminUser, password, o.postgresFqdn),
-    ],
+    ...(s.postgres.auth === "entra"
+      ? ([
+          [
+            DATABASE_URL_SECRET,
+            entraDatabaseUrl(identityName(s, "core"), o.postgresFqdn),
+          ],
+          [
+            DATABASE_URL_EDGE_SECRET,
+            entraDatabaseUrl(identityName(s, "edge"), o.postgresFqdn),
+          ],
+        ] as [string, string][])
+      : ([
+          [
+            DATABASE_URL_SECRET,
+            databaseUrl(o.postgresAdminUser, password, o.postgresFqdn),
+          ],
+        ] as [string, string][])),
     [
       SCOPE_SECRETS_SECRET,
       `${scope.get(SCOPE_WEB_SECRET) ?? ""},${scope.get(SCOPE_BOT_SECRET) ?? ""}`,
@@ -328,7 +345,7 @@ async function rollout(
       `Key Vault ${vault} was opened, but the infra outputs name ${outputs.keyVaultName}`,
     );
   }
-  const seed = () => seedSecrets(outputs, password, version, stored, deps);
+  const seed = () => seedSecrets(s, outputs, password, version, stored, deps);
   if (keyVaultOpen) await seed();
   else {
     await withAccess(["keyvault"], s, outputs, deps, seed, {

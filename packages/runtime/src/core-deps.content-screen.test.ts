@@ -14,6 +14,7 @@ const { createGeneratorMock } = vi.hoisted(() => ({
 vi.mock("@rag/db", () => ({
   createDb: () => ({ db: {}, close: async () => {} }),
   pgSslOption: () => undefined,
+  databaseAuthFor: () => ({ kind: "password" }),
 }));
 vi.mock("@rag/ingestion", () => ({
   createQueue: async () => ({ stop: async () => {} }),

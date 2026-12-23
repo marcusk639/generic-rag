@@ -65,6 +65,8 @@ describe("buildInfraVars", () => {
       postgres_storage_mb: 128 * 1024,
       postgres_high_availability: false,
       postgres_geo_redundant_backup: false,
+      postgres_entra_auth: false,
+      postgres_password_auth: true,
       postgres_admin_password_version: 1,
     });
   });

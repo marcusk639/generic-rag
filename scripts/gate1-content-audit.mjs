@@ -74,6 +74,9 @@ if (tracked) {
   process.exit(2);
 }
 
+// psql reads PGPASSWORD when the URL has none. Against an Entra-only server
+// (DATABASE_AUTH=entra, D-41), export a token first:
+//   PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
 const q = (sql) =>
   execFileSync("psql", [url, "-At", "-F", "", "-c", sql], {
     encoding: "utf8",

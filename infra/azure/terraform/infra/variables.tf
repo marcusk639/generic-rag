@@ -154,6 +154,23 @@ variable "postgres_admin_password_version" {
   default     = 1
 }
 
+variable "postgres_entra_auth" {
+  description = "Microsoft Entra authentication on the server (D-41), with the core identity as Entra administrator."
+  type        = bool
+  default     = false
+}
+
+variable "postgres_password_auth" {
+  description = "Password authentication. Stays on for the first Entra apply; turn it off after the apps cut over."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.postgres_password_auth || var.postgres_entra_auth
+    error_message = "turning password auth off needs postgres_entra_auth, or nothing can log in."
+  }
+}
+
 variable "postgres_admin_password" {
   description = "Postgres administrator password; write-only, never stored in state."
   type        = string

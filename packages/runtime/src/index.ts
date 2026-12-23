@@ -36,6 +36,7 @@ import {
   assertPgvectorSupportsIterativeScan,
   assertRequiredIndexes,
   createDb,
+  databaseAuthFor,
   createIndexExistenceRunner,
   createPgvectorVersionReader,
   getProtectedTermCatalogueVersion,
@@ -351,6 +352,12 @@ export async function buildCoreDeps(
 
   // One TLS option for every pool this graph opens (app pool and pg-boss).
   const ssl = pgSslOption(config.databaseSsl);
+  // And one auth (DATABASE_AUTH, D-41): with entra, every pool sends a token.
+  const auth = databaseAuthFor(
+    config.databaseAuth,
+    config.cloud.azure,
+    config.azureClientId,
+  );
 
   // First, before any queue or generator exists: a term list that cannot
   // load or a screening service that is down stops startup before anything
@@ -359,7 +366,7 @@ export async function buildCoreDeps(
   // every other provider is built before any pool exists.
   const fromDb = config.contentScreen?.provider === "protected-terms";
   let opened: ReturnType<typeof createDb> | null = fromDb
-    ? createDb(config.databaseUrl, { ssl })
+    ? createDb(config.databaseUrl, { ssl, auth })
     : null;
   let contentScreen: ContentScreen;
   try {
@@ -384,7 +391,7 @@ export async function buildCoreDeps(
       ? createProtectedTermHasher(config.contentScreen.listKey)
       : null;
 
-  opened ??= createDb(config.databaseUrl, { ssl });
+  opened ??= createDb(config.databaseUrl, { ssl, auth });
   const { db, close: closeDb } = opened;
 
   const embedder = createEmbeddingProvider(config.embedding, {
@@ -439,6 +446,7 @@ export async function buildCoreDeps(
     databaseUrl: config.databaseUrl,
     schema: config.pgBossSchema,
     ssl,
+    auth,
     docsGapDigestCron: config.docsGapDigest.cron,
     docsGapDigestTz: config.docsGapDigest.tz,
     shipAuditLogCron: config.auditSink.cron,

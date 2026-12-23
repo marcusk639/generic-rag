@@ -56,6 +56,15 @@ export const Config = z
      * connection instead of encrypting it.
      */
     databaseSsl: z.enum(["disable", "require", "no-verify"]).optional(),
+    /**
+     * DATABASE_AUTH (D-41): `password` uses DATABASE_URL's password; `entra`
+     * sends a Microsoft Entra token from the workload's managed identity
+     * (AZURE_CLIENT_ID) for the cloud's Postgres scope, and DATABASE_URL
+     * names the Entra role with no password.
+     */
+    databaseAuth: z.enum(["password", "entra"]).default("password"),
+    /** AZURE_CLIENT_ID: the workload's user-assigned managed identity, if any. */
+    azureClientId: z.string().min(1).optional(),
 
     embedding: z.object({
       provider: z.enum(["gemini", "openai", "local", "azure-openai"]),

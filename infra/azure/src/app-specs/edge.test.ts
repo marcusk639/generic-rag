@@ -92,6 +92,24 @@ describe("edge app specs", () => {
     expect(web.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
   });
 
+  it("edge apps carry AZURE_CLIENT_ID", () => {
+    for (const app of ["rag-web", "rag-teams-bot"]) {
+      expect(envOf(get(specs(), app)).AZURE_CLIENT_ID, app).toBe(
+        exampleOutputs().edgeIdentityClientId,
+      );
+    }
+  });
+
+  it("with postgres.auth entra, web and teams-bot connect as the edge role with a token", () => {
+    const list = specs({ postgres: { auth: "entra" } });
+    for (const app of ["rag-web", "rag-teams-bot"]) {
+      const spec = get(list, app);
+      expect(envOf(spec).DATABASE_AUTH, app).toBe("entra");
+      expect(refOf(spec, "DATABASE_URL"), app).toBe("database-url-edge");
+    }
+    expect(refOf(get(specs(), "rag-web"), "DATABASE_URL")).toBe("database-url");
+  });
+
   it("web and teams-bot reach the api by internal name unless the api is external", () => {
     for (const app of ["rag-web", "rag-teams-bot"]) {
       expect(envOf(get(specs(), app)).RAG_API_URL).toBe("http://rag-api");

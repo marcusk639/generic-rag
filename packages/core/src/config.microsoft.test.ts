@@ -9,6 +9,29 @@ const BASE_ENV = {
   MS_CLIENT_ID: "graph-app",
 } as NodeJS.ProcessEnv;
 
+describe("loadConfig — DATABASE_AUTH", () => {
+  it("defaults to password", () => {
+    expect(loadConfig({ ...BASE_ENV }).databaseAuth).toBe("password");
+  });
+
+  it("reads entra", () => {
+    expect(
+      loadConfig({ ...BASE_ENV, DATABASE_AUTH: "entra" }).databaseAuth,
+    ).toBe("entra");
+  });
+
+  it("refuses an unknown value", () => {
+    expect(() => loadConfig({ ...BASE_ENV, DATABASE_AUTH: "aad" })).toThrow();
+  });
+
+  it("carries AZURE_CLIENT_ID as the workload identity", () => {
+    expect(
+      loadConfig({ ...BASE_ENV, AZURE_CLIENT_ID: "core-mi" }).azureClientId,
+    ).toBe("core-mi");
+    expect(loadConfig({ ...BASE_ENV }).azureClientId).toBeUndefined();
+  });
+});
+
 describe("loadConfig — Microsoft Graph credentials (MS_AUTH)", () => {
   it("defaults to secret when MS_CLIENT_SECRET is set", () => {
     expect(

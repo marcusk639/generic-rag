@@ -32,6 +32,17 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { sql } from "drizzle-orm";
 import pg from "pg";
 import { pgSslOption } from "./client.js";
+import {
+  databaseAuthFromEnv,
+  resolvePgConnection,
+  type DatabaseAuth,
+  type TokenSource,
+} from "./connection.js";
+import {
+  ensureEntraRoles,
+  parseEntraRoles,
+  type EntraRole,
+} from "./entra-roles.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(__dirname, "..", "drizzle");
@@ -40,12 +51,23 @@ export async function applyMigrations(
   databaseUrl: string,
   // TLS for the migration pool (`pgSslOption(DATABASE_SSL)` from `main`).
   // Optional so e2e/live-test callers keep their one-argument call.
-  opts: { ssl?: pg.PoolConfig["ssl"] } = {},
+  opts: {
+    ssl?: pg.PoolConfig["ssl"];
+    /** DATABASE_AUTH; with entra, the migrate job runs as the Entra admin. */
+    auth?: DatabaseAuth;
+    /** DATABASE_ENTRA_ROLES: login roles to create and grant after migrating. */
+    entraRoles?: EntraRole[];
+    tokenSource?: TokenSource;
+  } = {},
 ): Promise<void> {
+  const auth = opts.auth ?? { kind: "password" as const };
+  const fields = resolvePgConnection(databaseUrl, auth, {
+    ...(opts.tokenSource ? { tokenSource: opts.tokenSource } : {}),
+  });
   const pool = new pg.Pool({
-    connectionString: databaseUrl,
-    max: 2,
     ...(opts.ssl !== undefined ? { ssl: opts.ssl } : {}),
+    ...fields,
+    max: 2,
   });
 
   try {
@@ -86,6 +108,24 @@ export async function applyMigrations(
     // Smoke test: verify the schema is reachable.
     await db.execute(sql`SELECT 1`);
     process.stdout.write("✓ Migrations complete\n");
+
+    if (opts.entraRoles?.length) {
+      // pgaadauth_* functions exist only in the `postgres` database.
+      const adminPool = new pg.Pool({
+        ...(opts.ssl !== undefined ? { ssl: opts.ssl } : {}),
+        ...fields,
+        database: "postgres",
+        max: 1,
+      });
+      try {
+        await ensureEntraRoles(adminPool, pool, opts.entraRoles);
+        process.stdout.write(
+          `✓ Entra roles ensured (${opts.entraRoles.length})\n`,
+        );
+      } finally {
+        await adminPool.end();
+      }
+    }
   } finally {
     await pool.end();
   }
@@ -104,8 +144,15 @@ export async function main(
     process.exit(1);
   }
   // Same DATABASE_SSL semantics as the app pool; an invalid value throws here,
-  // before any connection, and fails the preDeploy step loudly.
-  await applyMigrations(url, { ssl: pgSslOption(env.DATABASE_SSL) });
+  // before any connection, and fails the preDeploy step loudly. So do the
+  // Entra settings below.
+  const ssl = pgSslOption(env.DATABASE_SSL);
+  const auth = databaseAuthFromEnv(env);
+  const entraRoles = parseEntraRoles(env.DATABASE_ENTRA_ROLES);
+  if (entraRoles.length > 0 && auth.kind !== "entra") {
+    throw new Error("DATABASE_ENTRA_ROLES needs DATABASE_AUTH=entra");
+  }
+  await applyMigrations(url, { ssl, auth, entraRoles });
 }
 
 /**

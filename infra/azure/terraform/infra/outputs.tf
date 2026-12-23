@@ -22,6 +22,14 @@ output "core_identity_client_id" {
   value = azurerm_user_assigned_identity.this["core"].client_id
 }
 
+output "core_identity_principal_id" {
+  value = azurerm_user_assigned_identity.this["core"].principal_id
+}
+
+output "edge_identity_principal_id" {
+  value = azurerm_user_assigned_identity.this["edge"].principal_id
+}
+
 output "edge_identity_id" {
   value = azurerm_user_assigned_identity.this["edge"].id
 }

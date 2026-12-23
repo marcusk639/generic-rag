@@ -1,6 +1,7 @@
 import type { AppSpec, EnvVar } from "../app-spec.js";
 import { egressHosts } from "../egress.js";
 import type { InfraOutputs } from "../infra-outputs.js";
+import { identityName } from "../secrets.js";
 import type { DeploySettings, ServiceKey } from "../settings.js";
 import {
   COMPLIANCE_VOLUME,
@@ -24,6 +25,7 @@ function sharedEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     ...cloudEnv(s),
     secret("DATABASE_URL", "database-url"),
     plain("DATABASE_SSL", "require"),
+    ...(s.postgres.auth === "entra" ? [plain("DATABASE_AUTH", "entra")] : []),
     plain("PARSER_URL", "http://rag-parser"),
     secret("PARSER_SECRET", "parser-secret"),
     plain("PARSER_TIMEOUT_MS", "60000"),
@@ -245,6 +247,24 @@ function buildMigrate(
       secret("DATABASE_URL", "database-url"),
       plain("DATABASE_SSL", "require"),
       plain("LOG_LEVEL", "info"),
+      // Entra: migrate runs as the core identity (the server's Entra admin)
+      // and creates the edge identity's login role with rag_app grants.
+      ...(s.postgres.auth === "entra"
+        ? [
+            plain("DATABASE_AUTH", "entra"),
+            plain("AZURE_CLIENT_ID", o.coreIdentityClientId),
+            plain(
+              "DATABASE_ENTRA_ROLES",
+              JSON.stringify([
+                {
+                  name: identityName(s, "edge"),
+                  objectId: o.edgeIdentityPrincipalId,
+                  type: "service",
+                },
+              ]),
+            ),
+          ]
+        : []),
     ],
     volumes: [],
     command: MIGRATE_COMMAND,
