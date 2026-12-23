@@ -392,12 +392,14 @@ export async function buildCoreDeps(
     complianceMode: config.complianceMode,
     warn: (m) => logger.warn(m),
     sensitivePatternSets: config.sensitivePatternSets,
+    azureCloud: config.cloud.azure,
   });
 
   // Same shared policy: every storage request carries document bytes or keys.
   const objectStore = createObjectStore(config.objectStore, {
     egressPolicy,
     logger,
+    azureCloud: config.cloud.azure,
   });
   const signedUrlTtlSeconds = config.objectStore.signedUrls.enabled
     ? config.objectStore.signedUrls.ttlSeconds
@@ -495,6 +497,7 @@ export async function buildCoreDeps(
         // approval record's `generation` block, as azure-openai embeddings do.
         complianceMode: config.complianceMode,
         warn: (m) => logger.warn(m),
+        azureCloud: config.cloud.azure,
         ...(config.generation.baseURL
           ? { baseURL: config.generation.baseURL }
           : {}),

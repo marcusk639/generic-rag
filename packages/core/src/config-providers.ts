@@ -1,3 +1,4 @@
+import { AZURE_CLOUDS, azureEndpoints, type AzureCloud } from "./cloud.js";
 import { Config } from "./config-schema.js";
 import { ValidationError } from "./errors.js";
 
@@ -222,12 +223,42 @@ export function defaultGenerationCeiling(provider: string): number | undefined {
     : undefined;
 }
 
-/** Azure-hosted OpenAI-compatible endpoints (Azure OpenAI, AI Services, Foundry). */
-const AZURE_OPENAI_HOST_SUFFIXES = [
-  ".openai.azure.com",
-  ".cognitiveservices.azure.com",
-  ".services.ai.azure.com",
-];
+/**
+ * Azure-hosted OpenAI-compatible endpoints (Azure OpenAI, AI Services,
+ * Foundry) in EVERY cloud: the refusal below must recognise a Government host
+ * from a public deployment too, or it would fail open.
+ */
+const AZURE_OPENAI_HOST_SUFFIXES: readonly string[] = AZURE_CLOUDS.flatMap(
+  (cloud) => azureEndpoints(cloud).openaiHostSuffixes,
+);
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Under strict mode, an Azure OpenAI endpoint must belong to the configured
+ * Azure cloud: a Government deployment may not send data to a commercial
+ * resource, nor a public one to a Government resource. `variable` names the
+ * setting in the message; the URL itself is never echoed.
+ */
+export function assertAzureOpenAIHostInCloud(
+  endpoint: string,
+  cloud: AzureCloud,
+  variable: string,
+): void {
+  const host = hostnameOf(endpoint);
+  const suffixes = azureEndpoints(cloud).openaiHostSuffixes;
+  if (host && suffixes.some((s) => host.endsWith(s))) return;
+  throw new ValidationError(
+    `COMPLIANCE_MODE=strict requires ${variable} to be an Azure OpenAI host ` +
+      `in AZURE_CLOUD=${cloud} (${suffixes.join(", ")}).`,
+  );
+}
 
 /**
  * Under strict mode, refuse a non-`azure-openai` generator pointed at an Azure

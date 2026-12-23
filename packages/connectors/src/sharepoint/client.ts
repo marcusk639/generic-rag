@@ -2,18 +2,21 @@ import {
   ConfidentialClientApplication,
   type AuthenticationResult,
 } from "@azure/msal-node";
-import { ConnectorAuthError } from "@rag/core";
+import { ConnectorAuthError, type GraphEndpoints } from "@rag/core";
 import { mapApiError } from "../util/errors.js";
 import { createRetryPolicy, type RetryPolicy } from "../util/retry.js";
 
 /**
  * Microsoft Graph credentials (app registration). Identical shape between the
- * SharePoint and Outlook connectors — they share a tenant.
+ * SharePoint and Outlook connectors — they share a tenant. `endpoints` is the
+ * Microsoft 365 cloud's Graph host, scope and sign-in authority
+ * (`graphEndpoints(M365_CLOUD)`); there is no commercial default.
  */
 export interface GraphCredentials {
   tenantId: string;
   clientId: string;
   clientSecret: string;
+  endpoints: GraphEndpoints;
 }
 
 /**
@@ -46,10 +49,9 @@ export interface GraphReader {
  * import.
  */
 export class GraphClient implements GraphReader {
-  private static readonly DEFAULT_SCOPE =
-    "https://graph.microsoft.com/.default";
-  private static readonly BASE_URL = "https://graph.microsoft.com/v1.0";
-
+  private readonly scope: string;
+  private readonly baseUrl: string;
+  private readonly allowedHosts: ReadonlySet<string>;
   private readonly msal: ConfidentialClientApplication;
   private cachedToken: { value: string; expiresOnMs: number } | null = null;
   private readonly fetchImpl: typeof fetch;
@@ -63,11 +65,20 @@ export class GraphClient implements GraphReader {
   ) {
     this.fetchImpl = deps.fetch ?? fetch;
     this.retry = deps.retry ?? createRetryPolicy();
+    const { endpoints } = credentials;
+    this.scope = endpoints.graphScope;
+    this.baseUrl = endpoints.graphBaseUrl;
+    // The configured cloud's host joins the fixed list, so a DoD deployment
+    // can follow dod-graph.microsoft.us links.
+    this.allowedHosts = new Set([
+      ...GraphClient.ALLOWED_HOSTS,
+      new URL(endpoints.graphBaseUrl).hostname,
+    ]);
     this.msal = new ConfidentialClientApplication({
       auth: {
         clientId: credentials.clientId,
         clientSecret: credentials.clientSecret,
-        authority: `https://login.microsoftonline.com/${credentials.tenantId}`,
+        authority: `${endpoints.authorityHost}/${credentials.tenantId}`,
       },
     });
   }
@@ -81,7 +92,7 @@ export class GraphClient implements GraphReader {
     let result: AuthenticationResult | null;
     try {
       result = await this.msal.acquireTokenByClientCredential({
-        scopes: [GraphClient.DEFAULT_SCOPE],
+        scopes: [this.scope],
       });
     } catch (err) {
       throw new ConnectorAuthError(
@@ -215,7 +226,7 @@ export class GraphClient implements GraphReader {
           `sharepoint: refusing to follow non-https link: ${parsed.protocol}`,
         );
       }
-      if (!GraphClient.ALLOWED_HOSTS.has(parsed.hostname)) {
+      if (!this.allowedHosts.has(parsed.hostname)) {
         throw new ConnectorAuthError(
           `sharepoint: refusing to follow off-domain redirect: ${parsed.hostname}`,
         );
@@ -223,7 +234,7 @@ export class GraphClient implements GraphReader {
       return urlOrPath;
     }
     const trimmed = urlOrPath.startsWith("/") ? urlOrPath : `/${urlOrPath}`;
-    return `${GraphClient.BASE_URL}${trimmed}`;
+    return `${this.baseUrl}${trimmed}`;
   }
 
   /** Translate a non-2xx Graph response into a typed connector error. */

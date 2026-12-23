@@ -1,9 +1,11 @@
 import type {
+  AzureCloud,
   Config,
   EmbeddingProvider,
   SensitivePatternSetName,
 } from "@rag/core";
 import {
+  azureEndpoints,
   ComplianceError,
   DEFAULT_AZURE_APPROVAL_FILE,
   EgressPolicy,
@@ -52,9 +54,12 @@ export function createEmbeddingProvider(
      * them; omitted → identifiers only.
      */
     sensitivePatternSets?: readonly SensitivePatternSetName[];
+    /** AZURE_CLOUD (`config.cloud.azure`): the token scope and approved regions. */
+    azureCloud?: AzureCloud;
   },
 ): EmbeddingProvider {
   const strictMode = opts?.complianceMode === "strict";
+  const azureCloud = opts?.azureCloud ?? "public";
 
   // Finding 3: compliance-mode hard gate — restricted data must never leave the process.
   // `azure-openai` is the one hosted provider allowed, and only through the
@@ -128,7 +133,10 @@ export function createEmbeddingProvider(
       const auth: AzureOpenAIAuth = managedIdentity
         ? {
             kind: "token",
-            getToken: managedIdentityToken(cfg.azure.managedIdentityClientId),
+            getToken: managedIdentityToken(
+              cfg.azure.managedIdentityClientId,
+              azureEndpoints(azureCloud).cognitiveServicesScope,
+            ),
           }
         : { kind: "api-key", apiKey: cfg.apiKey! };
       const build = (expectedResponseModel?: string) =>
@@ -158,6 +166,7 @@ export function createEmbeddingProvider(
         record,
         cfg,
         (opts?.now ?? (() => new Date()))(),
+        azureCloud,
       );
       for (const w of warnings) opts?.warn?.(w);
       const approved = azureApprovalRecordSchema.parse(record);

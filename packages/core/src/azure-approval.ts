@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
+import type { AzureCloud } from "./cloud.js";
 import type { Config } from "./config.js";
 import { ComplianceError } from "./errors.js";
 
@@ -20,6 +21,17 @@ export const US_AZURE_REGIONS: readonly string[] = [
   "westus",
   "westus3",
 ];
+
+/**
+ * Azure Government regions offering `text-embedding-3-large` (as
+ * `DataZoneStandard`), checked against Microsoft Learn on 2026-12-23.
+ */
+export const US_GOV_AZURE_REGIONS = ["usgovvirginia", "usgovarizona"] as const;
+
+/** The regions an approval record may name in the deployment's Azure cloud. */
+function approvedRegions(cloud: AzureCloud): readonly string[] {
+  return cloud === "usgovernment" ? US_GOV_AZURE_REGIONS : US_AZURE_REGIONS;
+}
 
 export const AZURE_APPROVAL_ROLES = [
   "partner",
@@ -180,6 +192,7 @@ export function checkAzureApproval(
   record: unknown,
   cfg: Config["embedding"],
   now: Date,
+  cloud: AzureCloud = "public",
 ): { warnings: string[] } {
   const failed = new Set<string>();
   const warnings: string[] = [];
@@ -213,7 +226,7 @@ export function checkAzureApproval(
   if (ok("deploymentType") && raw.deploymentType === "global") {
     failed.add("deploymentType");
   }
-  if (ok("region") && !US_AZURE_REGIONS.includes(raw.region as string)) {
+  if (ok("region") && !approvedRegions(cloud).includes(raw.region as string)) {
     failed.add("region");
   }
 
@@ -247,6 +260,7 @@ export function checkAzureGenerationApproval(
   record: unknown,
   cfg: AzureGenerationApprovalTarget,
   now: Date,
+  cloud: AzureCloud = "public",
 ): { warnings: string[] } {
   const failed = new Set<string>();
   const warnings: string[] = [];
@@ -275,7 +289,7 @@ export function checkAzureGenerationApproval(
       failed.add("generation.deploymentType");
     }
   }
-  if (ok("region") && !US_AZURE_REGIONS.includes(raw.region as string)) {
+  if (ok("region") && !approvedRegions(cloud).includes(raw.region as string)) {
     failed.add("region");
   }
   if (ok("approvals")) checkApprovalRoles(raw.approvals, failed);

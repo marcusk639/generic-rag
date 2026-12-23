@@ -15,6 +15,7 @@ import {
   contentScreenFromEnv,
 } from "./config-screen.js";
 import {
+  assertAzureOpenAIHostInCloud,
   assertGenerationHostGated,
   azureGenerationApiKey,
   defaultGenerationCeiling,
@@ -651,6 +652,21 @@ export function loadConfig(
       );
     }
     assertGenerationHostGated(cfg.generation);
+    // Both share AZURE_OPENAI_ENDPOINT; each is checked when it is in use.
+    if (cfg.embedding.azure) {
+      assertAzureOpenAIHostInCloud(
+        cfg.embedding.azure.endpoint,
+        cfg.cloud.azure,
+        "AZURE_OPENAI_ENDPOINT",
+      );
+    }
+    if (cfg.generation?.azure) {
+      assertAzureOpenAIHostInCloud(
+        cfg.generation.azure.endpoint,
+        cfg.cloud.azure,
+        "AZURE_OPENAI_ENDPOINT",
+      );
+    }
   }
 
   assertContentScreenConfig(cfg.contentScreen, cfg.complianceMode);

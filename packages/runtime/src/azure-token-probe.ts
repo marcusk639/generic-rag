@@ -1,9 +1,10 @@
-import type { Config } from "@rag/core";
+import { azureEndpoints, type Config } from "@rag/core";
 import { managedIdentityToken } from "@rag/rag";
 
 /** Builds a token source for a managed identity; `managedIdentityToken` by default. */
 export type ManagedIdentityTokenSource = (
   clientId: string | undefined,
+  scope: string,
 ) => () => Promise<string>;
 
 /**
@@ -58,7 +59,10 @@ export async function probeManagedIdentityToken(
   if (!inEffect) return;
   let token: string | undefined;
   try {
-    token = await tokenSource(inEffect.clientId)();
+    token = await tokenSource(
+      inEffect.clientId,
+      azureEndpoints(config.cloud.azure).cognitiveServicesScope,
+    )();
   } catch {
     // No `cause`: pino's err serializer folds causes into the logged
     // `message` (messageWithCauses), which would log the inner text anyway.

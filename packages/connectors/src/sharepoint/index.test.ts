@@ -3,11 +3,13 @@ import type { Logger } from "pino";
 import { SharePointConnector } from "./index.js";
 import type { GraphReader } from "./client.js";
 import type { GraphCredentials } from "./client.js";
+import { graphEndpoints } from "@rag/core";
 
 const CREDS: GraphCredentials = {
   tenantId: "t",
   clientId: "c",
   clientSecret: "s",
+  endpoints: graphEndpoints("commercial"),
 };
 
 const noop = () => undefined;

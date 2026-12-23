@@ -194,6 +194,26 @@ describe("bootCore managed-identity token probe", () => {
     expect(clientIds).toEqual(["abc"]);
   });
 
+  it("probes with the US Government Cognitive Services scope when AZURE_CLOUD=usgovernment", async () => {
+    const scopes: string[] = [];
+    const tokenSource = vi.fn(
+      (_clientId: string | undefined, scope: string) => {
+        scopes.push(scope);
+        return async () => "tok";
+      },
+    );
+    await bootCore(
+      config({
+        ...MI_EMBEDDINGS,
+        AZURE_OPENAI_ENDPOINT: "https://example-tenant.openai.azure.us",
+        AZURE_CLOUD: "usgovernment",
+      }),
+      logger,
+      { managedIdentityTokenSource: tokenSource },
+    );
+    expect(scopes).toEqual(["https://cognitiveservices.azure.us/.default"]);
+  });
+
   it("probes for azure-openai generation under managed identity alone", async () => {
     const getToken = vi.fn(async () => "tok");
     const { tokenSource, clientIds } = source(getToken);

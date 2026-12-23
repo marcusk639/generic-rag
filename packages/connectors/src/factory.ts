@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 import {
   type Connector,
+  type GraphEndpoints,
   type LabelSource,
   type SourceKind,
   ValidationError,
@@ -21,6 +22,8 @@ export interface ConnectorEnv {
     tenantId: string;
     clientId: string;
     clientSecret: string;
+    /** `graphEndpoints(config.cloud.m365)`: Graph host, scope, authority. */
+    endpoints: GraphEndpoints;
   };
   google?: {
     serviceAccountJson?: string;

@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
-import type { EgressPolicy, ObjectStore, ObjectStoreConfig } from "@rag/core";
-import { ValidationError } from "@rag/core";
+import type {
+  AzureCloud,
+  EgressPolicy,
+  ObjectStore,
+  ObjectStoreConfig,
+} from "@rag/core";
+import { ValidationError, azureEndpoints } from "@rag/core";
 import { AzureBlobObjectStore } from "./azure-blob-object-store.js";
 import { S3ObjectStore } from "./s3-object-store.js";
 
@@ -9,6 +14,8 @@ export interface ObjectStoreFactoryDeps {
   /** The process's one `EGRESS_ALLOWED_HOSTS` policy, checked on every request. */
   egressPolicy: EgressPolicy;
   logger?: { warn(o: object, m: string): void };
+  /** AZURE_CLOUD (`config.cloud.azure`): the Blob token scope. Default public. */
+  azureCloud?: AzureCloud;
 }
 
 /**
@@ -51,6 +58,7 @@ export function createObjectStore(
         connectionString: cfg.connectionString,
         keyPrefix: cfg.keyPrefix,
         egressPolicy: deps.egressPolicy,
+        storageScope: azureEndpoints(deps.azureCloud ?? "public").storageScope,
       });
     default: {
       // Exhaustiveness check — adding a provider to the schema surfaces here.

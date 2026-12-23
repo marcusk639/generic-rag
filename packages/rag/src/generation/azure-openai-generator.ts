@@ -2,11 +2,13 @@ import { AzureOpenAI } from "openai";
 import {
   DEFAULT_AZURE_APPROVAL_FILE,
   EgressPolicy,
+  azureEndpoints,
   checkAzureGenerationApproval,
   egressSafeFetch,
   readAzureApprovalRecord,
 } from "@rag/core";
 import type {
+  AzureCloud,
   ComposedSystemPrompt,
   GenerationResult,
   Generator,
@@ -196,6 +198,8 @@ export interface AzureGenerationCompliance {
   now?: () => Date;
   /** Receives non-fatal approval warnings (e.g. review due soon). */
   warn?: (message: string) => void;
+  /** AZURE_CLOUD (`config.cloud.azure`): the token scope and approved regions. */
+  azureCloud?: AzureCloud;
 }
 
 /**
@@ -232,6 +236,7 @@ export function buildAzureOpenAIGenerator(
       record,
       { model: opts.model, azure },
       (compliance.now ?? (() => new Date()))(),
+      compliance.azureCloud ?? "public",
     );
     for (const w of warnings) compliance.warn?.(w);
   }
@@ -245,7 +250,11 @@ export function buildAzureOpenAIGenerator(
       azure.auth === "managed-identity"
         ? {
             kind: "token",
-            getToken: managedIdentityToken(azure.managedIdentityClientId),
+            getToken: managedIdentityToken(
+              azure.managedIdentityClientId,
+              azureEndpoints(compliance.azureCloud ?? "public")
+                .cognitiveServicesScope,
+            ),
           }
         : { kind: "api-key", apiKey },
   });
