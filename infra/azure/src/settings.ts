@@ -141,6 +141,12 @@ export const DeploySettingsSchema = z
       adminsGroupId: z.guid(),
       oidcAudience: z.string().min(1).optional(),
       graphClientId: z.guid().optional(),
+      /**
+       * How the Graph app authenticates (MS_AUTH). `managed-identity` needs a
+       * federated credential per identity on the app registration (runbook
+       * section 3) and keeps `ms-client-secret` out of Key Vault.
+       */
+      graphAuth: z.enum(["secret", "managed-identity"]).default("secret"),
       bot: z
         .object({
           appId: z.guid(),

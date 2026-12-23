@@ -87,8 +87,9 @@ function makeConnector() {
     {
       tenantId: "t",
       clientId: "c",
-      clientSecret: "s",
+      auth: { kind: "secret", clientSecret: "s" },
       endpoints: graphEndpoints("commercial"),
+      tokenExchangeAudience: "api://AzureADTokenExchange",
     },
     LOGGER,
   );

@@ -17,6 +17,7 @@ import {
 import {
   assertAzureOpenAIHostInCloud,
   assertGenerationHostGated,
+  loadMicrosoftConfig,
   azureGenerationApiKey,
   defaultGenerationCeiling,
   generationModel,
@@ -366,14 +367,7 @@ export function loadConfig(
           : undefined;
   const azure = provider === "azure-openai" ? loadAzureConfig(env) : undefined;
 
-  const microsoft =
-    env.MS_TENANT_ID && env.MS_CLIENT_ID && env.MS_CLIENT_SECRET
-      ? {
-          tenantId: env.MS_TENANT_ID,
-          clientId: env.MS_CLIENT_ID,
-          clientSecret: env.MS_CLIENT_SECRET,
-        }
-      : undefined;
+  const microsoft = loadMicrosoftConfig(env);
 
   const google =
     env.GOOGLE_SERVICE_ACCOUNT_JSON ||

@@ -6,6 +6,7 @@ import {
 } from "@rag/core";
 import { createRetryPolicy } from "../util/retry.js";
 import { GraphClient } from "./client.js";
+import { resetTokenProviders } from "../microsoft/token-provider.js";
 
 const msal = vi.hoisted(() => ({
   configs: [] as { auth: { authority: string } }[],
@@ -30,9 +31,14 @@ vi.mock("@azure/msal-node", () => ({
 const CREDS = {
   tenantId: "t",
   clientId: "c",
-  clientSecret: "s",
+  auth: { kind: "secret" as const, clientSecret: "s" },
   endpoints: graphEndpoints("commercial"),
+  tokenExchangeAudience: "api://AzureADTokenExchange",
 };
+
+afterEach(() => {
+  resetTokenProviders();
+});
 
 describe("GraphClient cloud profile", () => {
   it("GraphClient requests https://graph.microsoft.us/.default against login.microsoftonline.us when m365 is gcchigh", async () => {

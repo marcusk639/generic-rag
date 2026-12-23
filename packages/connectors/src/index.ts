@@ -4,6 +4,12 @@ export {
 } from "./sharepoint/index.js";
 export type { GraphReader } from "./sharepoint/client.js";
 export {
+  createTokenProvider,
+  type GraphAuth,
+  type GraphCredentials,
+  type TokenProvider,
+} from "./microsoft/token-provider.js";
+export {
   SharePointConfigSchema,
   type SharePointConfig,
 } from "./sharepoint/config.js";

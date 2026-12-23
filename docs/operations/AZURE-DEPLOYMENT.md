@@ -126,6 +126,20 @@ values that exist only after the first infra run (section 6).
 | Bot                | `auth.bot.*`, secret `microsoft-app-password`         | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO. Required when `features.teamsBot` is on.                                                                                     |
 | GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
 
+**Graph without a secret (`auth.graphAuth: "managed-identity"`).** The worker signs the Graph app's token request
+with the `core` identity, and the web app with the `edge` identity, through a federated credential; Key Vault then
+holds no `ms-client-secret`. On the Graph app registration, add one federated credential per identity
+(Certificates & secrets → Federated credentials → "Other issuer"):
+
+- Issuer: `https://login.microsoftonline.com/<tenant>/v2.0` (Government: `https://login.microsoftonline.us/<tenant>/v2.0`).
+- Subject identifier: the identity's principal (object) id, from `az identity show -g <rg> -n id-rag-<name>-core
+--query principalId -o tsv` (and the same for `-edge`).
+- Audience: `api://AzureADTokenExchange` (Government: `api://AzureADTokenExchangeUSGov`).
+
+The two clouds must be in one family: an Azure Government identity cannot federate to a commercial Microsoft 365
+tenant (settings and `loadConfig` refuse it). Outside Azure, `MS_AUTH=certificate` with `MS_CLIENT_CERT_PATH` is the
+secretless alternative.
+
 `RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin check reads the token's `groups` claim.
 Only when a user is in too many groups for the token to carry them (Entra's groups overage, about 200) does it call
 Microsoft Graph (`apps/web/src/lib/graph-client.ts`), which needs `MS_TENANT_ID`, `MS_CLIENT_ID` and

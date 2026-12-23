@@ -566,11 +566,22 @@ export const Config = z
       })
       .optional(),
 
+    /** Microsoft Graph app credentials (MS_*); see `loadMicrosoftConfig`. */
     microsoft: z
       .object({
         tenantId: z.string(),
         clientId: z.string(),
-        clientSecret: z.string(),
+        auth: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("secret"), clientSecret: z.string() }),
+          z.object({
+            kind: z.literal("certificate"),
+            certificatePemPath: z.string(),
+          }),
+          z.object({
+            kind: z.literal("managed-identity"),
+            managedIdentityClientId: z.string(),
+          }),
+        ]),
       })
       .optional(),
 

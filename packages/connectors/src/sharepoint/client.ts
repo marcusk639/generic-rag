@@ -1,23 +1,18 @@
+import { ConnectorAuthError } from "@rag/core";
 import {
-  ConfidentialClientApplication,
-  type AuthenticationResult,
-} from "@azure/msal-node";
-import { ConnectorAuthError, type GraphEndpoints } from "@rag/core";
+  createTokenProvider,
+  type GraphCredentials,
+  type TokenProvider,
+} from "../microsoft/token-provider.js";
 import { mapApiError } from "../util/errors.js";
 import { createRetryPolicy, type RetryPolicy } from "../util/retry.js";
 
 /**
- * Microsoft Graph credentials (app registration). Identical shape between the
- * SharePoint and Outlook connectors — they share a tenant. `endpoints` is the
- * Microsoft 365 cloud's Graph host, scope and sign-in authority
- * (`graphEndpoints(M365_CLOUD)`); there is no commercial default.
+ * Microsoft Graph credentials (app registration), shared by the SharePoint
+ * and Outlook connectors — they share a tenant. Defined with the token
+ * provider (secret, certificate or managed identity).
  */
-export interface GraphCredentials {
-  tenantId: string;
-  clientId: string;
-  clientSecret: string;
-  endpoints: GraphEndpoints;
-}
+export type { GraphCredentials };
 
 /**
  * The read surface the SharePoint connector depends on. Declared as an
@@ -52,8 +47,7 @@ export class GraphClient implements GraphReader {
   private readonly scope: string;
   private readonly baseUrl: string;
   private readonly allowedHosts: ReadonlySet<string>;
-  private readonly msal: ConfidentialClientApplication;
-  private cachedToken: { value: string; expiresOnMs: number } | null = null;
+  private readonly tokens: TokenProvider;
   private readonly fetchImpl: typeof fetch;
   // One policy per client, and the worker builds a client per sync job, so
   // its wait budget bounds a job's total throttling sleep.
@@ -74,42 +68,14 @@ export class GraphClient implements GraphReader {
       ...GraphClient.ALLOWED_HOSTS,
       new URL(endpoints.graphBaseUrl).hostname,
     ]);
-    this.msal = new ConfidentialClientApplication({
-      auth: {
-        clientId: credentials.clientId,
-        clientSecret: credentials.clientSecret,
-        authority: `${endpoints.authorityHost}/${credentials.tenantId}`,
-      },
-    });
+    // Shared across clients with the same credentials: cached tokens survive
+    // the per-sync-job client.
+    this.tokens = createTokenProvider(credentials);
   }
 
-  /** Get a usable bearer token, refreshing if the cached one is near expiry. */
+  /** A usable Graph bearer token (cached by the shared provider). */
   async getToken(): Promise<string> {
-    const now = Date.now();
-    if (this.cachedToken && this.cachedToken.expiresOnMs - now > 60_000) {
-      return this.cachedToken.value;
-    }
-    let result: AuthenticationResult | null;
-    try {
-      result = await this.msal.acquireTokenByClientCredential({
-        scopes: [this.scope],
-      });
-    } catch (err) {
-      throw new ConnectorAuthError(
-        "microsoft graph: failed to acquire token",
-        err,
-      );
-    }
-    if (!result?.accessToken) {
-      throw new ConnectorAuthError(
-        "microsoft graph: empty token response from MSAL",
-      );
-    }
-    this.cachedToken = {
-      value: result.accessToken,
-      expiresOnMs: result.expiresOn?.getTime() ?? now + 30 * 60 * 1000,
-    };
-    return result.accessToken;
+    return this.tokens(this.scope);
   }
 
   /**

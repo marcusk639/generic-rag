@@ -78,6 +78,35 @@ describe("buildWorkerDeps — connector cloud profile", () => {
       "https://graph.microsoft.us/v1.0",
     );
   });
+
+  it("hands managed-identity Graph credentials the Government federation audience", () => {
+    const deps = buildWorkerDeps(
+      core({
+        AZURE_CLOUD: "usgovernment",
+        M365_CLOUD: "gcchigh",
+        MS_TENANT_ID: "t",
+        MS_CLIENT_ID: "c",
+        MS_AUTH: "managed-identity",
+        AZURE_CLIENT_ID: "core-mi",
+      }),
+    );
+    deps.makeConnector({
+      id: "s1",
+      kind: "sharepoint",
+      config: {},
+      labelSource: "none",
+    } as never);
+    const env = mocks.createConnector.mock.calls[0]?.[1] as {
+      microsoft: { auth: unknown; tokenExchangeAudience: string };
+    };
+    expect(env.microsoft.auth).toEqual({
+      kind: "managed-identity",
+      managedIdentityClientId: "core-mi",
+    });
+    expect(env.microsoft.tokenExchangeAudience).toBe(
+      "api://AzureADTokenExchangeUSGov",
+    );
+  });
 });
 
 describe("buildWorkerDeps", () => {

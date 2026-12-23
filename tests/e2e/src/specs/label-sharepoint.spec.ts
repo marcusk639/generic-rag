@@ -128,8 +128,9 @@ describe("E2E: SharePoint file sensitivity labels (stubbed Graph)", () => {
       {
         tenantId: TENANT,
         clientId: "c",
-        clientSecret: "s",
+        auth: { kind: "secret", clientSecret: "s" },
         endpoints: graphEndpoints("commercial"),
+        tokenExchangeAudience: "api://AzureADTokenExchange",
       },
       pino({ level: "silent" }),
       graph,
@@ -231,8 +232,9 @@ describe("E2E: SharePoint file sensitivity labels (stubbed Graph)", () => {
       {
         tenantId: TENANT,
         clientId: "c",
-        clientSecret: "s",
+        auth: { kind: "secret", clientSecret: "s" },
         endpoints: graphEndpoints("commercial"),
+        tokenExchangeAudience: "api://AzureADTokenExchange",
       },
       pino({ level: "silent" }),
       new StubGraph(),

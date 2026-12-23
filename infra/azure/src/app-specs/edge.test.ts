@@ -79,6 +79,19 @@ describe("edge app specs", () => {
     expect(off.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
   });
 
+  it("web uses the edge identity for Graph when graphAuth is managed-identity, with no secret", () => {
+    const web = get(
+      specs({ auth: { graphAuth: "managed-identity" } }),
+      "rag-web",
+    );
+    expect(envOf(web).MS_AUTH).toBe("managed-identity");
+    expect(envOf(web).MS_MANAGED_IDENTITY_CLIENT_ID).toBe(
+      exampleOutputs().edgeIdentityClientId,
+    );
+    expect(web.env.map((e) => e.name)).not.toContain("MS_CLIENT_SECRET");
+    expect(web.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
+  });
+
   it("web and teams-bot reach the api by internal name unless the api is external", () => {
     for (const app of ["rag-web", "rag-teams-bot"]) {
       expect(envOf(get(specs(), app)).RAG_API_URL).toBe("http://rag-api");

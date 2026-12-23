@@ -48,7 +48,9 @@ export function databaseUrl(
 /** Secrets a person must set before the apps roll out, deduped in catalogue order. */
 export function requiredOperatorSecrets(s: DeploySettings): string[] {
   const names = ["auth-entra-client-secret"];
-  if (s.features.msGraph) names.push("ms-client-secret");
+  if (s.features.msGraph && s.auth.graphAuth === "secret") {
+    names.push("ms-client-secret");
+  }
   if (s.features.teamsBot) names.push("microsoft-app-password");
   if (s.complianceMode === "strict") {
     names.push(

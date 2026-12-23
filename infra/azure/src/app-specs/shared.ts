@@ -55,6 +55,34 @@ export const secret = (name: string, secretRef: string): EnvVar => ({
   secretRef,
 });
 
+/**
+ * The Graph app's credentials (features.msGraph). With managed identity the
+ * app's own identity (`identityClientId`) signs the token request through a
+ * federated credential, so no client secret is emitted.
+ */
+export function graphEnv(
+  s: {
+    auth: {
+      tenantId: string;
+      graphClientId?: string | undefined;
+      graphAuth: "secret" | "managed-identity";
+    };
+  },
+  identityClientId: string,
+): EnvVar[] {
+  if (!s.auth.graphClientId) {
+    throw new Error("features.msGraph is on but auth.graphClientId is unset");
+  }
+  const env = [
+    plain("MS_TENANT_ID", s.auth.tenantId),
+    plain("MS_CLIENT_ID", s.auth.graphClientId),
+    plain("MS_AUTH", s.auth.graphAuth),
+  ];
+  return s.auth.graphAuth === "managed-identity"
+    ? [...env, plain("MS_MANAGED_IDENTITY_CLIENT_ID", identityClientId)]
+    : [...env, secret("MS_CLIENT_SECRET", "ms-client-secret")];
+}
+
 /** The cloud profile (D-40) for every Node app: api, mcp, worker, migrate, web and teams-bot. */
 export function cloudEnv(s: {
   cloud: { azure: string; m365: string };

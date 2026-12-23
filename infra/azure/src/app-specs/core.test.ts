@@ -73,6 +73,28 @@ describe("cloud profile env", () => {
   });
 });
 
+describe("Graph credentials on the worker (the core app that runs connectors)", () => {
+  it("managed-identity uses the core identity and emits no client secret", () => {
+    const worker = get(
+      specs({ auth: { graphAuth: "managed-identity" } }),
+      "rag-worker",
+    );
+    const env = envOf(worker);
+    expect(env.MS_AUTH).toBe("managed-identity");
+    expect(env.MS_MANAGED_IDENTITY_CLIENT_ID).toBe(
+      exampleOutputs().coreIdentityClientId,
+    );
+    expect(worker.env.map((e) => e.name)).not.toContain("MS_CLIENT_SECRET");
+    expect(worker.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
+  });
+
+  it("secret mode (the default) keeps the Key Vault client secret", () => {
+    const worker = get(specs(), "rag-worker");
+    expect(envOf(worker).MS_AUTH).toBe("secret");
+    expect(worker.secrets.map((s) => s.name)).toContain("ms-client-secret");
+  });
+});
+
 describe("core app specs", () => {
   it("parser is internal-only on 8000 with allowInsecure and the parser-secret reference", () => {
     const p = get(specs(), "rag-parser");

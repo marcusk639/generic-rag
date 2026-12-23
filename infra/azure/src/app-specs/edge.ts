@@ -5,6 +5,7 @@ import {
   SCANNER_APP,
   cloudEnv,
   finalize,
+  graphEnv,
   imageRef,
   plain,
   secret,
@@ -38,14 +39,7 @@ function webEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     plain("WEB_AUTH_MODE", "entra"),
   ];
   if (s.features.msGraph) {
-    if (!s.auth.graphClientId) {
-      throw new Error("features.msGraph is on but auth.graphClientId is unset");
-    }
-    env.push(
-      plain("MS_TENANT_ID", s.auth.tenantId),
-      plain("MS_CLIENT_ID", s.auth.graphClientId),
-      secret("MS_CLIENT_SECRET", "ms-client-secret"),
-    );
+    env.push(...graphEnv(s, o.edgeIdentityClientId));
   }
   return env;
 }

@@ -8,8 +8,9 @@ import { graphEndpoints } from "@rag/core";
 const CREDS: GraphCredentials = {
   tenantId: "t",
   clientId: "c",
-  clientSecret: "s",
+  auth: { kind: "secret", clientSecret: "s" },
   endpoints: graphEndpoints("commercial"),
+  tokenExchangeAudience: "api://AzureADTokenExchange",
 };
 
 const noop = () => undefined;

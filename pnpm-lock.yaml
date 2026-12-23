@@ -236,6 +236,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@rag/connectors':
+        specifier: workspace:*
+        version: link:../../packages/connectors
       '@rag/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -389,12 +392,15 @@ importers:
 
   packages/connectors:
     dependencies:
+      '@azure/identity':
+        specifier: ^4.14.1
+        version: 4.14.1
       '@azure/msal-node':
         specifier: ^7.2.4
         version: 7.2.4
       '@microsoft/microsoft-graph-client':
         specifier: ^3.1.0
-        version: 3.1.0
+        version: 3.1.0(@azure/identity@4.14.1)
       '@rag/core':
         specifier: workspace:*
         version: link:../core
@@ -7823,10 +7829,12 @@ snapshots:
 
   '@microsoft/applicationinsights-web-snippet@1.2.3': {}
 
-  '@microsoft/microsoft-graph-client@3.1.0':
+  '@microsoft/microsoft-graph-client@3.1.0(@azure/identity@4.14.1)':
     dependencies:
       '@babel/runtime': 7.29.19
       tslib: 2.9.1
+    optionalDependencies:
+      '@azure/identity': 4.14.1
 
   '@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)':
     dependencies:

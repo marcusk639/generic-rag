@@ -54,6 +54,14 @@ describe("secrets", () => {
     expect(off).not.toContain("ms-client-secret");
   });
 
+  it("no ms-client-secret secret when graphAuth is managed-identity", () => {
+    expect(
+      requiredOperatorSecrets(
+        exampleSettings({ auth: { graphAuth: "managed-identity" } }),
+      ),
+    ).not.toContain("ms-client-secret");
+  });
+
   it("secretEnv values are required", () => {
     const names = requiredOperatorSecrets(
       exampleSettings({

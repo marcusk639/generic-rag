@@ -1,0 +1,174 @@
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import {
+  ConfidentialClientApplication,
+  type AuthenticationResult,
+  type Configuration,
+} from "@azure/msal-node";
+import { ManagedIdentityCredential } from "@azure/identity";
+import { ConnectorAuthError, type GraphEndpoints } from "@rag/core";
+
+/**
+ * How the Graph app registration proves itself (MS_AUTH):
+ *   - `secret`: a client secret (today's default).
+ *   - `certificate`: a PEM file holding the private key and the certificate.
+ *   - `managed-identity`: no secret at all. The workload's user-assigned
+ *     identity gets a token for the federation audience, and MSAL sends it
+ *     as the app's client assertion (a federated identity credential on the
+ *     app registration trusts that identity).
+ */
+export type GraphAuth =
+  | { kind: "secret"; clientSecret: string }
+  | { kind: "certificate"; certificatePemPath: string }
+  | { kind: "managed-identity"; managedIdentityClientId: string };
+
+export interface GraphCredentials {
+  tenantId: string;
+  clientId: string;
+  auth: GraphAuth;
+  /** `graphEndpoints(M365_CLOUD)`: authority, Graph host and scope. */
+  endpoints: GraphEndpoints;
+  /** `azureEndpoints(AZURE_CLOUD).tokenExchangeAudience`, for managed identity. */
+  tokenExchangeAudience: string;
+}
+
+/** Returns a bearer token for `scope`, cached until it nears expiry. */
+export type TokenProvider = (scope: string) => Promise<string>;
+
+const REFRESH_MARGIN_MS = 60_000;
+
+/**
+ * One provider per (tenant, app, auth kind, authority): every GraphClient a
+ * worker builds per sync job shares it, so a job does not re-run the
+ * managed-identity exchange or re-read the certificate.
+ */
+const providers = new Map<string, TokenProvider>();
+
+export function createTokenProvider(creds: GraphCredentials): TokenProvider {
+  const key = [
+    creds.tenantId,
+    creds.clientId,
+    creds.auth.kind,
+    creds.endpoints.authorityHost,
+  ].join("|");
+  const existing = providers.get(key);
+  if (existing) return existing;
+  const provider = buildProvider(creds);
+  providers.set(key, provider);
+  return provider;
+}
+
+/** Test seam: forget every cached provider. */
+export function resetTokenProviders(): void {
+  providers.clear();
+}
+
+function buildProvider(creds: GraphCredentials): TokenProvider {
+  const msal = new ConfidentialClientApplication({
+    auth: {
+      clientId: creds.clientId,
+      authority: `${creds.endpoints.authorityHost}/${creds.tenantId}`,
+      ...clientCredential(creds),
+    },
+  });
+  const cache = new Map<string, { value: string; expiresOnMs: number }>();
+  return async (scope) => {
+    const cached = cache.get(scope);
+    if (cached && cached.expiresOnMs - Date.now() > REFRESH_MARGIN_MS) {
+      return cached.value;
+    }
+    let result: AuthenticationResult | null;
+    try {
+      result = await msal.acquireTokenByClientCredential({ scopes: [scope] });
+    } catch (err) {
+      throw new ConnectorAuthError(
+        "microsoft graph: failed to acquire token",
+        err,
+      );
+    }
+    if (!result?.accessToken) {
+      throw new ConnectorAuthError(
+        "microsoft graph: token response had no access_token",
+      );
+    }
+    cache.set(scope, {
+      value: result.accessToken,
+      expiresOnMs: result.expiresOn?.getTime() ?? Date.now() + 5 * 60_000,
+    });
+    return result.accessToken;
+  };
+}
+
+function clientCredential(
+  creds: GraphCredentials,
+): Pick<
+  Configuration["auth"],
+  "clientSecret" | "clientCertificate" | "clientAssertion"
+> {
+  const { auth } = creds;
+  switch (auth.kind) {
+    case "secret":
+      return { clientSecret: auth.clientSecret };
+    case "certificate":
+      return { clientCertificate: readCertificate(auth.certificatePemPath) };
+    case "managed-identity": {
+      const identity = new ManagedIdentityCredential({
+        clientId: auth.managedIdentityClientId,
+      });
+      const scope = `${creds.tokenExchangeAudience}/.default`;
+      return {
+        clientAssertion: async () => {
+          const token = await identity.getToken(scope);
+          if (!token?.token) {
+            throw new ConnectorAuthError(
+              "microsoft graph: the managed identity returned no federation token",
+            );
+          }
+          return token.token;
+        },
+      };
+    }
+  }
+}
+
+const PRIVATE_KEY =
+  /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC )?PRIVATE KEY-----/;
+const CERTIFICATE =
+  /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/;
+
+/**
+ * Reads MS_CLIENT_CERT_PATH: the private key and the certificate in one PEM.
+ * MSAL wants the key and the certificate's SHA-256 thumbprint (hex); `x5c`
+ * lets Entra accept a rolled certificate by subject name and issuer. Errors
+ * name the variable, never the path or the key.
+ */
+function readCertificate(path: string): {
+  thumbprintSha256: string;
+  privateKey: string;
+  x5c: string;
+} {
+  let pem: string;
+  try {
+    pem = readFileSync(path, "utf8");
+  } catch {
+    throw new ConnectorAuthError("MS_CLIENT_CERT_PATH could not be read");
+  }
+  const privateKey = pem.match(PRIVATE_KEY)?.[0];
+  const certificate = pem.match(CERTIFICATE)?.[0];
+  if (!privateKey || !certificate) {
+    throw new ConnectorAuthError(
+      "MS_CLIENT_CERT_PATH must hold both the private key and the certificate (PEM)",
+    );
+  }
+  let thumbprintSha256: string;
+  try {
+    thumbprintSha256 = new X509Certificate(certificate).fingerprint256
+      .replaceAll(":", "")
+      .toLowerCase();
+  } catch {
+    throw new ConnectorAuthError(
+      "MS_CLIENT_CERT_PATH holds a certificate that could not be parsed",
+    );
+  }
+  return { thumbprintSha256, privateKey, x5c: certificate };
+}

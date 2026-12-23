@@ -7,6 +7,7 @@ import {
   SCANNER_APP,
   cloudEnv,
   finalize,
+  graphEnv,
   imageRef,
   plain,
   secret,
@@ -106,7 +107,7 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   return env;
 }
 
-function workerEnv(s: DeploySettings): EnvVar[] {
+function workerEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const env: EnvVar[] = [
     plain("WORKER_CONCURRENCY", "3"),
     // The worker serves no requests, but loadConfig requires at least one API token.
@@ -120,14 +121,7 @@ function workerEnv(s: DeploySettings): EnvVar[] {
     );
   }
   if (s.features.msGraph) {
-    if (!s.auth.graphClientId) {
-      throw new Error("features.msGraph is on but auth.graphClientId is unset");
-    }
-    env.push(
-      plain("MS_TENANT_ID", s.auth.tenantId),
-      plain("MS_CLIENT_ID", s.auth.graphClientId),
-      secret("MS_CLIENT_SECRET", "ms-client-secret"),
-    );
+    env.push(...graphEnv(s, o.coreIdentityClientId));
   }
   return env;
 }
@@ -176,7 +170,7 @@ const CORE_APPS: CoreApp[] = [
     port: null,
     external: () => false,
     maxReplicas: 1,
-    extra: (s) => workerEnv(s),
+    extra: (s, o) => workerEnv(s, o),
   },
 ];
 
