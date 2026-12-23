@@ -1,5 +1,6 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
+import { webGraphEndpoints } from "./cloud";
 
 // Defined as a standalone const (rather than inlined into the NextAuth()
 // call) so middleware.test.ts can import `authConfig.callbacks.jwt` directly
@@ -11,7 +12,7 @@ export const authConfig: NextAuthConfig = {
     MicrosoftEntraID({
       clientId: process.env.AUTH_ENTRA_CLIENT_ID!,
       clientSecret: process.env.AUTH_ENTRA_CLIENT_SECRET!,
-      issuer: `https://login.microsoftonline.com/${process.env.AUTH_ENTRA_TENANT_ID}/v2.0`,
+      issuer: `${webGraphEndpoints().authorityHost}/${process.env.AUTH_ENTRA_TENANT_ID}/v2.0`,
       authorization: {
         params: { scope: "openid profile email offline_access" },
       },

@@ -26,6 +26,8 @@
  *   `value`.
  */
 
+import { webGraphEndpoints } from "./cloud";
+
 interface GraphTokenResponse {
   access_token: string;
   expires_in: number;
@@ -52,15 +54,16 @@ async function getGraphAccessToken(): Promise<string> {
       "MS_TENANT_ID, MS_CLIENT_ID, and MS_CLIENT_SECRET must all be set for Graph API access.",
     );
   }
+  const endpoints = webGraphEndpoints();
   const res = await fetch(
-    `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
+    `${endpoints.authorityHost}/${tenantId}/oauth2/v2.0/token`,
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         client_id: clientId,
         client_secret: clientSecret,
-        scope: "https://graph.microsoft.com/.default",
+        scope: endpoints.graphScope,
         grant_type: "client_credentials",
       }),
     },
@@ -82,7 +85,7 @@ async function getGraphAccessToken(): Promise<string> {
 export async function resolveOidByEmail(email: string): Promise<string | null> {
   const token = await getGraphAccessToken();
   const res = await fetch(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(email)}?$select=id`,
+    `${webGraphEndpoints().graphBaseUrl}/users/${encodeURIComponent(email)}?$select=id`,
     { headers: { Authorization: `Bearer ${token}` } },
   );
   if (res.status === 404) return null;
@@ -114,7 +117,7 @@ export async function isUserInGroup(
 ): Promise<boolean> {
   const token = await getGraphAccessToken();
   const res = await fetch(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(oid)}/checkMemberGroups`,
+    `${webGraphEndpoints().graphBaseUrl}/users/${encodeURIComponent(oid)}/checkMemberGroups`,
     {
       method: "POST",
       headers: {
