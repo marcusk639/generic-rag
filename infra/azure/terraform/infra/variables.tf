@@ -192,3 +192,9 @@ variable "bot_app_id" {
   description = "Client id of the bot's single-tenant app registration; empty when the bot is off."
   type        = string
 }
+
+variable "bot_gov_acceptance" {
+  description = "Settings auth.bot.govAcceptance: the operator acknowledges that the Teams bot is unverified in GCC High and will run the runbook acceptance check (AZURE-DEPLOYMENT.md section 13). Required for the bot in usgovernment."
+  type        = bool
+  default     = false
+}

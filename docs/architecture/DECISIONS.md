@@ -612,6 +612,15 @@ Rejected alternatives for D-07:
 - **Consequences:** a failed token exchange now answers 412 (Teams retries, then offers the magic code) instead of
   re-sending the sign-in card. Every message with a question asks the token service for the user's token, as the SDK
   handler does. Live Teams sign-in with federated credentials is unverified until a tenant deploy.
+- **Government exception (Task E3):** in `AZURE_CLOUD=usgovernment` the bot serves GCC High only and must use
+  `ClientSecret`. Agents SDK 1.10.2 asks the managed identity for `api://AzureADTokenExchange` in every cloud
+  (`msalTokenProvider.js` `fetchExternalToken`), and an Entra US Government app registration only trusts
+  `api://AzureADTokenExchangeUSGov`, so `FederatedCredentials` cannot work there. `KbCloudAdapter` sends the
+  profile's Government scope (`https://api.botframework.us`) and token service; the SDK has no channel-service
+  setting and verifies Government tokens by issuer. The Government bot is unverified, so the bot, the settings and
+  Terraform all refuse it without the operator's acknowledgement (`BOT_GOV_ACCEPTANCE` /
+  `auth.bot.govAcceptance`); the acceptance check is in AZURE-DEPLOYMENT.md section 13. Revisit the `ClientSecret`
+  rule when an SDK release takes the exchange audience from the authority.
 - **Status:** active. **Source:** `apps/teams-bot/src/bot.ts`, `apps/teams-bot/src/adapter.ts`,
   `apps/teams-bot/src/config.ts`; [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 3.
 

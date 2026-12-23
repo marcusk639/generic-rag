@@ -110,3 +110,34 @@ run "gov_refuses_global_standard_for_generation" {
 
   expect_failures = [var.generation_sku_name]
 }
+
+# The Teams bot is unverified in GCC High (Task E3): Terraform refuses the Azure
+# Bot in usgovernment unless the operator acknowledges it (bot_gov_acceptance,
+# from settings auth.bot.govAcceptance).
+run "gov_refuses_the_bot_without_the_acceptance_acknowledgement" {
+  command = plan
+
+  variables {
+    teams_bot_enabled = true
+    tenant_id         = "00000000-0000-0000-0000-000000000002"
+    bot_app_id        = "00000000-0000-0000-0000-000000000006"
+  }
+
+  expect_failures = [azurerm_bot_service_azure_bot.this]
+}
+
+run "gov_plans_the_bot_once_acknowledged" {
+  command = plan
+
+  variables {
+    teams_bot_enabled  = true
+    tenant_id          = "00000000-0000-0000-0000-000000000002"
+    bot_app_id         = "00000000-0000-0000-0000-000000000006"
+    bot_gov_acceptance = true
+  }
+
+  assert {
+    condition     = length(azurerm_bot_service_azure_bot.this) == 1 && length(azurerm_bot_channel_ms_teams.this) == 1
+    error_message = "an acknowledged Government bot is planned with its Teams channel"
+  }
+}

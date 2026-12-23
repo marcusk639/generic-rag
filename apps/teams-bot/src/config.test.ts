@@ -16,6 +16,16 @@ const BASE = {
   DATABASE_URL: "postgres://rag:rag@localhost:5432/rag",
 };
 
+/** A GCC High bot as the Government deploy configures it (E3). */
+const GOV: Record<string, string> = {
+  ...BASE,
+  AZURE_CLOUD: "usgovernment",
+  M365_CLOUD: "gcchigh",
+  BOT_GOV_ACCEPTANCE: "true",
+  [BOT_ENV.authType]: "ClientSecret",
+  [BOT_ENV.clientSecret]: "test-only-secret",
+};
+
 describe("loadBotConfig", () => {
   it("loads a valid env", () => {
     expect(loadBotConfig(BASE).ragApiUrl).toBe("http://localhost:3000");
@@ -52,7 +62,10 @@ describe("loadBotConfig", () => {
       tenantId: TENANT,
       authType: "FederatedCredentials",
       federatedClientId: EDGE,
-      authorityEndpoint: `https://login.microsoftonline.com/${TENANT}`,
+      // The bare host: the SDK appends the tenant itself (and FIC does so
+      // unconditionally, so a tenant here would be doubled).
+      authorityEndpoint: "https://login.microsoftonline.com",
+      scopes: ["https://api.botframework.com"],
     });
     expect(connection).not.toHaveProperty("clientSecret");
   });
@@ -97,18 +110,94 @@ describe("loadBotConfig", () => {
   it("Bot Framework endpoints and the authority come from the cloud profile", () => {
     const pub = loadBotConfig(BASE);
     expect(pub.azureCloud).toBe("public");
-    expect(pub.botFramework.tokenService).toBe("https://api.botframework.com");
-    const gov = loadBotConfig({ ...BASE, AZURE_CLOUD: "usgovernment" });
+    expect(pub.govAcceptance).toBe(false);
+    expect(pub.botFramework).toEqual({
+      channelService: null,
+      scope: "https://api.botframework.com",
+      tokenService: "https://api.botframework.com",
+    });
+    const gov = loadBotConfig(GOV);
     expect(gov.connection.authorityEndpoint).toBe(
-      `https://login.microsoftonline.us/${TENANT}`,
+      "https://login.microsoftonline.us",
     );
-    expect(gov.botFramework.scope).toBe("https://api.botframework.us");
+    expect(gov.connection.scopes).toEqual(["https://api.botframework.us"]);
+    expect(gov.botFramework).toEqual({
+      channelService: "https://botframework.azure.us",
+      scope: "https://api.botframework.us",
+      tokenService: "https://tokengcch.botframework.azure.us",
+    });
+    expect(gov.govAcceptance).toBe(true);
     expect(() => loadBotConfig({ ...BASE, AZURE_CLOUD: "china" })).toThrow(
       /AZURE_CLOUD/,
     );
     expect(() => loadBotConfig({ ...BASE, M365_CLOUD: "nope" })).toThrow(
       /M365_CLOUD/,
     );
+  });
+
+  describe("Government (GCC High, Task E3)", () => {
+    it("refuses the bot in usgovernment without BOT_GOV_ACCEPTANCE=true", () => {
+      const { BOT_GOV_ACCEPTANCE: _omit, ...unacknowledged } = GOV;
+      expect(() => loadBotConfig(unacknowledged)).toThrow(
+        /BOT_GOV_ACCEPTANCE: must be "true" in usgovernment/,
+      );
+      expect(() =>
+        loadBotConfig({ ...GOV, BOT_GOV_ACCEPTANCE: "false" }),
+      ).toThrow(/BOT_GOV_ACCEPTANCE/);
+      expect(() =>
+        loadBotConfig({ ...GOV, BOT_GOV_ACCEPTANCE: "yes" }),
+      ).toThrow(/BOT_GOV_ACCEPTANCE/);
+    });
+
+    it("the acknowledgement is meaningless outside usgovernment, and refused there", () => {
+      expect(() =>
+        loadBotConfig({ ...BASE, BOT_GOV_ACCEPTANCE: "true" }),
+      ).toThrow(/BOT_GOV_ACCEPTANCE: is only read in usgovernment/);
+    });
+
+    it("refuses FederatedCredentials in usgovernment (SDK 1.10.2 requests the commercial exchange audience)", () => {
+      const {
+        [BOT_ENV.authType]: _a,
+        [BOT_ENV.clientSecret]: _s,
+        ...federated
+      } = GOV;
+      expect(() => loadBotConfig(federated)).toThrow(
+        /authType: FederatedCredentials is refused in usgovernment/,
+      );
+    });
+
+    it.each(["commercial", "gcc", "dod"])(
+      "refuses M365_CLOUD=%s with AZURE_CLOUD=usgovernment (only GCC High is wired)",
+      (m365) => {
+        expect(() => loadBotConfig({ ...GOV, M365_CLOUD: m365 })).toThrow(
+          /M365_CLOUD: must be gcchigh/,
+        );
+      },
+    );
+
+    it.each(["gcchigh", "dod"])(
+      "refuses a commercial bot for a %s tenant (Teams there needs an Azure Government bot)",
+      (m365) => {
+        expect(() => loadBotConfig({ ...BASE, M365_CLOUD: m365 })).toThrow(
+          /M365_CLOUD: .* needs AZURE_CLOUD=usgovernment/,
+        );
+      },
+    );
+
+    it("refuses a TOKEN_SERVICE_ENDPOINT that differs from the profile (the bot never reads it)", () => {
+      expect(() =>
+        loadBotConfig({
+          ...GOV,
+          TOKEN_SERVICE_ENDPOINT: "https://api.botframework.com",
+        }),
+      ).toThrow(/TOKEN_SERVICE_ENDPOINT/);
+      expect(
+        loadBotConfig({
+          ...GOV,
+          TOKEN_SERVICE_ENDPOINT: "https://tokengcch.botframework.azure.us/",
+        }).botFramework.tokenService,
+      ).toBe("https://tokengcch.botframework.azure.us");
+    });
   });
 
   describe("BOT_STATE_CONTAINER_URL", () => {
@@ -129,8 +218,7 @@ describe("loadBotConfig", () => {
         storageScope: "https://storage.azure.com/.default",
       });
       const gov = loadBotConfig({
-        ...BASE,
-        AZURE_CLOUD: "usgovernment",
+        ...GOV,
         BOT_STATE_CONTAINER_URL:
           "https://stragx.blob.core.usgovcloudapi.net/teams-bot-state",
       });

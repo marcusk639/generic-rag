@@ -205,3 +205,16 @@ run "no_bot_state_container_or_grant_when_teams_bot_enabled_is_false" {
     error_message = "no bot state resources when the bot is off"
   }
 }
+
+run "a_commercial_bot_needs_no_government_acknowledgement" {
+  command = plan
+
+  variables {
+    bot_gov_acceptance = false
+  }
+
+  assert {
+    condition     = length(azurerm_bot_service_azure_bot.this) == 1
+    error_message = "the acknowledgement gates only usgovernment"
+  }
+}

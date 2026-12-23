@@ -48,7 +48,7 @@ describe("cloud profile env", () => {
       cloud: { azure: "usgovernment", m365: "gcchigh" },
       location: "usgovvirginia",
       features: { teamsBot: true },
-      auth: { bot: BOT },
+      auth: { bot: { ...BOT, authType: "ClientSecret", govAcceptance: true } },
     });
     for (const name of [
       "rag-api",

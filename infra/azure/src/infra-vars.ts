@@ -44,6 +44,8 @@ export function buildInfraVars(
     teams_bot_enabled: s.features.teamsBot,
     tenant_id: s.auth.tenantId,
     bot_app_id: s.features.teamsBot ? (s.auth.bot?.appId ?? "") : "",
+    // Task E3: Terraform refuses the bot in usgovernment without it.
+    bot_gov_acceptance: s.auth.bot?.govAcceptance ?? false,
     openai_sku_name: openaiSkuName(s.openai.deploymentType),
     embedding_capacity_k: s.openai.embeddingCapacityK,
     generation_enabled: g !== null,

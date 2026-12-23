@@ -15,6 +15,12 @@ import { createBotStorage } from "./state.js";
 const config = loadBotConfig(process.env);
 const logger = createLogger();
 const authConfig = botAuthConfig(config);
+if (config.govAcceptance) {
+  logger.warn(
+    { azureCloud: config.azureCloud, m365Cloud: config.m365Cloud },
+    "Government Teams bot started under BOT_GOV_ACCEPTANCE: unverified in GCC High until the runbook acceptance check passes",
+  );
+}
 
 // Sign-in state, conversation history and token-exchange claims, in one
 // versioned store every replica shares (Blob on Azure; in-process for local

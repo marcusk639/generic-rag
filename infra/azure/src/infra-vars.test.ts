@@ -54,6 +54,7 @@ describe("buildInfraVars", () => {
       teams_bot_enabled: true,
       tenant_id: "00000000-0000-0000-0000-000000000002",
       bot_app_id: "00000000-0000-0000-0000-000000000006",
+      bot_gov_acceptance: false,
       openai_sku_name: "DataZoneStandard",
       embedding_capacity_k: 100,
       generation_enabled: true,
@@ -93,9 +94,22 @@ describe("buildInfraVars", () => {
         exampleSettings({
           cloud: { azure: "usgovernment", m365: "gcchigh" },
           location: "usgovvirginia",
+          features: { teamsBot: false },
         }),
       ).environment,
     ).toBe("usgovernment");
+  });
+
+  it("passes the operator's GCC High bot acknowledgement to Terraform", () => {
+    expect(
+      buildInfraVars(
+        exampleSettings({
+          cloud: { azure: "usgovernment", m365: "gcchigh" },
+          location: "usgovvirginia",
+          auth: { bot: { authType: "ClientSecret", govAcceptance: true } },
+        }),
+      ).bot_gov_acceptance,
+    ).toBe(true);
   });
 
   it("passes operatorPrincipalIds as operator_principal_ids", () => {

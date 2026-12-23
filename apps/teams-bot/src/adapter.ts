@@ -2,8 +2,10 @@ import {
   CloudAdapter,
   getAuthConfigWithDefaults,
 } from "@microsoft/agents-hosting";
+import type { Activity } from "@microsoft/agents-activity";
 import type {
   AuthConfiguration,
+  ConnectorClient,
   HeaderPropagationCollection,
   TurnContext,
   UserTokenClient,
@@ -47,11 +49,23 @@ export function botAuthConfig(config: BotConfig): AuthConfiguration {
 }
 
 /**
- * `CloudAdapter` whose Bot Framework token service and scope come from the
- * cloud profile (`azureEndpoints(AZURE_CLOUD).botFramework`, C1) instead of
- * the SDK's commercial defaults (`TOKEN_SERVICE_ENDPOINT` env /
- * `https://api.botframework.com`). The public values equal the SDK's; Task
- * E3 owns and verifies the Government ones.
+ * `CloudAdapter` whose Bot Framework endpoints come from the cloud profile
+ * (`azureEndpoints(AZURE_CLOUD).botFramework`, C1) instead of the SDK's
+ * commercial defaults. The public values equal the SDK's, so a commercial bot
+ * behaves exactly as the stock adapter; in usgovernment (Task E3):
+ *
+ * - user tokens (sign-in, SSO exchange) go to the profile's token service
+ *   with the Government scope (the SDK default is `TOKEN_SERVICE_ENDPOINT` /
+ *   `https://api.botframework.com`);
+ * - replies to the channel carry a token for `https://api.botframework.us`
+ *   (1.10.2 hardcodes `https://api.botframework.com` for Bot Service tokens,
+ *   cloudAdapter.js createConnectorClientWithIdentity).
+ *
+ * Agents SDK 1.10.2 has no channel-service setting: inbound Government tokens
+ * are verified through the issuer (`api.botframework.us`, keys from
+ * `login.botframework.azure.us`), which jwt-middleware.js derives from the
+ * `login.microsoftonline.us` authority, so `botFramework.channelService` is
+ * not passed anywhere.
  */
 export class KbCloudAdapter extends CloudAdapter {
   constructor(
@@ -59,6 +73,30 @@ export class KbCloudAdapter extends CloudAdapter {
     private readonly botFramework: BotConfig["botFramework"],
   ) {
     super(authConfig);
+  }
+
+  /**
+   * A Bot Service token carries no `azp`/`appid`, and the SDK then asks for a
+   * token to the commercial Bot Framework scope. Give it the profile's scope
+   * instead, on a copy (the SDK reads `azp` only to choose that scope; the
+   * token provider is chosen by `aud`). A caller that names its app id
+   * (agent to agent) and agentic requests keep the SDK's behaviour.
+   */
+  protected override createConnectorClientWithIdentity(
+    identity: Identity,
+    activity: Activity,
+    headers?: HeaderPropagationCollection,
+  ): Promise<ConnectorClient> {
+    const bareBotService =
+      identity?.aud &&
+      !identity.azp &&
+      !identity.appid &&
+      !activity.isAgenticRequest();
+    return super.createConnectorClientWithIdentity(
+      bareBotService ? { ...identity, azp: this.botFramework.scope } : identity,
+      activity,
+      headers,
+    );
   }
 
   protected override createUserTokenClient(

@@ -82,6 +82,12 @@ function teamsBotEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
       "BOT_STATE_CONTAINER_URL",
       `${o.blobAccountUrl}/${BOT_STATE_CONTAINER}`,
     ),
+    // Task E3: the bot refuses to start in usgovernment without the
+    // operator's acknowledgement (settings already required it). Its Bot
+    // Framework endpoints come from AZURE_CLOUD's profile, never from env.
+    ...(s.cloud.azure === "usgovernment" && bot.govAcceptance
+      ? [plain("BOT_GOV_ACCEPTANCE", "true")]
+      : []),
   ];
 }
 

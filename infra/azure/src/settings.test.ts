@@ -26,7 +26,75 @@ describe("loadSettings — Azure Government", () => {
   const gov = (s: RawSettings) => {
     s.cloud = { azure: "usgovernment", m365: "gcchigh" };
     s.location = "usgovvirginia";
+    s.features.teamsBot = false;
   };
+  /** A GCC High bot the operator has acknowledged (E3). */
+  const govBot = (s: RawSettings) => {
+    gov(s);
+    s.features.teamsBot = true;
+    s.auth.bot = {
+      ...(s.auth.bot as Record<string, unknown>),
+      authType: "ClientSecret",
+      govAcceptance: true,
+    };
+  };
+  const bot = (s: RawSettings) => s.auth.bot as Record<string, unknown>;
+
+  it("accepts an acknowledged GCC High bot under ClientSecret", () => {
+    expect(load(govBot).auth.bot?.govAcceptance).toBe(true);
+  });
+
+  it("usgovernment refuses features.teamsBot unless auth.bot.govAcceptance is true", () => {
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        delete bot(s).govAcceptance;
+      }),
+    ).toThrow(/auth\.bot\.govAcceptance.*unverified in GCC High/);
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        bot(s).govAcceptance = false;
+      }),
+    ).toThrow(/auth\.bot\.govAcceptance/);
+  });
+
+  it("usgovernment refuses the bot under FederatedCredentials", () => {
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        bot(s).authType = "FederatedCredentials";
+      }),
+    ).toThrow(/auth\.bot\.authType.*FederatedCredentials/);
+  });
+
+  it("usgovernment runs the bot only for a GCC High tenant", () => {
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        s.cloud = { azure: "usgovernment", m365: "dod" };
+      }),
+    ).toThrow(/cloud\.m365.*gcchigh/);
+  });
+
+  it("a commercial bot refuses a GCC High or DoD tenant", () => {
+    for (const m365 of ["gcchigh", "dod"]) {
+      expect(() =>
+        load((s) => {
+          s.cloud = { azure: "public", m365 };
+        }),
+      ).toThrow(/cloud\.m365.*usgovernment/);
+    }
+  });
+
+  it("govAcceptance is refused outside usgovernment and defaults to false", () => {
+    expect(loadSettings(examplePath).auth.bot?.govAcceptance).toBe(false);
+    expect(() =>
+      load((s) => {
+        bot(s).govAcceptance = true;
+      }),
+    ).toThrow(/auth\.bot\.govAcceptance.*usgovernment/);
+  });
 
   it("defaults the cloud to public/commercial", () => {
     expect(loadSettings(examplePath).cloud).toEqual({

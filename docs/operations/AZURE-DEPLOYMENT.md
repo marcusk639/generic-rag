@@ -150,7 +150,8 @@ no client secret; the bot refuses to start if one is set. `authType: "ClientSecr
 `microsoft-app-password`, which the deploy passes as `__clientSecret`. This credential is separate from the OAuth
 connection below, which the Bot Service token store uses for user sign-in (it can also be made secretless with the
 "AAD v2 with Federated Credentials" provider). UNVERIFIED against a live tenant: the first deploy should send the bot a
-DM and confirm an answer.
+DM and confirm an answer. In Azure Government `FederatedCredentials` is refused and the bot needs `"ClientSecret"`
+(section 13, "Teams bot in GCC High").
 
 **Teams bot state and replicas (Task E2).** The bot runs 1 to 3 replicas. They share one Blob container,
 `teams-bot-state`, in the originals account: the Agents SDK's sign-in state (the question waiting for the token
@@ -736,8 +737,68 @@ Unverified until a Government sandbox deploy, with what to do if wrong:
   the endpoint's DNS configuration.
 - **The Application Insights settings host.** It is left out of `EGRESS_ALLOWED_HOSTS` in Government. Once confirmed,
   add it through `extraEgressHosts`.
-- **The Teams bot.** GCC High needs the Government Bot Framework endpoints (`api.botframework.us`, channel service
-  `botframework.azure.us`, token service expected at `tokengcch.botframework.azure.us`). Keep `features.teamsBot` off
-  in Government until the bot passes a GCC High acceptance run (Task E3 of the
-  [gap closure plan](../superpowers/plans/2026-12-23-architecture-gap-closure.md)).
+- **The Teams bot.** Refused unless acknowledged; see "Teams bot in GCC High" below.
 - **Container Apps jobs and the KEDA `github-runner` scaler in Government** (needed only for the in-VNet CI runner).
+
+### Teams bot in GCC High (Task E3)
+
+The bot has never run in GCC High. The Microsoft 365 Agents SDK's support there and the Government token service
+host are unverified, so the settings, Terraform and the bot itself refuse a Government bot until you acknowledge
+that and commit to the acceptance check below.
+
+**Settings.** A Government bot needs all of:
+
+```json
+"cloud": { "azure": "usgovernment", "m365": "gcchigh" },
+"features": { "teamsBot": true },
+"auth": { "bot": { "authType": "ClientSecret", "govAcceptance": true, "...": "..." } }
+```
+
+- `cloud.m365` must be `gcchigh`. Teams in GCC High reaches only an Azure Government bot, and DoD is not wired: its
+  token service (`apiDoD.botframework.azure.us` in Microsoft's Bot Framework docs) is not in the cloud profile. A
+  commercial deployment (`cloud.azure: "public"`) refuses `gcchigh` and `dod` for the same reason.
+- `authType` must be `"ClientSecret"`, so Key Vault needs `microsoft-app-password` (section 3). Agents SDK 1.10.2
+  requests the managed-identity assertion for `api://AzureADTokenExchange` in every cloud, and an Entra US
+  Government app registration trusts only `api://AzureADTokenExchangeUSGov`, so `FederatedCredentials` cannot sign
+  in there ([D-42](../architecture/DECISIONS.md)).
+- `govAcceptance: true` is the acknowledgement. It becomes the Terraform variable `bot_gov_acceptance` (the Azure Bot
+  has a precondition on it) and the bot's `BOT_GOV_ACCEPTANCE=true` (the bot refuses to start without it and logs a
+  warning when it starts with it). It is refused outside `usgovernment`.
+
+**What the deploy wires.** `AZURE_CLOUD=usgovernment` gives the bot, from the cloud profile
+(`packages/core/src/cloud.ts`): the authority `https://login.microsoftonline.us/<tenant>`, the Bot Framework scope
+`https://api.botframework.us` for its own replies, and the token service `https://tokengcch.botframework.azure.us`
+for user sign-in. Inbound requests are verified against the Government issuers (`https://api.botframework.us`,
+keys from `login.botframework.azure.us`). `TOKEN_SERVICE_ENDPOINT` is not read; the bot refuses a value that
+differs from the profile.
+
+**Registrations, in the Government clouds.** Create the bot app registration in the GCC High tenant (Entra admin
+center for US Government), and the Azure Bot in the Azure Government portal (`portal.azure.us`); the deploy creates
+the Azure Bot. On the bot's OAuth connection, use the GCC High redirect URL
+`https://tokengcch.botframework.azure.us/.auth/web/redirect` on the app registration, and log in with
+`az cloud set --name AzureUSGovernment` before `az bot authsetting create` (section 3).
+
+**Acceptance check (manual, before anyone relies on the bot).** In the GCC High tenant, with the app package
+uploaded to Teams (`gov.teams.microsoft.us`):
+
+1. Open a 1:1 chat with the bot and ask a question about a document the test user may read. The bot should sign
+   the user in without a prompt (Teams SSO) and answer with citations.
+2. If a sign-in card appears instead, complete it; the bot should then answer the original question.
+3. Ask the same question as a second user with no access to that source. The answer must not use or cite it.
+4. Check the `rag-teams-bot` logs: the startup warning names `usgovernment`/`gcchigh`; there are no 401s on
+   `/api/messages`, no `AADSTS` errors and no token-service errors.
+
+Record the date, tenant, result and the token-service host the Azure Bot's OAuth connection actually uses (the host
+in the sign-in card's URL) here, under "Recorded acceptance runs". If the host is not
+`tokengcch.botframework.azure.us`, correct `botFramework.tokenService` for `usgovernment` in
+`packages/core/src/cloud.ts` and its test, and redeploy.
+
+What to look at when a step fails:
+
+| Symptom                                   | Likely cause                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| `/api/messages` answers 401               | Issuer or audience: the bot app id or tenant, or Teams is not sending Government tokens |
+| Replies fail with `AADSTS500011`/`700016` | The app registration is in the commercial tenant, or `microsoft-app-password` is wrong  |
+| Sign-in card loops or token errors        | The OAuth connection, its redirect URL, or the token service host                       |
+
+**Recorded acceptance runs.** None yet. Until one passes, treat a Government bot as a test deployment.

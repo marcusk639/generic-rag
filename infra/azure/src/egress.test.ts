@@ -30,7 +30,7 @@ describe("egressHosts", () => {
       exampleSettings({
         cloud: { azure: "usgovernment", m365: "gcchigh" },
         location: "usgovvirginia",
-        features: { appInsights: true },
+        features: { appInsights: true, teamsBot: false },
       }),
       exampleOutputs(),
     );

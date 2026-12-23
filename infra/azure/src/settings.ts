@@ -177,6 +177,13 @@ export const DeploySettingsSchema = z
           authType: z
             .enum(["FederatedCredentials", "ClientSecret"])
             .default("FederatedCredentials"),
+          /**
+           * Task E3: the bot is unverified in Azure Government / GCC High.
+           * `true` acknowledges that and commits the operator to the GCC High
+           * acceptance check (runbook section 13); required for the bot in
+           * usgovernment, refused elsewhere. The bot and Terraform check it too.
+           */
+          govAcceptance: z.boolean().default(false),
         })
         .optional(),
     }),
@@ -262,6 +269,9 @@ export const DeploySettingsSchema = z
         "is required when features.teamsBot is on",
       );
     }
+    if (s.features.teamsBot && s.auth.bot) {
+      teamsBotCloudIssues(s, ctx);
+    }
     if (s.features.msGraph && !s.auth.graphClientId) {
       fieldIssue(
         ctx,
@@ -279,6 +289,58 @@ export const DeploySettingsSchema = z
   });
 
 export type DeploySettings = z.infer<typeof DeploySettingsSchema>;
+
+/**
+ * The Teams bot's cloud rules (Task E3), mirrored in the bot's loadBotConfig
+ * and in Terraform's bot precondition:
+ *  - Teams in GCC High / DoD reaches only an Azure Government bot, and the
+ *    Government bot is wired for GCC High only (DoD's token service differs);
+ *  - Agents SDK 1.10.2 FederatedCredentials requests the commercial
+ *    token-exchange audience, so a Government bot needs ClientSecret;
+ *  - the Government bot is unverified, so it needs auth.bot.govAcceptance.
+ */
+function teamsBotCloudIssues(s: DeploySettings, ctx: z.RefinementCtx): void {
+  const bot = s.auth.bot;
+  if (!bot) return;
+  if (s.cloud.azure !== "usgovernment") {
+    if (s.cloud.m365 === "gcchigh" || s.cloud.m365 === "dod") {
+      fieldIssue(
+        ctx,
+        ["cloud", "m365"],
+        `${s.cloud.m365} needs cloud.azure usgovernment for the Teams bot (Teams there reaches only an Azure Government bot)`,
+      );
+    }
+    if (bot.govAcceptance) {
+      fieldIssue(
+        ctx,
+        ["auth", "bot", "govAcceptance"],
+        "applies only to cloud.azure usgovernment; remove it",
+      );
+    }
+    return;
+  }
+  if (s.cloud.m365 !== "gcchigh") {
+    fieldIssue(
+      ctx,
+      ["cloud", "m365"],
+      `must be gcchigh for the Teams bot in usgovernment (got ${s.cloud.m365}; DoD is not wired)`,
+    );
+  }
+  if (bot.authType === "FederatedCredentials") {
+    fieldIssue(
+      ctx,
+      ["auth", "bot", "authType"],
+      'FederatedCredentials is refused in usgovernment (Agents SDK 1.10.2 requests the commercial token-exchange audience); use "ClientSecret"',
+    );
+  }
+  if (!bot.govAcceptance) {
+    fieldIssue(
+      ctx,
+      ["auth", "bot", "govAcceptance"],
+      "must be true for features.teamsBot in usgovernment: the bot is unverified in GCC High until the acceptance check in AZURE-DEPLOYMENT.md section 13 passes",
+    );
+  }
+}
 
 /** Reads and validates a settings file. Throws a ZodError naming each offending field. */
 export function loadSettings(path: string): DeploySettings {

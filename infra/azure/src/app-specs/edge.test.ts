@@ -187,6 +187,29 @@ describe("edge app specs", () => {
     );
   });
 
+  it("a GCC High bot gets the Government cloud and BOT_GOV_ACCEPTANCE=true; a commercial bot gets no acknowledgement", () => {
+    const gov = envOf(
+      get(
+        specs({
+          location: "usgovvirginia",
+          cloud: { azure: "usgovernment", m365: "gcchigh" },
+          auth: { bot: { authType: "ClientSecret", govAcceptance: true } },
+        }),
+        "rag-teams-bot",
+      ),
+    );
+    expect(gov).toMatchObject({
+      AZURE_CLOUD: "usgovernment",
+      M365_CLOUD: "gcchigh",
+      BOT_GOV_ACCEPTANCE: "true",
+      [`${BOT_SETTINGS}authType`]: "ClientSecret",
+    });
+    expect(gov.TOKEN_SERVICE_ENDPOINT).toBeUndefined();
+    const pub = envOf(get(specs(), "rag-teams-bot"));
+    expect(pub.BOT_GOV_ACCEPTANCE).toBeUndefined();
+    expect(pub.AZURE_CLOUD).toBe("public");
+  });
+
   it("ClientSecret puts the app password on the bot from Key Vault, and no federated id", () => {
     const bot = get(
       specs({ auth: { bot: { authType: "ClientSecret" } } }),

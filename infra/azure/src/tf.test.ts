@@ -86,6 +86,7 @@ describe("tf", () => {
     const gov = exampleSettings({
       cloud: { azure: "usgovernment", m365: "gcchigh" },
       location: "usgovvirginia",
+      features: { teamsBot: false },
     });
     expect(backendConfigArgs(gov, "k")).toContain(
       "-backend-config=environment=usgovernment",

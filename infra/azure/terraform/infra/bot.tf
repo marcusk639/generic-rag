@@ -18,6 +18,12 @@ resource "azurerm_bot_service_azure_bot" "this" {
       condition     = var.bot_app_id != "" && var.tenant_id != ""
       error_message = "bot_app_id and tenant_id must be set when teams_bot_enabled is true."
     }
+    # Task E3: the Agents SDK bot and the Azure Bot resource are unverified in
+    # Azure Government / GCC High until the runbook acceptance check passes.
+    precondition {
+      condition     = var.environment != "usgovernment" || var.bot_gov_acceptance
+      error_message = "The Teams bot is unverified in Azure Government: set auth.bot.govAcceptance (bot_gov_acceptance) and run the GCC High acceptance check in AZURE-DEPLOYMENT.md section 13."
+    }
   }
 }
 
