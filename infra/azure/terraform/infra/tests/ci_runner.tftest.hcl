@@ -257,6 +257,12 @@ run "runner_job_has_no_ingress" {
     condition     = module.ci_runner[0].env["RAG_RUNNER_IN_VNET"] == "1"
     error_message = "the runner must set RAG_RUNNER_IN_VNET=1 (Task F2 skips leases on it)"
   }
+
+  # Final review #1: the hook that refuses every job but azure-deploy.yml on main.
+  assert {
+    condition     = module.ci_runner[0].env["ACTIONS_RUNNER_HOOK_JOB_STARTED"] == "/opt/rag-runner/job-started.sh"
+    error_message = "the runner must set the job-started hook baked into its image"
+  }
 }
 
 run "scale_rule_type_is_github_runner_with_labels_rag_vnet" {

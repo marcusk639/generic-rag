@@ -81,6 +81,10 @@ RUN curl -fsSL -o /tmp/runner.tar.gz \
   && chown -R runner:runner /home/runner/actions-runner
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/rag-runner-entrypoint
+# The job-started hook (ACTIONS_RUNNER_HOOK_JOB_STARTED, set by Terraform):
+# outside the runner directory, as GitHub asks, and root-owned so a job running
+# as `runner` cannot change it.
+COPY --chmod=0755 job-started.sh /opt/rag-runner/job-started.sh
 
 RUN install -d -o runner -g runner "${COREPACK_HOME}"
 

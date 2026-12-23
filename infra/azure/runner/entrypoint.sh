@@ -11,6 +11,11 @@ fail() {
   exit 64
 }
 
+# Terraform sets the job-started hook (job-started.sh); without it any job
+# could run here as the ci identity, so the runner does not start.
+[[ "${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}" == "/opt/rag-runner/job-started.sh" ]] ||
+  fail "ACTIONS_RUNNER_HOOK_JOB_STARTED must be /opt/rag-runner/job-started.sh"
+
 : "${GITHUB_APP_ID:?}" "${GITHUB_INSTALLATION_ID:?}" "${RUNNER_REPOSITORY:?}"
 [[ -n "${GITHUB_APP_KEY:-}" ]] || fail "GITHUB_APP_KEY is not set"
 [[ "$GITHUB_APP_ID" =~ ^[1-9][0-9]{0,19}$ ]] || fail "GITHUB_APP_ID must be a positive integer"

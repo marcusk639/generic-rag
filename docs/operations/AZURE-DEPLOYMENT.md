@@ -469,15 +469,26 @@ The pool's builds pull `node`, `python` and `ollama/ollama` from Docker Hub (ano
 the NAT IP), the warm base from GHCR and the scan model from the Ollama registry. `az acr build` passes no
 base-image credentials, so the GHCR warm-base package must be public for the in-VNet build (section 2, step 7).
 
-Any job that names the labels `self-hosted, rag-vnet` gets the `ci` identity's token from the job's identity
-endpoint, whichever workflow, branch or GitHub Environment it runs in: Environment protection rules gate the OIDC
-deployer, not this identity. Keep workflow changes behind review (branch protection, CODEOWNERS on
-`.github/workflows/`), and for a public repository require approval before workflows from forks run.
+Any job that runs on this runner can read the `ci` identity's token from the job's identity endpoint, whichever
+workflow, branch or GitHub Environment it comes from: Environment protection rules gate the OIDC deployer, not this
+identity. So the image carries a job-started hook, `/opt/rag-runner/job-started.sh`
+(`infra/azure/runner/job-started.sh`), and Terraform sets `ACTIONS_RUNNER_HOOK_JOB_STARTED` to that path in the
+job's environment; no workflow sets it, and the entrypoint refuses to start a runner without it. The runner runs the
+hook after a job is assigned and before any step, with the job's default variables, and a non-zero exit fails the
+job without running it ([GitHub: Running scripts before or after a job](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)).
+The hook refuses every job unless `GITHUB_EVENT_NAME` is `workflow_dispatch` (the deploy workflow's only trigger) and
+`GITHUB_WORKFLOW_REF` is `<owner>/<name>/.github/workflows/azure-deploy.yml@refs/heads/main`. Do not set `RAG_RUNNER`
+to `vnet` with a runner image built before this hook. Pushing to `main` remains the trust boundary: keep it behind
+branch protection and CODEOWNERS on `.github/workflows/`, and for a public repository require approval before
+workflows from forks run. Stronger still, on an organization: register the runner in a runner group restricted to
+selected workflows (`azure-deploy.yml@refs/heads/main`), so GitHub never assigns another job to it; this repository
+registers a repository-scoped runner, which cannot use runner groups.
 
 Unverified until a sandbox deploy: that the scaler accepts a secret that is a Key Vault reference, that the
 platform's KEDA version reads these metadata keys (`owner`, `repos`, `runnerScope`, `labels`,
 `targetWorkflowQueueLength`, `applicationID`, `installationID`, from the KEDA 2.22 docs), and both in Azure
-Government (section 13). Also unverified: `az login --identity` inside a Container Apps job, and Terraform's
+Government (section 13). Also unverified: the job-started hook refusing a job on a live runner (tested offline
+only), `az login --identity` inside a Container Apps job, and Terraform's
 managed-identity sign-in through `IDENTITY_ENDPOINT` with API version `2019-08-01` (the azurerm guide's Container Apps
 value) for the azurerm backend as well as the providers. For the build (D-44): an agent-pool `az acr build` end to
 end with the registry's public access off (the runner uploads the context to, and streams the log from,

@@ -40,11 +40,15 @@ locals {
 
   env = {
     # Task F2: the deploy CLI opens no leases on this runner.
-    RAG_RUNNER_IN_VNET     = "1"
-    AZURE_CLIENT_ID        = azurerm_user_assigned_identity.ci.client_id
-    GITHUB_APP_ID          = var.github_app_id
-    GITHUB_INSTALLATION_ID = var.github_installation_id
-    RUNNER_REPOSITORY      = var.github_repo
+    RAG_RUNNER_IN_VNET = "1"
+    # Final review #1: the image's job-started hook refuses every job but
+    # azure-deploy.yml on main (infra/azure/runner/job-started.sh). Set here,
+    # never by a workflow; the entrypoint will not start without it.
+    ACTIONS_RUNNER_HOOK_JOB_STARTED = "/opt/rag-runner/job-started.sh"
+    AZURE_CLIENT_ID                 = azurerm_user_assigned_identity.ci.client_id
+    GITHUB_APP_ID                   = var.github_app_id
+    GITHUB_INSTALLATION_ID          = var.github_installation_id
+    RUNNER_REPOSITORY               = var.github_repo
     # config.sh adds self-hosted, Linux and X64 itself.
     RUNNER_LABELS = "rag-vnet"
   }

@@ -636,7 +636,11 @@ Rejected alternatives for D-07:
 - **Consequences:** this reverses "self-hosted VNet runners" in D-38 and runbook sections 5 and 12. Leases remain
   for operators and for the GitHub-hosted path; the image build moved into the VNet in Task F3 (D-44, which also
   gives `ci` AcrPush on the registry). The `ci` identity cannot change its own role assignments; that
-  needs the bootstrap deployer. Workflows switch runners in Task F2. Unverified until a sandbox deploy: the scaler
+  needs the bootstrap deployer. Workflows switch runners in Task F2. Any job on the runner can read the `ci`
+  identity's token, so a job-started hook baked into the image (`ACTIONS_RUNNER_HOOK_JOB_STARTED`, set by
+  Terraform) refuses every job but `azure-deploy.yml@refs/heads/main` dispatched by hand; do not set `RAG_RUNNER` to
+  `vnet` without it. An organization runner group limited to selected workflows would be stronger still (runbook
+  section 5). Unverified until a sandbox deploy: the scaler
   reading a Key Vault-referenced secret, the job's KEDA version accepting these metadata keys, and Container Apps
   jobs and the `github-runner` scaler in Azure Government.
 - **Status:** active. **Source:** `infra/azure/terraform/modules/ci-runner/`, `infra/azure/runner/`;
