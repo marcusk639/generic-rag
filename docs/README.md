@@ -50,11 +50,12 @@ repeating it.
 
 ### Architecture
 
-| Doc                                             | Answers                                                                                                |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Packages, surfaces, ingestion pipeline, queue, schema, migrations, auth, startup gates, failure modes. |
-| [RETRIEVAL.md](architecture/RETRIEVAL.md)       | Hybrid search, the `/ask` pipeline stage by stage, chunking and embeddings.                            |
-| [DECISIONS.md](architecture/DECISIONS.md)       | The durable design decisions, why they were made, and what was rejected.                               |
+| Doc                                                                   | Answers                                                                                                                     |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [ARCHITECTURE.md](architecture/ARCHITECTURE.md)                       | Packages, surfaces, ingestion pipeline, queue, schema, migrations, auth, startup gates, failure modes.                      |
+| [RETRIEVAL.md](architecture/RETRIEVAL.md)                             | Hybrid search, the `/ask` pipeline stage by stage, chunking and embeddings.                                                 |
+| [DECISIONS.md](architecture/DECISIONS.md)                             | The durable design decisions, why they were made, and what was rejected.                                                    |
+| [SharePoint ACL spike](architecture/spikes/2026-12-sharepoint-acl.md) | Q1–Q5 for per-document SharePoint ACLs: how to run the read-only probe, what answers each, what B4/B6 assume until it runs. |
 
 ### Reference
 
