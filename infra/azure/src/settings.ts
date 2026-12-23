@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { US_AZURE_REGIONS } from "@rag/core";
+import { US_AZURE_REGIONS, US_GOV_AZURE_REGIONS } from "@rag/core";
 import { z } from "zod";
 
 export type ServiceKey =
@@ -60,6 +60,15 @@ export const DeploySettingsSchema = z
     subscriptionId: z.guid(),
     resourceGroup: z.string().min(1),
     location: z.string().min(1).default("eastus2"),
+    /** AZURE_CLOUD and M365_CLOUD for the apps; `azure` also picks the Terraform environment (D-40). */
+    cloud: z
+      .object({
+        azure: z.enum(["public", "usgovernment"]).default("public"),
+        m365: z
+          .enum(["commercial", "gcc", "gcchigh", "dod"])
+          .default("commercial"),
+      })
+      .default({ azure: "public", m365: "commercial" }),
     complianceMode: z.enum(["none", "strict"]),
     deployerPrincipalId: z.guid(),
     /** People or groups who may run the CLI themselves (e.g. the first infra phase): Secrets Officer + AcrPush. */
@@ -159,6 +168,32 @@ export const DeploySettingsSchema = z
       }
       seen.add(id.toLowerCase());
     });
+    const government = s.cloud.azure === "usgovernment";
+    if (government) {
+      // Government offers Standard and DataZoneStandard (and provisioned
+      // types), never GlobalStandard, whatever the compliance mode.
+      if (s.openai.deploymentType === "global") {
+        fieldIssue(
+          ctx,
+          ["openai", "deploymentType"],
+          '"global" is not offered in Azure Government',
+        );
+      }
+      if (s.openai.generation?.deploymentType === "global") {
+        fieldIssue(
+          ctx,
+          ["openai", "generation", "deploymentType"],
+          '"global" is not offered in Azure Government',
+        );
+      }
+      if (!(US_GOV_AZURE_REGIONS as readonly string[]).includes(s.location)) {
+        fieldIssue(
+          ctx,
+          ["location"],
+          `"${s.location}" is not an Azure Government region (${US_GOV_AZURE_REGIONS.join(", ")})`,
+        );
+      }
+    }
     if (s.complianceMode === "strict") {
       if (s.openai.deploymentType === "global") {
         fieldIssue(
@@ -174,7 +209,8 @@ export const DeploySettingsSchema = z
           '"global" is refused under strict compliance',
         );
       }
-      if (!US_AZURE_REGIONS.includes(s.location)) {
+      // A Government location is checked above, against the Government list.
+      if (!government && !US_AZURE_REGIONS.includes(s.location)) {
         fieldIssue(
           ctx,
           ["location"],

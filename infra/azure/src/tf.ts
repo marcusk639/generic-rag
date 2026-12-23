@@ -37,6 +37,8 @@ export function backendConfigArgs(s: DeploySettings, key: string): string[] {
     `key=${key}`,
     `subscription_id=${s.subscriptionId}`,
     "use_azuread_auth=true",
+    // The state account's cloud, matching the providers' `environment`.
+    `environment=${s.cloud.azure}`,
   ].map((pair) => `-backend-config=${pair}`);
 }
 

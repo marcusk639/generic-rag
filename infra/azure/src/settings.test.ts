@@ -18,8 +18,66 @@ type RawSettings = {
   deployerPrincipalId?: unknown;
   operatorPrincipalIds?: unknown;
   secretEnv?: Record<string, Record<string, string>>;
+  cloud?: Record<string, string>;
 };
 const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
+
+describe("loadSettings — Azure Government", () => {
+  const gov = (s: RawSettings) => {
+    s.cloud = { azure: "usgovernment", m365: "gcchigh" };
+    s.location = "usgovvirginia";
+  };
+
+  it("defaults the cloud to public/commercial", () => {
+    expect(loadSettings(examplePath).cloud).toEqual({
+      azure: "public",
+      m365: "commercial",
+    });
+  });
+
+  it("accepts a Government environment", () => {
+    expect(load(gov).cloud).toEqual({ azure: "usgovernment", m365: "gcchigh" });
+  });
+
+  it("usgovernment refuses openai.deploymentType global", () => {
+    expect(() =>
+      load((s) => {
+        gov(s);
+        s.openai.deploymentType = "global";
+      }),
+    ).toThrow(/openai\.deploymentType.*Azure Government/);
+  });
+
+  it("usgovernment refuses a global generation override", () => {
+    expect(() =>
+      load((s) => {
+        gov(s);
+        s.openai.generation = {
+          ...(s.openai.generation ?? {}),
+          deploymentType: "global",
+        };
+      }),
+    ).toThrow(/openai\.generation\.deploymentType.*Azure Government/);
+  });
+
+  it("usgovernment requires location in US_GOV_AZURE_REGIONS", () => {
+    expect(() =>
+      load((s) => {
+        gov(s);
+        s.location = "eastus2";
+      }),
+    ).toThrow(/location.*Azure Government/);
+  });
+
+  it("strict accepts a Government region in the Government cloud", () => {
+    const s = load((raw) => {
+      gov(raw);
+      raw.complianceMode = "strict";
+      raw.features.contentScanner = true;
+    });
+    expect(s.location).toBe("usgovvirginia");
+  });
+});
 
 /** Writes `mutate(example)` to a temp file and loads it. */
 function load(mutate: (s: RawSettings) => void): DeploySettings {

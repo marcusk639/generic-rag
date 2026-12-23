@@ -637,3 +637,37 @@ Assumptions still _to prove at a sandbox deploy_:
 - That a cancelled or timed-out job's signal reaches the CLI through `pnpm` and `tsx`, and that the runner's grace
   period before SIGKILL is long enough to close the open leases. Anything left is closed by the hourly sweep.
 - That the exporter tolerates a blocked OneSettings host (not verified).
+
+## 13. Deploying to Azure Government
+
+Set `cloud` in the settings file ([D-40](../architecture/DECISIONS.md)):
+
+```json
+"location": "usgovvirginia",
+"cloud": { "azure": "usgovernment", "m365": "gcchigh" }
+```
+
+- `cloud.azure` becomes the Terraform `environment` (both providers and the state backend) and every app's
+  `AZURE_CLOUD`; `cloud.m365` becomes `M365_CLOUD` (Graph and sign-in: `gcc` stays on commercial Graph, `gcchigh`
+  and `dod` are sovereign).
+- Settings refuse a Government `location` outside `usgovvirginia` and `usgovarizona`, and refuse
+  `openai.deploymentType` (or the generation override) `global`: Azure Government offers `Standard`,
+  `DataZoneStandard` and the provisioned types only. `text-embedding-3-large` is `DataZoneStandard` there.
+- The nine private DNS zones switch to their Government names (`infra/azure/terraform/infra/network.tf`), and the Blob
+  URL uses `core.usgovcloudapi.net`.
+- Under strict mode, `AZURE_OPENAI_ENDPOINT` must be a host of the configured cloud, so a Government deployment cannot
+  send data to a commercial resource.
+- Run `az cloud set --name AzureUSGovernment` before `az login`, and log in to the Government tenant.
+
+Unverified until a Government sandbox deploy, with what to do if wrong:
+
+- **The Azure OpenAI private DNS zone.** Microsoft lists no `privatelink.openai.azure.us`; the endpoint uses
+  `privatelink.cognitiveservices.azure.us`. If the private endpoint does not resolve, add the zone Azure reports for
+  the endpoint's DNS configuration.
+- **The Application Insights settings host.** It is left out of `EGRESS_ALLOWED_HOSTS` in Government. Once confirmed,
+  add it through `extraEgressHosts`.
+- **The Teams bot.** GCC High needs the Government Bot Framework endpoints (`api.botframework.us`, channel service
+  `botframework.azure.us`, token service expected at `tokengcch.botframework.azure.us`). Keep `features.teamsBot` off
+  in Government until the bot passes a GCC High acceptance run (Task E3 of the
+  [gap closure plan](../superpowers/plans/2026-12-23-architecture-gap-closure.md)).
+- **Container Apps jobs and the KEDA `github-runner` scaler in Government** (needed only for the in-VNet CI runner).

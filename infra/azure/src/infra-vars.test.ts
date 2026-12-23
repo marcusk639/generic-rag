@@ -42,6 +42,7 @@ describe("buildInfraVars", () => {
   it("carries the foundation variables and the data-service variables", () => {
     const vars = buildInfraVars(exampleSettings());
     expect(vars).toEqual({
+      environment: "public",
       name: "example",
       name_salt: "",
       location: "eastus2",
@@ -81,6 +82,18 @@ describe("buildInfraVars", () => {
       openai_sku_name: "Standard",
       generation_sku_name: "DataZoneStandard",
     });
+  });
+
+  it("passes the Azure cloud as the Terraform environment", () => {
+    expect(buildInfraVars(exampleSettings()).environment).toBe("public");
+    expect(
+      buildInfraVars(
+        exampleSettings({
+          cloud: { azure: "usgovernment", m365: "gcchigh" },
+          location: "usgovvirginia",
+        }),
+      ).environment,
+    ).toBe("usgovernment");
   });
 
   it("passes operatorPrincipalIds as operator_principal_ids", () => {

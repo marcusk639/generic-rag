@@ -78,7 +78,18 @@ describe("tf", () => {
       "-backend-config=key=example/infra.tfstate",
       `-backend-config=subscription_id=${s.subscriptionId}`,
       "-backend-config=use_azuread_auth=true",
+      "-backend-config=environment=public",
     ]);
+  });
+
+  it("backend config names the Government environment for usgovernment", () => {
+    const gov = exampleSettings({
+      cloud: { azure: "usgovernment", m365: "gcchigh" },
+      location: "usgovvirginia",
+    });
+    expect(backendConfigArgs(gov, "k")).toContain(
+      "-backend-config=environment=usgovernment",
+    );
   });
 
   it("every init reconfigures", async () => {

@@ -3,6 +3,7 @@ import type { InfraOutputs } from "../infra-outputs.js";
 import type { DeploySettings } from "../settings.js";
 import {
   SCANNER_APP,
+  cloudEnv,
   finalize,
   imageRef,
   plain,
@@ -17,6 +18,7 @@ function clientEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     : "http://rag-api";
   return [
     plain("NODE_ENV", "production"),
+    ...cloudEnv(s),
     plain("RAG_API_URL", apiUrl),
     secret("DATABASE_URL", "database-url"),
     plain("DATABASE_SSL", "require"),

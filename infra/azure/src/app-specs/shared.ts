@@ -55,6 +55,16 @@ export const secret = (name: string, secretRef: string): EnvVar => ({
   secretRef,
 });
 
+/** The cloud profile (D-40) for every Node app: api, mcp, worker, migrate, web and teams-bot. */
+export function cloudEnv(s: {
+  cloud: { azure: string; m365: string };
+}): EnvVar[] {
+  return [
+    plain("AZURE_CLOUD", s.cloud.azure),
+    plain("M365_CLOUD", s.cloud.m365),
+  ];
+}
+
 export function imageRef(
   outputs: InfraOutputs,
   repo: string,

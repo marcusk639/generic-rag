@@ -174,7 +174,7 @@ async function applyStage(
   deps: DeployDeps,
 ): Promise<void> {
   const vars = await deps.tempFile(
-    JSON.stringify(buildAppsVars(specs, o, s.location)),
+    JSON.stringify(buildAppsVars(specs, o, s.location, s.cloud.azure)),
     VAR_FILE_SUFFIX,
   );
   try {

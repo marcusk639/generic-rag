@@ -35,6 +35,44 @@ const strict = {
   features: { contentScanner: true },
 } as const;
 
+describe("cloud profile env", () => {
+  const BOT = {
+    appId: "00000000-0000-0000-0000-000000000009",
+    appIdUri: "api://bot",
+    ssoScope: "access_as_user",
+    oauthConnectionName: "sso",
+  };
+
+  it("app specs set AZURE_CLOUD and M365_CLOUD on every core and edge app", () => {
+    const list = specs({
+      cloud: { azure: "usgovernment", m365: "gcchigh" },
+      location: "usgovvirginia",
+      features: { teamsBot: true },
+      auth: { bot: BOT },
+    });
+    for (const name of [
+      "rag-api",
+      "rag-mcp",
+      "rag-worker",
+      "rag-migrate",
+      "rag-web",
+      "rag-teams-bot",
+    ]) {
+      const env = envOf(get(list, name));
+      expect(env.AZURE_CLOUD, name).toBe("usgovernment");
+      expect(env.M365_CLOUD, name).toBe("gcchigh");
+    }
+  });
+
+  it("the parser and the scanner, which never read them, get neither", () => {
+    const list = specs({ features: { contentScanner: true } });
+    for (const name of ["rag-parser", "rag-ollama-scanner"]) {
+      const env = envOf(get(list, name));
+      expect(env.AZURE_CLOUD, name).toBeUndefined();
+    }
+  });
+});
+
 describe("core app specs", () => {
   it("parser is internal-only on 8000 with allowInsecure and the parser-secret reference", () => {
     const p = get(specs(), "rag-parser");
@@ -290,15 +328,17 @@ describe("core app specs", () => {
     );
   });
 
-  it("migrate job runs the worker image's migrate entrypoint with only database env", () => {
+  it("migrate job runs the worker image's migrate entrypoint with only database and cloud env", () => {
     const m = get(specs(), "rag-migrate");
     expect(m.kind).toBe("job");
     expect(m.image).toBe(`acrragexample.azurecr.io/rag-worker:${TAG}`);
     expect(m.command).toEqual(["node", "node_modules/@rag/db/dist/migrate.js"]);
     expect(m.env.map((e) => e.name).sort()).toEqual([
+      "AZURE_CLOUD",
       "DATABASE_SSL",
       "DATABASE_URL",
       "LOG_LEVEL",
+      "M365_CLOUD",
       "NODE_ENV",
     ]);
     expect(m.replicaTimeoutSeconds).toBe(1800);

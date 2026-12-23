@@ -1,3 +1,14 @@
+variable "environment" {
+  description = "Azure cloud (AZURE_CLOUD): public or usgovernment. Picks the provider endpoints, private DNS zones and the storage suffix."
+  type        = string
+  default     = "public"
+
+  validation {
+    condition     = contains(["public", "usgovernment"], var.environment)
+    error_message = "environment must be public or usgovernment."
+  }
+}
+
 variable "name" {
   description = "Environment name (2-8 lowercase alphanumerics)."
   type        = string
@@ -68,6 +79,13 @@ variable "openai_sku_name" {
     condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.openai_sku_name)
     error_message = "openai_sku_name must be Standard, DataZoneStandard or GlobalStandard."
   }
+
+  # Azure Government offers Standard and DataZoneStandard (and provisioned
+  # types), never GlobalStandard.
+  validation {
+    condition     = !(var.environment == "usgovernment" && var.openai_sku_name == "GlobalStandard")
+    error_message = "GlobalStandard is not offered in Azure Government."
+  }
 }
 
 variable "generation_sku_name" {
@@ -77,6 +95,11 @@ variable "generation_sku_name" {
   validation {
     condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.generation_sku_name)
     error_message = "generation_sku_name must be Standard, DataZoneStandard or GlobalStandard."
+  }
+
+  validation {
+    condition     = !(var.environment == "usgovernment" && var.generation_sku_name == "GlobalStandard")
+    error_message = "GlobalStandard is not offered in Azure Government."
   }
 }
 

@@ -5,6 +5,7 @@ import type { DeploySettings, ServiceKey } from "../settings.js";
 import {
   COMPLIANCE_VOLUME,
   SCANNER_APP,
+  cloudEnv,
   finalize,
   imageRef,
   plain,
@@ -19,6 +20,7 @@ function sharedEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const rpm = Math.floor((s.openai.embeddingCapacityK * 6 * 8) / 10);
   const env: EnvVar[] = [
     plain("NODE_ENV", "production"),
+    ...cloudEnv(s),
     secret("DATABASE_URL", "database-url"),
     plain("DATABASE_SSL", "require"),
     plain("PARSER_URL", "http://rag-parser"),
@@ -227,7 +229,11 @@ function buildParser(o: InfraOutputs, tag: string): AppSpec {
   });
 }
 
-function buildMigrate(o: InfraOutputs, tag: string): AppSpec {
+function buildMigrate(
+  s: DeploySettings,
+  o: InfraOutputs,
+  tag: string,
+): AppSpec {
   return finalize({
     kind: "job",
     name: "rag-migrate",
@@ -241,6 +247,7 @@ function buildMigrate(o: InfraOutputs, tag: string): AppSpec {
     probePath: null,
     env: [
       plain("NODE_ENV", "production"),
+      ...cloudEnv(s),
       secret("DATABASE_URL", "database-url"),
       plain("DATABASE_SSL", "require"),
       plain("LOG_LEVEL", "info"),
@@ -260,6 +267,6 @@ export function buildCoreSpecs(
   return [
     buildParser(o, tag),
     ...CORE_APPS.map((app) => buildCoreApp(app, s, o, tag)),
-    buildMigrate(o, tag),
+    buildMigrate(s, o, tag),
   ];
 }

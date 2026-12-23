@@ -1,15 +1,37 @@
 locals {
-  private_dns_zones = {
-    openai   = "privatelink.openai.azure.com"
-    blob     = "privatelink.blob.core.windows.net"
-    vault    = "privatelink.vaultcore.azure.net"
-    postgres = "privatelink.postgres.database.azure.com"
-    registry = "privatelink.azurecr.io"
-    monitor  = "privatelink.monitor.azure.com"
-    oms      = "privatelink.oms.opinsights.azure.com"
-    ods      = "privatelink.ods.opinsights.azure.com"
-    agentsvc = "privatelink.agentsvc.azure-automation.net"
+  private_dns_zones_by_environment = {
+    public = {
+      openai   = "privatelink.openai.azure.com"
+      blob     = "privatelink.blob.core.windows.net"
+      vault    = "privatelink.vaultcore.azure.net"
+      postgres = "privatelink.postgres.database.azure.com"
+      registry = "privatelink.azurecr.io"
+      monitor  = "privatelink.monitor.azure.com"
+      oms      = "privatelink.oms.opinsights.azure.com"
+      ods      = "privatelink.ods.opinsights.azure.com"
+      agentsvc = "privatelink.agentsvc.azure-automation.net"
+    }
+    # Microsoft lists no privatelink.openai.azure.us zone; the Azure OpenAI
+    # endpoint uses the cognitiveservices zone in Government (UNVERIFIED until
+    # a Government sandbox deploy resolves the endpoint through it).
+    usgovernment = {
+      openai   = "privatelink.cognitiveservices.azure.us"
+      blob     = "privatelink.blob.core.usgovcloudapi.net"
+      vault    = "privatelink.vaultcore.usgovcloudapi.net"
+      postgres = "privatelink.postgres.database.usgovcloudapi.net"
+      registry = "privatelink.azurecr.us"
+      monitor  = "privatelink.monitor.azure.us"
+      oms      = "privatelink.oms.opinsights.azure.us"
+      ods      = "privatelink.ods.opinsights.azure.us"
+      agentsvc = "privatelink.agentsvc.azure-automation.us"
+    }
   }
+  private_dns_zones = local.private_dns_zones_by_environment[var.environment]
+
+  storage_suffix = {
+    public       = "core.windows.net"
+    usgovernment = "core.usgovcloudapi.net"
+  }[var.environment]
 }
 
 resource "azurerm_virtual_network" "this" {

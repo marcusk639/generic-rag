@@ -76,7 +76,7 @@ output "postgres_database" {
 }
 
 output "blob_account_url" {
-  value = "https://${azapi_resource.storage.name}.blob.core.windows.net"
+  value = "https://${azapi_resource.storage.name}.blob.${local.storage_suffix}"
 }
 
 output "blob_account_name" {

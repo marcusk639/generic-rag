@@ -32,6 +32,7 @@ export function buildInfraVars(
 ): Record<string, unknown> {
   const g = s.openai.generation;
   return {
+    environment: s.cloud.azure,
     name: s.name,
     name_salt: s.nameSalt,
     location: s.location,

@@ -6,8 +6,10 @@ export function buildAppsVars(
   specs: AppSpec[],
   outputs: InfraOutputs,
   location: string,
+  environment: "public" | "usgovernment",
 ): Record<string, unknown> {
   return {
+    environment,
     location,
     container_apps_environment_id: outputs.containerAppsEnvironmentId,
     acr_login_server: outputs.acrLoginServer,
