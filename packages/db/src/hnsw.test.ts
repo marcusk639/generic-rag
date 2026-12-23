@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { resolveCandidatePool, resolveEfSearch } from "./hnsw.js";
+import {
+  iterativeScanStatements,
+  resolveCandidatePool,
+  resolveEfSearch,
+} from "./hnsw.js";
+
+describe("iterativeScanStatements", () => {
+  it("emits no statements when off", () =>
+    expect(iterativeScanStatements("off")).toEqual([]));
+
+  it("sets strict_order", () =>
+    expect(iterativeScanStatements("strict_order")).toEqual([
+      "SET LOCAL hnsw.iterative_scan = strict_order",
+    ]));
+
+  it("adds max_scan_tuples when given", () =>
+    expect(iterativeScanStatements("relaxed_order", 40000)).toContain(
+      "SET LOCAL hnsw.max_scan_tuples = 40000",
+    ));
+
+  it("rejects a non-integer max_scan_tuples", () =>
+    expect(() => iterativeScanStatements("strict_order", 1.5)).toThrow());
+});
 
 describe("resolveEfSearch", () => {
   it("defaults to 100 when the candidate pool fits", () => {

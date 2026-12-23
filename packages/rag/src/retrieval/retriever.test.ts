@@ -40,6 +40,23 @@ describe("Retriever.search", () => {
     );
   });
 
+  it("passes the configured HNSW iterative scan and tuple cap to hybrid search", async () => {
+    hybridSearch.mockResolvedValue([]);
+    const retriever = new Retriever({} as never, new FakeEmbedder(), {
+      ...DEFAULTS,
+      iterativeScan: "strict_order",
+      maxScanTuples: 40000,
+    });
+    await retriever.search({ query: "q" }, ADMIN_SCOPE);
+    expect(hybridSearch).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        iterativeScan: "strict_order",
+        maxScanTuples: 40000,
+      }),
+    );
+  });
+
   it("always passes the LABELS_NEVER_ALLOW ceiling, admin scope included", async () => {
     hybridSearch.mockResolvedValue([]);
     const retriever = new Retriever({} as never, new FakeEmbedder(), DEFAULTS);

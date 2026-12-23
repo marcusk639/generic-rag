@@ -28,3 +28,42 @@ export function resolveEfSearch(densePool: number, override?: number): number {
 export function resolveCandidatePool(topK: number, multiplier: number): number {
   return Math.max(topK, Math.min(topK * multiplier, EF_SEARCH_MAX));
 }
+
+export type IterativeScanMode = "off" | "strict_order" | "relaxed_order";
+
+const ITERATIVE_SCAN_MODES: ReadonlySet<string> = new Set([
+  "off",
+  "strict_order",
+  "relaxed_order",
+]);
+
+/**
+ * `SET LOCAL` statements for pgvector's iterative index scan (0.8.0+). With a
+ * selective filter, a plain HNSW scan stops after `ef_search` tuples and the
+ * filter can leave fewer than `LIMIT` rows; an iterative scan keeps walking
+ * the graph until the limit is met or `max_scan_tuples` is reached. The values
+ * are interpolated raw, so both are validated here: the mode against a fixed
+ * set, the tuple cap as a positive integer.
+ */
+export function iterativeScanStatements(
+  mode: IterativeScanMode,
+  maxScanTuples?: number,
+): string[] {
+  if (!ITERATIVE_SCAN_MODES.has(mode)) {
+    throw new Error(`invalid hnsw iterative scan mode: ${String(mode)}`);
+  }
+  if (
+    maxScanTuples !== undefined &&
+    (!Number.isInteger(maxScanTuples) || maxScanTuples <= 0)
+  ) {
+    throw new Error(
+      `hnsw max_scan_tuples must be a positive integer, got ${maxScanTuples}`,
+    );
+  }
+  if (mode === "off") return [];
+  const statements = [`SET LOCAL hnsw.iterative_scan = ${mode}`];
+  if (maxScanTuples !== undefined) {
+    statements.push(`SET LOCAL hnsw.max_scan_tuples = ${maxScanTuples}`);
+  }
+  return statements;
+}

@@ -54,6 +54,8 @@ export async function buildTestApi(opts: {
     denseWeight: config.retrieval.hybridDenseWeight,
     sparseWeight: config.retrieval.hybridSparseWeight,
     neverAllowLabels: config.labels.neverAllow,
+    iterativeScan: config.retrieval.hnswIterativeScan,
+    maxScanTuples: config.retrieval.hnswMaxScanTuples,
   });
 
   // pg-boss is required by the CoreDeps interface even though we never invoke any

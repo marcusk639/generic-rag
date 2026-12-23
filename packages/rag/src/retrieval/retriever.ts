@@ -6,7 +6,7 @@ import {
   type RetrievalQuery,
   type RetrievalResult,
 } from "@rag/core";
-import { hybridSearch, type Db } from "@rag/db";
+import { hybridSearch, type Db, type IterativeScanMode } from "@rag/db";
 
 /**
  * Orchestrates a single retrieval call:
@@ -37,6 +37,10 @@ export class Retriever {
        * for none. The current label policy is applied by hybridSearch.
        */
       neverAllowLabels: readonly string[];
+      /** HNSW_ITERATIVE_SCAN (config.retrieval.hnswIterativeScan). */
+      iterativeScan?: IterativeScanMode;
+      /** HNSW_MAX_SCAN_TUPLES (config.retrieval.hnswMaxScanTuples). */
+      maxScanTuples?: number;
     },
     /**
      * Optional reranking stage. When a reranker is provided, the retriever
@@ -110,6 +114,8 @@ export class Retriever {
         dense: this.defaults.denseWeight,
         sparse: this.defaults.sparseWeight,
       },
+      iterativeScan: this.defaults.iterativeScan,
+      maxScanTuples: this.defaults.maxScanTuples,
     });
 
     if (!this.reranker) return results;

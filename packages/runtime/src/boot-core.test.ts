@@ -13,6 +13,10 @@ const spies = vi.hoisted(() => ({
   createEmbeddingProvider: vi.fn(),
   assertRequiredIndexes: vi.fn(async (_runner: unknown) => {}),
   createIndexExistenceRunner: vi.fn((_db: unknown) => ({ runner: true })),
+  assertPgvectorSupportsIterativeScan: vi.fn(
+    async (_read: unknown, _mode: unknown) => {},
+  ),
+  createPgvectorVersionReader: vi.fn((_db: unknown) => "version-reader"),
 }));
 const db = vi.hoisted(() => ({ handle: { db: true } }));
 const createDb = vi.hoisted(() =>
@@ -49,6 +53,9 @@ vi.mock("@rag/db", async (importOriginal) => {
     createDb,
     assertRequiredIndexes: spies.assertRequiredIndexes,
     createIndexExistenceRunner: spies.createIndexExistenceRunner,
+    assertPgvectorSupportsIterativeScan:
+      spies.assertPgvectorSupportsIterativeScan,
+    createPgvectorVersionReader: spies.createPgvectorVersionReader,
   };
 });
 
@@ -112,6 +119,23 @@ describe("bootCore", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("checks pgvector supports the configured iterative scan over the graph's db", async () => {
+    await bootCore(config({ HNSW_ITERATIVE_SCAN: "relaxed_order" }), logger);
+    expect(spies.createPgvectorVersionReader).toHaveBeenCalledWith(db.handle);
+    expect(spies.assertPgvectorSupportsIterativeScan).toHaveBeenCalledWith(
+      "version-reader",
+      "relaxed_order",
+    );
+  });
+
+  it("closes the graph and rethrows when pgvector is too old for the iterative scan", async () => {
+    const old = new Error("pgvector 0.7.4 has no hnsw.iterative_scan");
+    spies.assertPgvectorSupportsIterativeScan.mockRejectedValueOnce(old);
+    await expect(bootCore(config(), logger)).rejects.toBe(old);
+    expect(spies.stop).toHaveBeenCalledTimes(1);
+    expect(spies.closeDb).toHaveBeenCalledTimes(1);
   });
 
   it("asserts the indexes over the graph's db and returns the shared graph", async () => {

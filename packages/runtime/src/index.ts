@@ -33,9 +33,11 @@ import {
 } from "@rag/core";
 import {
   assertEmbeddingDimensions,
+  assertPgvectorSupportsIterativeScan,
   assertRequiredIndexes,
   createDb,
   createIndexExistenceRunner,
+  createPgvectorVersionReader,
   getProtectedTermCatalogueVersion,
   loadActiveProtectedTerms,
   pgSslOption,
@@ -420,6 +422,8 @@ export async function buildCoreDeps(
       denseWeight: config.retrieval.hybridDenseWeight,
       sparseWeight: config.retrieval.hybridSparseWeight,
       neverAllowLabels,
+      iterativeScan: config.retrieval.hnswIterativeScan,
+      maxScanTuples: config.retrieval.hnswMaxScanTuples,
     },
     {
       reranker,
@@ -645,6 +649,10 @@ export async function bootCore(
   const deps = await buildCoreDeps(config, logger);
   try {
     await assertRequiredIndexes(createIndexExistenceRunner(deps.db));
+    await assertPgvectorSupportsIterativeScan(
+      createPgvectorVersionReader(deps.db),
+      config.retrieval.hnswIterativeScan,
+    );
   } catch (err) {
     // `close()` logs and swallows its own failures, so `err` survives.
     await closeWithin(deps.close(), BOOT_FAILURE_CLOSE_TIMEOUT_MS, logger);

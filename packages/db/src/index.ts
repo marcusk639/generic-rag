@@ -12,6 +12,7 @@ export * from "./chunk-queries.js";
 export * from "./ingest-failures.js";
 export * from "./embedding-dimensions.js";
 export * from "./required-indexes.js";
+export type { IterativeScanMode } from "./hnsw.js";
 export { applyMigrations } from "./migrate.js";
 export * from "./schema-labels.js";
 export * from "./labels.js";

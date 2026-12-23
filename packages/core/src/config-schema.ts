@@ -254,6 +254,17 @@ export const Config = z
         .prefault({}),
       /** /ask relevance floor (RETRIEVAL_MIN_DENSE_SIMILARITY). Unset = off. */
       minDenseSimilarity: z.number().min(-1).max(1).optional(),
+      /**
+       * pgvector `hnsw.iterative_scan` for the dense arm (HNSW_ITERATIVE_SCAN).
+       * A selective filter otherwise leaves fewer than topK rows after
+       * ef_search tuples. strict_order keeps the dense ranks in distance
+       * order, which RRF relies on. Needs pgvector >= 0.8.0 unless `off`.
+       */
+      hnswIterativeScan: z
+        .enum(["off", "strict_order", "relaxed_order"])
+        .default("strict_order"),
+      /** pgvector `hnsw.max_scan_tuples` (HNSW_MAX_SCAN_TUPLES). Unset = pgvector default. */
+      hnswMaxScanTuples: z.number().int().positive().optional(),
     }),
 
     /**

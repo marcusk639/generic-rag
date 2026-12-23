@@ -515,6 +515,12 @@ export function loadConfig(
       minDenseSimilarity: env.RETRIEVAL_MIN_DENSE_SIMILARITY
         ? Number(env.RETRIEVAL_MIN_DENSE_SIMILARITY)
         : undefined,
+      hnswIterativeScan: env.HNSW_ITERATIVE_SCAN as
+        "off" | "strict_order" | "relaxed_order" | undefined,
+      hnswMaxScanTuples:
+        env.HNSW_MAX_SCAN_TUPLES !== undefined
+          ? Number(env.HNSW_MAX_SCAN_TUPLES)
+          : undefined,
     },
     rerank: {
       provider: (env.RERANK_PROVIDER ?? "none") as

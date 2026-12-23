@@ -2,9 +2,47 @@ import { describe, it, expect } from "vitest";
 import {
   REQUIRED_CHUNK_TRIGGERS,
   REQUIRED_SEARCH_INDEXES,
+  assertPgvectorSupportsIterativeScan,
   assertRequiredIndexes,
   type IndexExistenceRunner,
 } from "./required-indexes.js";
+
+describe("assertPgvectorSupportsIterativeScan", () => {
+  const version = (v: string | null) => async () => v;
+
+  it("refuses pgvector 0.7.4 when iterative scan is on", async () => {
+    await expect(
+      assertPgvectorSupportsIterativeScan(version("0.7.4"), "strict_order"),
+    ).rejects.toThrow(/HNSW_ITERATIVE_SCAN=off/);
+  });
+
+  it("accepts pgvector 0.8.0 and later", async () => {
+    await expect(
+      assertPgvectorSupportsIterativeScan(version("0.8.0"), "strict_order"),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertPgvectorSupportsIterativeScan(version("0.10.1"), "relaxed_order"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("does not read the version when the mode is off", async () => {
+    let read = false;
+    await assertPgvectorSupportsIterativeScan(async () => {
+      read = true;
+      return "0.5.0";
+    }, "off");
+    expect(read).toBe(false);
+  });
+
+  it("refuses when the vector extension is missing or unparseable", async () => {
+    await expect(
+      assertPgvectorSupportsIterativeScan(version(null), "strict_order"),
+    ).rejects.toThrow(/pgvector/);
+    await expect(
+      assertPgvectorSupportsIterativeScan(version("dev"), "strict_order"),
+    ).rejects.toThrow(/pgvector/);
+  });
+});
 
 /**
  * Build a fake existence-runner reporting `indexes`/`triggers` as the sets of

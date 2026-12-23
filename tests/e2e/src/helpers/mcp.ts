@@ -37,6 +37,8 @@ export async function buildTestMcp(opts: {
       denseWeight: config.retrieval.hybridDenseWeight,
       sparseWeight: config.retrieval.hybridSparseWeight,
       neverAllowLabels: config.labels.neverAllow,
+      iterativeScan: config.retrieval.hnswIterativeScan,
+      maxScanTuples: config.retrieval.hnswMaxScanTuples,
     }),
     embedder,
     // No tool under test enqueues a job.
