@@ -27,6 +27,15 @@ inputs:
       follows RAG_RUNNER pass it.
     required: false
     default: ""
+  ci-client-id:
+    description: >-
+      With runner "vnet": the client ID of the dispatched environment's ci
+      identity (the Environment variable AZURE_CI_CLIENT_ID, from the infra
+      output ci_identity_client_id). The sign-in fails unless the runner's
+      AZURE_CLIENT_ID equals it, so a job never deploys as another
+      environment's identity.
+    required: false
+    default: ""
 
 outputs:
   settings-file:
@@ -96,7 +105,12 @@ runs:
       env:
         SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
         TENANT_ID: ${{ inputs.tenant-id }}
+        EXPECTED_CI_CLIENT_ID: ${{ inputs.ci-client-id }}
       run: |
+        if [ -z "${EXPECTED_CI_CLIENT_ID:-}" ] || [ "${AZURE_CLIENT_ID:-}" != "$EXPECTED_CI_CLIENT_ID" ]; then
+          echo "::error::this runner's ci identity (AZURE_CLIENT_ID '${AZURE_CLIENT_ID:-}') is not the environment's AZURE_CI_CLIENT_ID '${EXPECTED_CI_CLIENT_ID:-}'"
+          exit 1
+        fi
         az login --identity --client-id "$AZURE_CLIENT_ID" --only-show-errors -o none
         az account set --subscription "$SUBSCRIPTION_ID"
         tenant=$(az account show --query tenantId -o tsv)

@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   infra:
-    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON(format('["self-hosted","rag-vnet-{0}"]', inputs.environment)) || 'ubuntu-latest' }}
     # Above the 120-minute infra lease, so the CLI closes it before a timeout.
     timeout-minutes: 150
     environment: ${{ inputs.environment }}
@@ -53,6 +53,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
           runner: ${{ vars.RAG_RUNNER }}
+          ci-client-id: ${{ vars.AZURE_CI_CLIENT_ID }}
 
       - name: Roll out the infrastructure
         id: deploy
@@ -64,7 +65,7 @@ jobs:
     # queues each image on the registry's ACR Tasks agent pool in the VNet
     # and opens no lease. Otherwise, as before: GitHub-hosted Docker with an
     # ACR lease. Both push <acr_login_server>/<image>:<github.sha>.
-    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON(format('["self-hosted","rag-vnet-{0}"]', inputs.environment)) || 'ubuntu-latest' }}
     timeout-minutes: 90
     environment: ${{ inputs.environment }}
     env:
@@ -119,6 +120,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
           runner: ${{ vars.RAG_RUNNER }}
+          ci-client-id: ${{ vars.AZURE_CI_CLIENT_ID }}
 
       # In the VNet: ACR Tasks builds the row on the agent pool, which reaches
       # the registry over its private endpoint. az acr build uploads the
@@ -193,7 +195,7 @@ jobs:
 
   apps:
     needs: [infra, build]
-    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON(format('["self-hosted","rag-vnet-{0}"]', inputs.environment)) || 'ubuntu-latest' }}
     # Above the 240-minute apps lease, so the CLI closes it before a timeout.
     timeout-minutes: 300
     environment: ${{ inputs.environment }}
@@ -212,6 +214,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           settings: ${{ vars.AZURE_DEPLOY_SETTINGS }}
           runner: ${{ vars.RAG_RUNNER }}
+          ci-client-id: ${{ vars.AZURE_CI_CLIENT_ID }}
 
       - name: Roll out the apps
         run: pnpm azure:deploy --settings "$RUNNER_TEMP/settings.json" --phase apps --tag ${{ github.sha }}

@@ -1,4 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -58,9 +66,13 @@ const action = parse(actionText) as {
   runs: { steps: Step[] };
 };
 
-/** Task F2: the in-VNet runner when the repository variable says so. */
+/**
+ * Task F2: the in-VNet runner when the repository variable says so. Final
+ * review #2: the label names the dispatched environment (rag-vnet-<name>), so
+ * a staging job never lands on production's runner.
+ */
 const VNET_RUNS_ON =
-  "${{ vars.RAG_RUNNER == 'vnet' && fromJSON('[\"self-hosted\",\"rag-vnet\"]') || 'ubuntu-latest' }}";
+  "${{ vars.RAG_RUNNER == 'vnet' && fromJSON(format('[\"self-hosted\",\"rag-vnet-{0}\"]', inputs.environment)) || 'ubuntu-latest' }}";
 
 const setupStep = (job: Job): Step | undefined =>
   job.steps.find((s) => s.uses === "./.github/actions/azure-cli-setup");
@@ -333,5 +345,74 @@ describe("azure workflows", () => {
     const script = steps[check]!.run!;
     expect(script).toMatch(/vnet\)/);
     expect(script).toMatch(/exit 1/);
+  });
+
+  describe("the runner's identity is the dispatched environment's (final review #2)", () => {
+    const steps = action.runs.steps;
+    const mi = steps.find((s) =>
+      (s.run ?? "").includes("az login --identity"),
+    )!;
+
+    function runSignIn(env: Record<string, string>) {
+      const dir = mkdtempSync(join(tmpdir(), "fake-az-"));
+      const log = join(dir, "calls.log");
+      // A fake az: records each call, answers `account show` with the tenant.
+      writeFileSync(
+        join(dir, "az"),
+        `#!/usr/bin/env bash\necho "$*" >> "${log}"\nif [ "$1" = account ] && [ "$2" = show ]; then echo "$FAKE_TENANT"; fi\n`,
+        { mode: 0o755 },
+      );
+      const r = spawnSync("bash", ["-e", "-c", mi.run!], {
+        env: {
+          PATH: `${dir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+          SUBSCRIPTION_ID: "sub",
+          TENANT_ID: "tenant",
+          FAKE_TENANT: "tenant",
+          ...env,
+        },
+        encoding: "utf8",
+      });
+      const calls = existsSync(log) ? readFileSync(log, "utf8") : "";
+      rmSync(dir, { recursive: true, force: true });
+      return { ...r, calls };
+    }
+
+    it("passes the environment's expected ci client id from a workflow variable", () => {
+      expect(action.inputs["ci-client-id"]).toMatchObject({ required: false });
+      expect(mi.env?.EXPECTED_CI_CLIENT_ID).toBe("${{ inputs.ci-client-id }}");
+      for (const j of ["infra", "build", "apps"]) {
+        expect(setupStep(deploy.jobs[j]!)?.with?.["ci-client-id"], j).toBe(
+          "${{ vars.AZURE_CI_CLIENT_ID }}",
+        );
+      }
+    });
+
+    it("signs in when the runner's AZURE_CLIENT_ID is the expected one", () => {
+      const r = runSignIn({
+        AZURE_CLIENT_ID: "ci-a",
+        EXPECTED_CI_CLIENT_ID: "ci-a",
+      });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.calls).toContain("login --identity --client-id ci-a");
+    });
+
+    it.each([
+      [
+        "another environment's runner",
+        { AZURE_CLIENT_ID: "ci-prod", EXPECTED_CI_CLIENT_ID: "ci-staging" },
+      ],
+      [
+        "no expected client id",
+        { AZURE_CLIENT_ID: "ci-a", EXPECTED_CI_CLIENT_ID: "" },
+      ],
+      [
+        "a runner without AZURE_CLIENT_ID",
+        { AZURE_CLIENT_ID: "", EXPECTED_CI_CLIENT_ID: "ci-a" },
+      ],
+    ])("fails before signing in on %s", (_label, env) => {
+      const r = runSignIn(env);
+      expect(r.status).not.toBe(0);
+      expect(r.calls).toBe("");
+    });
   });
 });

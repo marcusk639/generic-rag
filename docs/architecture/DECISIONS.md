@@ -614,7 +614,7 @@ Rejected alternatives for D-07:
 ### D-43: CI runs inside the VNet on a Container Apps job
 
 - **Date:** 2026-12-23.
-- **Decision:** with settings `ci.runner: "vnet"`, GitHub Actions jobs labelled `self-hosted, rag-vnet` run on
+- **Decision:** with settings `ci.runner: "vnet"`, GitHub Actions jobs labelled `self-hosted, rag-vnet-<name>` (one label per deployment) run on
   `rag-ci-runner`, an event-triggered Container Apps job in the environment (the apps subnet, no ingress). The KEDA
   `github-runner` scaler polls the repository's queue and starts one ephemeral runner per queued job. Both the
   scaler (`applicationID`, `installationID`, `appKey`) and the runner's registration authenticate as a GitHub App

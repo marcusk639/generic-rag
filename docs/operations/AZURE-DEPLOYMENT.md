@@ -380,7 +380,7 @@ public address, and that address answers only while a lease is open and only to 
 With `ci.runner: "vnet"` the infra phase creates the Container Apps job `rag-ci-runner` (event-triggered, no
 ingress), the identity `id-rag-<name>-ci` and the state account's private endpoint
 (`infra/azure/terraform/modules/ci-runner/`). The KEDA `github-runner` scaler watches the repository's queue and
-starts one ephemeral runner, labelled `self-hosted, rag-vnet`, per queued job. The scaler and the runner's
+starts one ephemeral runner, labelled `self-hosted, rag-vnet-<name>` (the settings `name`), per queued job. The scaler and the runner's
 registration both sign in as a GitHub App; there is no PAT. The runner sets `RAG_RUNNER_IN_VNET=1` and
 `AZURE_CLIENT_ID` (the `ci` identity). The image is `infra/azure/runner/Dockerfile`.
 
@@ -429,19 +429,25 @@ Setting it up, in order:
      --role "Storage Blob Data Contributor" --scope "$SA/blobServices/default/containers/tfstate"
    ```
 
-6. **Switch the workflows.** Set the repository variable `RAG_RUNNER` to `vnet` (repository Settings, Secrets and
+6. **Switch the workflows.** In the GitHub Environment, set the variable `AZURE_CI_CLIENT_ID` to the infra output
+   `ci_identity_client_id` (the `ci` identity's client id). The Environment's name must be the settings `name`: the jobs
+   request the label `rag-vnet-<Environment name>`, and a job whose label no runner carries waits in the queue. Then set
+   the repository variable `RAG_RUNNER` to `vnet` (repository Settings, Secrets and
    variables, Actions, Variables). Leave it unset until steps 1 to 5 are done: the first infra run, which creates the
    runner and the build agent pool, must run GitHub-hosted with leases. Then dispatch **Azure deploy** once and check
-   that the `infra`, `build` and `apps` jobs ran on a `rag-vnet` runner, that each build row's log shows an `az acr build`
+   that the `infra`, `build` and `apps` jobs ran on a `rag-vnet-<name>` runner, that each build row's log shows an `az acr build`
    run on the `ragbuild` pool, and that `status` reports no lease. To go back, delete the variable; the
    jobs return to `ubuntu-latest` with leases.
 
 With `RAG_RUNNER` = `vnet` (Task F2):
 
 - The `infra` and `apps` jobs of `.github/workflows/azure-deploy.yml` run on
-  `runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON('["self-hosted","rag-vnet"]') || 'ubuntu-latest' }}` and pass
-  `runner: vnet` to `.github/actions/azure-cli-setup`. The action first checks that the mode matches the machine
-  (`RAG_RUNNER_IN_VNET=1` on the runner, unset elsewhere) and fails otherwise, then signs in with
+  `runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON(format('["self-hosted","rag-vnet-{0}"]', inputs.environment)) || 'ubuntu-latest' }}`
+  (one label per deployment, so a staging job never lands on production's runner; `inputs.environment` because
+  the Environment's own variables are not reliably available when `runs-on` is evaluated) and pass `runner: vnet` and
+  `ci-client-id: ${{ vars.AZURE_CI_CLIENT_ID }}` to `.github/actions/azure-cli-setup`. The action first checks that the mode matches the machine
+  (`RAG_RUNNER_IN_VNET=1` on the runner, unset elsewhere) and fails otherwise, fails unless the runner's
+  `AZURE_CLIENT_ID` equals `AZURE_CI_CLIENT_ID`, then signs in with
   `az login --identity --client-id "$AZURE_CLIENT_ID"` (the `ci` identity) and checks the tenant against
   `AZURE_TENANT_ID`, instead of the GitHub OIDC login. The deploy CLI points Terraform at the same identity
   (`ARM_USE_MSI`, `ARM_CLIENT_ID`, `ARM_MSI_ENDPOINT=$IDENTITY_ENDPOINT`, `ARM_MSI_API_VERSION=2019-08-01`,

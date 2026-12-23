@@ -17,6 +17,10 @@ locals {
   owner          = split("/", var.github_repo)[0]
   repo           = split("/", var.github_repo)[1]
   image          = "${var.registry_login_server}/rag-ci-runner:${var.image_tag}"
+  # Final review #2: one label per deployment. The workflows request
+  # rag-vnet-<inputs.environment>, so a job for one environment never runs on
+  # another environment's runner (and its ci identity).
+  label = "rag-vnet-${var.name}"
 
   role_ids = {
     contributor   = "${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"
@@ -50,7 +54,7 @@ locals {
     GITHUB_INSTALLATION_ID          = var.github_installation_id
     RUNNER_REPOSITORY               = var.github_repo
     # config.sh adds self-hosted, Linux and X64 itself.
-    RUNNER_LABELS = "rag-vnet"
+    RUNNER_LABELS = local.label
   }
 }
 
@@ -137,7 +141,7 @@ resource "azurerm_container_app_job" "runner" {
           owner                     = local.owner
           repos                     = local.repo
           runnerScope               = "repo"
-          labels                    = "self-hosted,rag-vnet"
+          labels                    = "self-hosted,${local.label}"
           targetWorkflowQueueLength = "1"
           applicationID             = var.github_app_id
           installationID            = var.github_installation_id

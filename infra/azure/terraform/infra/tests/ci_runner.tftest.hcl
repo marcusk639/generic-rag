@@ -285,12 +285,19 @@ run "scale_rule_type_is_github_runner_with_labels_rag_vnet" {
       owner                     = "example-org"
       repos                     = "rag-system"
       runnerScope               = "repo"
-      labels                    = "self-hosted,rag-vnet"
+      labels                    = "self-hosted,rag-vnet-test"
       targetWorkflowQueueLength = "1"
       applicationID             = "123456"
       installationID            = "7890123"
     })
-    error_message = "the scale rule metadata must use the KEDA github-runner GitHub App keys and the labels self-hosted,rag-vnet"
+    error_message = "the scale rule metadata must use the KEDA github-runner GitHub App keys and the labels self-hosted,rag-vnet-<name>"
+  }
+
+  # Final review #2: one label per deployment, so a staging job never lands on
+  # production's runner (the workflows request rag-vnet-<inputs.environment>).
+  assert {
+    condition     = module.ci_runner[0].env["RUNNER_LABELS"] == "rag-vnet-test"
+    error_message = "the runner must register with the label rag-vnet-<name>"
   }
 
   assert {
