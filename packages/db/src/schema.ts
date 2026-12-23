@@ -444,12 +444,13 @@ export const auditLog = pgTable(
     questionText: text("question_text"),
     answerText: text("answer_text"),
     /**
-     * Consumer-prompt provenance (0022). Null when no model was called and on
-     * /search. `consumerPromptId` references `consumer_prompts.id` WITHOUT a
-     * foreign key: audit rows must outlive anything they point at.
+     * Prompt provenance (0022, 0028). Null when no model was called and on
+     * /search. `consumerPromptId`, `sourcePromptId` reference the prompt tables
+     * WITHOUT a foreign key: audit rows outlive what they point at.
      */
     consumerId: text("consumer_id"),
     consumerPromptId: uuid("consumer_prompt_id"),
+    sourcePromptId: uuid("source_prompt_id"),
     systemPromptSha256: text("system_prompt_sha256"),
     /**
      * How the request ended (0023): "ok" | "error" | "aborted". Rows from before

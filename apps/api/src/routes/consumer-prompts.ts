@@ -1,5 +1,4 @@
 import { canManagePromptsFor, consumerIdSchema, type Config } from "@rag/core";
-import type { IfMatch } from "@rag/db";
 import {
   deleteConsumerPrompt,
   getConsumerPrompt,
@@ -11,6 +10,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { CoreDeps } from "@rag/runtime";
+import {
+  actorOf,
+  error,
+  etag,
+  parseIfMatch,
+  preconditionFailed,
+  rejected,
+} from "./prompt-route-helpers.js";
 
 /**
  * Admin API for per-consumer generation prompts. Thin: authorize, validate,
@@ -44,10 +51,6 @@ const Upload = z.strictObject({
   content: z.string(),
 });
 
-function error(code: string, message: string, extra: object = {}) {
-  return { error: { code, message, ...extra } };
-}
-
 /**
  * `preValidation`: the capability gate. Runs after auth, before validation,
  * so the path parameter is still the raw routed string — an exact match
@@ -77,52 +80,9 @@ async function requirePromptAdmin(
   }
 }
 
-/** The acting principal's actor label; the gate guarantees it exists. */
-function actorOf(request: FastifyRequest): string {
-  return request.principal?.actor ?? "unknown";
-}
-
-const etag = (id: string) => `"${id}"`;
-
-/**
- * Parse `If-Match` (RFC 9110 §13.1.1). `*` → any current row; otherwise a
- * list of strong entity tags. Weak tags never match under the strong
- * comparison If-Match requires, so they are dropped — an `If-Match` carrying
- * only weak tags therefore fails rather than being ignored.
- */
-export function parseIfMatch(header: string | undefined): IfMatch | undefined {
-  if (header === undefined) return undefined;
-  const parts = header.split(",").map((p) => p.trim());
-  if (parts.includes("*")) return { kind: "any" };
-  const ids = parts
-    .map((p) => /^"([^"]*)"$/.exec(p)?.[1])
-    .filter((id): id is string => id !== undefined && id.length > 0);
-  return { kind: "ids", ids };
-}
-
-function preconditionFailed(reply: FastifyReply, currentId: string | null) {
-  if (currentId) void reply.header("etag", etag(currentId));
-  return reply
-    .code(412)
-    .send(
-      error(
-        "PRECONDITION_FAILED",
-        "If-Match does not match the active consumer prompt",
-      ),
-    );
-}
-
 function ok(reply: FastifyReply, view: ConsumerPromptView) {
   if (view.id) void reply.header("etag", etag(view.id));
   return reply.code(200).send(view);
-}
-
-function rejected(reply: FastifyReply, report: unknown) {
-  return reply.code(422).send(
-    error("PROMPT_REJECTED", "consumer prompt rejected by screening", {
-      report,
-    }),
-  );
 }
 
 export async function registerConsumerPromptRoutes(

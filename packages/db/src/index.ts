@@ -5,6 +5,8 @@ export * from "./access-scope.js";
 export * from "./access-groups.js";
 export * from "./audit-log.js";
 export * from "./consumer-prompts.js";
+export * from "./schema-source-prompts.js";
+export * from "./source-prompts.js";
 export * from "./document-storage.js";
 export * from "./chunk-queries.js";
 export * from "./ingest-failures.js";

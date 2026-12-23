@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_SCOPE } from "@rag/core";
 import { NATIVE_SYSTEM_PROMPT, composeSystemPrompt } from "@rag/rag";
-import type { ConsumerPromptRecord } from "@rag/db";
+import type { ConsumerPromptRecord, SourcePromptRecord } from "@rag/db";
 
 const db = vi.hoisted(() => ({
   active: new Map<string, unknown>(),
+  activeSource: new Map<string, unknown>(),
   getActiveConsumerPrompt: vi.fn(),
+  getActiveSourcePrompt: vi.fn(),
   putConsumerPrompt: vi.fn(),
   revokeConsumerPrompt: vi.fn(),
 }));
@@ -13,6 +15,7 @@ const db = vi.hoisted(() => ({
 vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getActiveConsumerPrompt: db.getActiveConsumerPrompt,
+  getActiveSourcePrompt: db.getActiveSourcePrompt,
   putConsumerPrompt: db.putConsumerPrompt,
   revokeConsumerPrompt: db.revokeConsumerPrompt,
 }));
@@ -53,6 +56,32 @@ function record(
   };
 }
 
+const SRC_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const SRC_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+function sourceRecord(
+  sourceId: string,
+  over: Partial<SourcePromptRecord> = {},
+): SourcePromptRecord {
+  return {
+    id: `src-row-${sourceId.slice(0, 1)}`,
+    sourceId,
+    promptName: "generation-system",
+    content: `KB rules for ${sourceId.slice(0, 1)}.`,
+    contentSha256: "x",
+    screening: {
+      ok: true,
+      screenerVersion: "1",
+      findings: [],
+      truncated: false,
+    },
+    screeningVersion: "1",
+    createdBy: "admin",
+    createdAt: new Date("2026-12-18T00:00:00Z"),
+    ...over,
+  };
+}
+
 function harness(retrieved = [retrievalResult("1")]) {
   const order: string[] = [];
   const search = vi.fn(async () => {
@@ -69,6 +98,12 @@ function harness(retrieved = [retrievalResult("1")]) {
       return db.active.get(consumerId) ?? null;
     },
   );
+  db.getActiveSourcePrompt.mockImplementation(
+    async (_db: unknown, sourceId: string) => {
+      order.push(`resolve-source:${sourceId}`);
+      return db.activeSource.get(sourceId) ?? null;
+    },
+  );
   const { db: auditing, rows } = auditDb();
   const deps = {
     ...makeDeps({
@@ -82,24 +117,27 @@ function harness(retrieved = [retrievalResult("1")]) {
 
 beforeEach(() => {
   db.active.clear();
+  db.activeSource.clear();
   vi.clearAllMocks();
 });
 
 describe("resolveSystemPrompt", () => {
   it("no consumer → native prompt, without touching the database", async () => {
-    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, null);
+    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, null, null);
     expect(r.systemPrompt).toBe(NATIVE_SYSTEM_PROMPT);
     expect(r.provenance).toEqual({
       consumerId: null,
       consumerPromptId: null,
+      sourcePromptId: null,
       systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
     });
     expect(db.getActiveConsumerPrompt).not.toHaveBeenCalled();
+    expect(db.getActiveSourcePrompt).not.toHaveBeenCalled();
   });
 
   it("consumer without a row → native prompt, consumer still attributed", async () => {
     db.getActiveConsumerPrompt.mockResolvedValue(null);
-    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, "web");
+    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, "web", null);
     expect(r.systemPrompt.text).toBe(NATIVE_SYSTEM_PROMPT.text);
     expect(r.provenance).toMatchObject({
       consumerId: "web",
@@ -111,7 +149,7 @@ describe("resolveSystemPrompt", () => {
     db.getActiveConsumerPrompt.mockResolvedValue(
       record("web", { mode: "replace", content: "Be brief." }),
     );
-    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, "web");
+    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, "web", null);
     const expected = composeSystemPrompt({
       mode: "replace",
       content: "Be brief.",
@@ -120,8 +158,108 @@ describe("resolveSystemPrompt", () => {
     expect(r.provenance).toEqual({
       consumerId: "web",
       consumerPromptId: "row-web",
+      sourcePromptId: null,
       systemPromptSha256: expected.sha256,
     });
+  });
+
+  it("a source with a row composes the KB block and sets sourcePromptId", async () => {
+    db.getActiveSourcePrompt.mockResolvedValue(sourceRecord(SRC_A));
+    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, null, SRC_A);
+    const expected = composeSystemPrompt(null, { content: "KB rules for a." });
+    expect(r.systemPrompt.text).toBe(expected.text);
+    expect(r.systemPrompt.text).toContain(
+      "<knowledge_base_instructions>\nKB rules for a.\n",
+    );
+    expect(r.provenance).toEqual({
+      consumerId: null,
+      consumerPromptId: null,
+      sourcePromptId: "src-row-a",
+      systemPromptSha256: expected.sha256,
+    });
+    expect(db.getActiveConsumerPrompt).not.toHaveBeenCalled();
+  });
+
+  it("consumer and source rows compose both blocks; provenance carries both ids", async () => {
+    db.getActiveConsumerPrompt.mockResolvedValue(record("web"));
+    db.getActiveSourcePrompt.mockResolvedValue(sourceRecord(SRC_A));
+    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, "web", SRC_A);
+    expect(r.systemPrompt.text).toContain("<knowledge_base_instructions>");
+    expect(r.systemPrompt.text).toContain("<consumer_instructions>");
+    expect(r.provenance).toMatchObject({
+      consumerId: "web",
+      consumerPromptId: "row-web",
+      sourcePromptId: "src-row-a",
+    });
+  });
+
+  it("a source without a row composes only the consumer prompt", async () => {
+    db.getActiveConsumerPrompt.mockResolvedValue(record("web"));
+    db.getActiveSourcePrompt.mockResolvedValue(null);
+    const r = await resolveSystemPrompt({ db: {} as Deps["db"] }, "web", SRC_A);
+    expect(r.systemPrompt.text).toBe(
+      composeSystemPrompt({ mode: "combine", content: "Style for web." }).text,
+    );
+    expect(r.provenance.sourcePromptId).toBeNull();
+    expect(r.provenance.consumerPromptId).toBe("row-web");
+  });
+});
+
+describe("askQuestion with a source prompt", () => {
+  const ask = (
+    h: ReturnType<typeof harness>,
+    sourceIds: string[],
+    scope: Parameters<typeof askQuestion>[3] = ADMIN_SCOPE,
+  ) =>
+    askQuestion(
+      h.deps,
+      { question: "q", sourceIds },
+      DEFAULT_TOP_K,
+      scope,
+      null,
+      ADMIN_CALLER,
+    );
+
+  it("sourceIds [A] with a row hands the generator A's text and audits sourcePromptId", async () => {
+    db.activeSource.set(SRC_A, sourceRecord(SRC_A));
+    const h = harness();
+    await ask(h, [SRC_A]);
+    expect(h.order).toEqual([`resolve-source:${SRC_A}`, "search"]);
+    const sent = h.answer.mock.calls[0]![2];
+    expect(sent.text).toContain(
+      "<knowledge_base_instructions>\nKB rules for a.\n",
+    );
+    expect(h.rows[0]).toMatchObject({
+      consumerId: null,
+      consumerPromptId: null,
+      sourcePromptId: "src-row-a",
+      systemPromptSha256: sent.sha256,
+    });
+  });
+
+  it("sourceIds [A, B] never reads source_prompts", async () => {
+    db.activeSource.set(SRC_A, sourceRecord(SRC_A));
+    const h = harness();
+    await ask(h, [SRC_A, SRC_B]);
+    expect(db.getActiveSourcePrompt).not.toHaveBeenCalled();
+    expect(h.answer.mock.calls[0]![2]).toBe(NATIVE_SYSTEM_PROMPT);
+    expect(h.rows[0]).toMatchObject({ sourcePromptId: null });
+  });
+
+  it("an out-of-scope [A] never reads source_prompts", async () => {
+    db.activeSource.set(SRC_A, sourceRecord(SRC_A));
+    const h = harness();
+    await ask(h, [SRC_A], { ...ADMIN_SCOPE, enforcedSourceIds: [SRC_B] });
+    expect(db.getActiveSourcePrompt).not.toHaveBeenCalled();
+    expect(h.rows[0]).toMatchObject({ sourcePromptId: null });
+  });
+
+  it("a DB error reading the source prompt fails the request: no retrieval, no model call", async () => {
+    const h = harness();
+    db.getActiveSourcePrompt.mockRejectedValueOnce(new Error("db down"));
+    await expect(ask(h, [SRC_A])).rejects.toThrow("db down");
+    expect(h.search).not.toHaveBeenCalled();
+    expect(h.answer).not.toHaveBeenCalled();
   });
 });
 
@@ -270,6 +408,29 @@ describe("askQuestionStream with a consumer", () => {
       consumerId: "web",
       consumerPromptId: "row-web",
       systemPromptSha256: h.answerStream.mock.calls[0]![2].sha256,
+    });
+  });
+});
+
+describe("askQuestionStream with a source prompt", () => {
+  it("streams with A's prompt and audits sourcePromptId", async () => {
+    db.activeSource.set(SRC_A, sourceRecord(SRC_A));
+    const h = harness();
+    for await (const _ of askQuestionStream(
+      h.deps,
+      { question: "q", sourceIds: [SRC_A] },
+      DEFAULT_TOP_K,
+      ADMIN_SCOPE,
+      null,
+      ADMIN_CALLER,
+    )) {
+      void _;
+    }
+    const sent = h.answerStream.mock.calls[0]![2];
+    expect(sent.text).toContain("<knowledge_base_instructions>");
+    expect(h.rows[0]).toMatchObject({
+      sourcePromptId: "src-row-a",
+      systemPromptSha256: sent.sha256,
     });
   });
 });

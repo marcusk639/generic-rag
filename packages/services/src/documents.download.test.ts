@@ -138,6 +138,7 @@ function expectedRow(
     answerText: null,
     consumerId: null,
     consumerPromptId: null,
+    sourcePromptId: null,
     systemPromptSha256: null,
     outcome: ok ? "ok" : "error",
     errorCode: ok ? null : outcome.errorCode,

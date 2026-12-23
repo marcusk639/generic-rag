@@ -318,7 +318,6 @@ describe("drizzle migration guard — 0027 protected terms", () => {
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
     expect(journal.entries[i]!.idx).toBe(26);
     expect(journal.entries[i]!.when).toBe(1804000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0026_sensitivity_labels");
@@ -353,5 +352,43 @@ describe("drizzle migration guard — 0027 protected terms", () => {
       (m) => m[1],
     );
     expect(inserts).toEqual(["protected_term_catalogue"]);
+  });
+});
+
+describe("drizzle migration guard — 0028 source prompts", () => {
+  const TAG = "0028_source_prompts";
+
+  it("is journaled as idx 27 at when 1805000000000, after 0027", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(27);
+    expect(journal.entries[i]!.when).toBe(1805000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0027_protected_terms");
+    expect(journal.entries[i]!.when).toBeGreaterThan(
+      journal.entries[i - 1]!.when,
+    );
+  });
+
+  it("is additive: one new table, one audit column, no drops or rewrites", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ");
+    expect(text).not.toMatch(/\b(DROP|RENAME|TRUNCATE)\b/i);
+    expect(
+      [...text.matchAll(/CREATE TABLE IF NOT EXISTS "([^"]+)"/g)].map(
+        (m) => m[1],
+      ),
+    ).toEqual(["source_prompts"]);
+    expect(
+      [
+        ...text.matchAll(
+          /ALTER TABLE "([^"]+)" ADD COLUMN IF NOT EXISTS "([^"]+)"/g,
+        ),
+      ].map((m) => `${m[1]}.${m[2]}`),
+    ).toEqual(["audit_log.source_prompt_id"]);
+    expect(text).not.toMatch(/source_prompt_id" uuid REFERENCES/i);
   });
 });

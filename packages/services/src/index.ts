@@ -35,6 +35,17 @@ export {
   type DeleteResult,
 } from "./consumer-prompts.js";
 export {
+  getSourcePrompt,
+  previewSourcePrompt,
+  putSourcePrompt,
+  deleteSourcePrompt,
+  type SourcePromptUpload,
+  type SourcePromptView,
+  type SourcePreviewResult,
+  type SourcePutResult,
+} from "./source-prompts.js";
+export { screenPromptUpload } from "./prompt-upload-screen.js";
+export {
   createSource,
   getSource,
   triggerSync,

@@ -200,6 +200,7 @@ function row(
     answerText: ok ? end.answer : null,
     consumerId: null,
     consumerPromptId: null,
+    sourcePromptId: null,
     systemPromptSha256: generated ? NATIVE_SYSTEM_PROMPT.sha256 : null,
     outcome: ok ? "ok" : "error",
     errorCode: ok ? null : end.errorCode,

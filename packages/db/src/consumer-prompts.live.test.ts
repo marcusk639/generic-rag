@@ -273,6 +273,7 @@ maybe("consumer_prompts (live Postgres)", () => {
       answerText: null,
       consumerId: c,
       consumerPromptId: promptId,
+      sourcePromptId: null,
       systemPromptSha256: "b".repeat(64),
       outcome: "ok",
       errorCode: null,
@@ -284,8 +285,34 @@ maybe("consumer_prompts (live Postgres)", () => {
     expect(shipped).toMatchObject({
       consumerId: c,
       consumerPromptId: promptId,
+      sourcePromptId: null,
       systemPromptSha256: "b".repeat(64),
     });
     expect(shipped).not.toHaveProperty("questionText");
+  });
+
+  it("a non-conflict write failure rejects with an error that carries no prompt content", async () => {
+    const secret = `SECRET-PROMPT-${randomUUID()}`;
+    const err = await putConsumerPrompt(
+      db,
+      input(consumer("leak"), {
+        content: secret,
+        actor: `actor-${secret}`,
+        promptName: "bogus" as never,
+      }),
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    const e = err as Error;
+    expect(e.message).toContain("23514");
+    expect(e.cause).toBeUndefined();
+    for (const form of [e.message, String(e), JSON.stringify(e)]) {
+      expect(form).not.toContain(secret);
+    }
+    expect(JSON.stringify(e, Object.getOwnPropertyNames(e))).not.toContain(
+      secret,
+    );
   });
 });

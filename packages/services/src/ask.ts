@@ -28,6 +28,7 @@ import {
 import type { ServiceDeps } from "./deps.js";
 import { GenerationNotConfiguredError } from "./errors.js";
 import { EMPTY_ANSWER, isRefusal } from "./refusal.js";
+import { promptSourceId } from "./source-prompts.js";
 
 export { capChunksPerDocument, dropDuplicateChunks } from "./ask-retrieval.js";
 
@@ -554,11 +555,12 @@ async function* askEvents(
   generateText: GenerateText,
 ): AsyncGenerator<AskStreamEvent> {
   const answerId = randomUUID();
-  // Once, before retrieval: the row that shapes the answer is the row the
+  // Once, before retrieval: the rows that shape the answer are the rows the
   // audit records, and a DB error fails the request before any provider call.
   const { systemPrompt, provenance } = await resolveSystemPrompt(
     deps,
     consumerId,
+    promptSourceId(input.sourceIds, scope),
   );
   const retrieved = await screenForGeneration(
     deps,

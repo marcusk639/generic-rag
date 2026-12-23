@@ -9,12 +9,15 @@ import { loadPrompt } from "./index.js";
  *   generation-persona.md       yes     yes      — (consumer text instead)
  *   generation-safety-floor.md  yes     yes      yes
  *   generation-native.md        yes     yes      —
+ *   <knowledge_base_instructions> —     yes      yes   (only when a source prompt is given)
  *   <consumer_instructions>     —       yes      yes
  *   generation-closing.md       —       yes      yes
  *
- * Order: persona → floor → native → consumer block → closing. The closing
- * line states the precedence (floor > consumer > native) and restates the
- * three invariants, so consumer text never ends the prompt.
+ * A knowledge-base block alone (no consumer) composes like combine mode.
+ * Order: persona → floor → native → knowledge-base block → consumer block →
+ * closing. The closing line states the precedence (floor > consumer >
+ * knowledge base > native) and restates the three invariants, so
+ * consumer or knowledge-base text never ends the prompt.
  *
  * Plain concatenation: consumer text is never passed through `renderPrompt`,
  * so `{{…}}`, `$&` and friends stay literal.
@@ -26,9 +29,9 @@ import { loadPrompt } from "./index.js";
  * Bump it whenever any
  * of those files changes (a test pins the files' hash to this value): an
  * audit row reproduces its composed prompt from this version plus its
- * `consumer_prompt_id`.
+ * `consumer_prompt_id` and `source_prompt_id`.
  */
-export const PROMPT_BUNDLE_VERSION = "2026-12-13.2";
+export const PROMPT_BUNDLE_VERSION = "2026-12-18.1";
 
 export type ConsumerPromptMode = "combine" | "replace";
 
@@ -38,13 +41,15 @@ export interface ConsumerPromptInput {
   content: string;
 }
 
+export interface SourcePromptInput {
+  /** Canonical (screened, NFC) knowledge-base text. */
+  content: string;
+}
+
 const PERSONA = loadPrompt("generation-persona");
 const FLOOR = loadPrompt("generation-safety-floor");
 const NATIVE = loadPrompt("generation-native");
 const CLOSING = loadPrompt("generation-closing");
-
-const OPEN = "<consumer_instructions>";
-const CLOSE = "</consumer_instructions>";
 
 /**
  * Last-line defence for the block boundary. Upload screening refuses the same
@@ -61,24 +66,40 @@ function brand(text: string, custom: boolean): ComposedSystemPrompt {
   } as ComposedSystemPrompt;
 }
 
-export function composeSystemPrompt(
-  consumer?: ConsumerPromptInput | null,
-): ComposedSystemPrompt {
-  if (!consumer) return NATIVE_SYSTEM_PROMPT;
-  const content = consumer.content.trim();
+function wrapBlock(label: string, tag: string, rawContent: string): string {
+  const content = rawContent.trim();
   if (content.length === 0) {
-    throw new Error("consumer prompt content is empty");
+    throw new Error(`${label} prompt content is empty`);
   }
   if (DELIMITER.test(content)) {
     throw new Error(
-      "consumer prompt content contains a composition delimiter; refusing to compose",
+      `${label} prompt content contains a composition delimiter; refusing to compose`,
     );
   }
-  const block = `${OPEN}\n${content}\n${CLOSE}`;
+  return `<${tag}>\n${content}\n</${tag}>`;
+}
+
+export function composeSystemPrompt(
+  consumer?: ConsumerPromptInput | null,
+  source?: SourcePromptInput | null,
+): ComposedSystemPrompt {
+  if (!consumer && !source) return NATIVE_SYSTEM_PROMPT;
+  const kbBlock = source
+    ? [
+        wrapBlock(
+          "knowledge-base",
+          "knowledge_base_instructions",
+          source.content,
+        ),
+      ]
+    : [];
+  const consumerBlock = consumer
+    ? [wrapBlock("consumer", "consumer_instructions", consumer.content)]
+    : [];
   const parts =
-    consumer.mode === "replace"
-      ? [FLOOR, block, CLOSING]
-      : [PERSONA, FLOOR, NATIVE, block, CLOSING];
+    consumer?.mode === "replace"
+      ? [FLOOR, ...kbBlock, ...consumerBlock, CLOSING]
+      : [PERSONA, FLOOR, NATIVE, ...kbBlock, ...consumerBlock, CLOSING];
   return brand(parts.join("\n\n"), true);
 }
 

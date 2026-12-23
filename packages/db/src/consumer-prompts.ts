@@ -54,18 +54,37 @@ export function ifMatchSatisfied(
  * True for a unique violation of the active-row index. Drizzle wraps driver
  * errors, so the SQLSTATE may sit on `err.cause` rather than on `err`.
  */
-export function isActivePromptConflict(err: unknown): boolean {
+export function isActivePromptConflict(
+  err: unknown,
+  constraint = "consumer_prompts_active_unique",
+): boolean {
   for (let e: unknown = err, depth = 0; e && depth < 4; depth++) {
     const o = e as { code?: unknown; constraint?: unknown; cause?: unknown };
     if (o.code === "23505") {
-      return (
-        o.constraint === undefined ||
-        o.constraint === "consumer_prompts_active_unique"
-      );
+      return o.constraint === undefined || o.constraint === constraint;
     }
     e = o.cause;
   }
   return false;
+}
+
+/**
+ * A content-free replacement for a failed prompt write. Drizzle's query error
+ * message embeds the bound params (prompt text, actor) and so does its
+ * `cause`, so neither may travel upward: callers log and report what they
+ * catch. Only the SQLSTATE (when the driver supplied one) is kept.
+ */
+export function promptWriteFailure(table: string, err: unknown): Error {
+  let code: string | undefined;
+  for (let e: unknown = err, depth = 0; e && depth < 4; depth++) {
+    const o = e as { code?: unknown; cause?: unknown };
+    if (typeof o.code === "string" && /^[0-9A-Z]{5}$/.test(o.code)) {
+      code = o.code;
+      break;
+    }
+    e = o.cause;
+  }
+  return new Error(`${table} write failed${code ? ` (SQLSTATE ${code})` : ""}`);
 }
 
 function toRecord(row: ConsumerPromptRow): ConsumerPromptRecord {
@@ -184,7 +203,7 @@ export async function putConsumerPrompt(
     });
   } catch (err) {
     if (isActivePromptConflict(err)) return { status: "conflict" };
-    throw err;
+    throw promptWriteFailure("consumer_prompts", err);
   }
 }
 
@@ -203,19 +222,23 @@ export async function revokeConsumerPrompt(
     ifMatch?: IfMatch;
   },
 ): Promise<RevokeConsumerPromptResult> {
-  return db.transaction(async (tx) => {
-    await lockConsumerPrompt(tx, input.consumerId, input.promptName);
-    const active = await activeRow(tx, input.consumerId, input.promptName);
-    // Nothing active is 404 whatever the precondition says: there is no
-    // representation to compare an entity tag against.
-    if (!active) return { status: "not_found" } as const;
-    if (!ifMatchSatisfied(input.ifMatch, active.id)) {
-      return { status: "precondition_failed", currentId: active.id } as const;
-    }
-    await tx
-      .update(consumerPrompts)
-      .set({ revokedAt: sql`now()`, revokedBy: input.actor })
-      .where(eq(consumerPrompts.id, active.id));
-    return { status: "ok", id: active.id } as const;
-  });
+  try {
+    return await db.transaction(async (tx) => {
+      await lockConsumerPrompt(tx, input.consumerId, input.promptName);
+      const active = await activeRow(tx, input.consumerId, input.promptName);
+      // Nothing active is 404 whatever the precondition says: there is no
+      // representation to compare an entity tag against.
+      if (!active) return { status: "not_found" } as const;
+      if (!ifMatchSatisfied(input.ifMatch, active.id)) {
+        return { status: "precondition_failed", currentId: active.id } as const;
+      }
+      await tx
+        .update(consumerPrompts)
+        .set({ revokedAt: sql`now()`, revokedBy: input.actor })
+        .where(eq(consumerPrompts.id, active.id));
+      return { status: "ok", id: active.id } as const;
+    });
+  } catch (err) {
+    throw promptWriteFailure("consumer_prompts", err);
+  }
 }

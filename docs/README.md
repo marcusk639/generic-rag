@@ -93,6 +93,7 @@ repeating it.
 | [Generic object storage](superpowers/specs/2026-12-12-generic-object-storage-design.md) | Provider-neutral storage, the Azure Blob provider, and original files over MCP (inline or signed link). |
 | [Generic object storage plan](superpowers/plans/2026-12-13-generic-object-storage.md)   | The task-by-task implementation plan for the generic object storage design.                             |
 | [Azure deployment plan](superpowers/plans/2026-12-15-azure-deployment.md)               | The task-by-task plan that deploys rag-system on Azure (Container Apps, Flexible Server, Azure OpenAI). |
+| [Per-source generation prompts plan](superpowers/plans/2026-12-18-source-prompts.md)    | The task-by-task implementation plan for per-source (knowledge base) generation prompts.                |
 
 ### Elsewhere
 

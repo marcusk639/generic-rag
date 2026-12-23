@@ -16,6 +16,7 @@ import { registerLabelRoutes } from "./routes/labels.js";
 import { registerProtectedTermRoutes } from "./routes/protected-terms.js";
 import { registerAskRoute } from "./routes/ask.js";
 import { registerConsumerPromptRoutes } from "./routes/consumer-prompts.js";
+import { registerSourcePromptRoutes } from "./routes/source-prompts.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerFeedbackRoute } from "./routes/feedback.js";
 import { registerSearchRoute } from "./routes/search.js";
@@ -135,6 +136,7 @@ export async function buildServer(opts: {
   await registerAskRoute(app, deps, config);
   await registerFeedbackRoute(app, deps);
   await registerConsumerPromptRoutes(app, deps, config);
+  await registerSourcePromptRoutes(app, deps, config);
   await registerAccessGroupRoutes(app, deps);
   await registerLabelRoutes(app, deps);
   await registerProtectedTermRoutes(app, deps);
