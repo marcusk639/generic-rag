@@ -126,7 +126,7 @@ export async function registerAskRoute(
         deps,
         request.body,
         config.retrieval.defaultTopK,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         consumerIdFromRequest(request),
         callerFromRequest(request),
         config.retrieval.maxChunksPerDocument,
@@ -157,7 +157,7 @@ export async function registerAskRoute(
       if (!deps.generator) {
         throw new GenerationNotConfiguredError();
       }
-      const scope = scopeFromRequest(request);
+      const scope = await scopeFromRequest(request);
 
       reply.hijack();
       const raw = reply.raw;

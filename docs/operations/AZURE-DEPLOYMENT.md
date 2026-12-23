@@ -140,6 +140,14 @@ The two clouds must be in one family: an Azure Government identity cannot federa
 tenant (settings and `loadConfig` refuse it). Outside Azure, `MS_AUTH=certificate` with `MS_CLIENT_CERT_PATH` is the
 secretless alternative.
 
+**Per-document ACLs (`ACL_ENFORCEMENT=true`, D-39).** The api and mcp apps then read each caller's groups from
+Graph, so the Graph app also needs the Application permissions `GroupMember.Read.All` and `User.Read.All`, with
+admin consent. Both apps need the `MS_*` variables (with `MS_TENANT_ID` as the tenant GUID) in addition to the
+worker; the infra wiring does not set them on api and mcp yet, so pass them through `settings.env` and
+`settings.secretEnv` for those apps, and under `graphAuth: "managed-identity"` they sign with the `core` identity,
+which the worker's federated credential already covers. When Graph cannot be read, requests from callers with a
+directory identity fail with 503 `GROUP_RESOLUTION_FAILED` rather than run without their groups.
+
 `RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin check reads the token's `groups` claim.
 Only when a user is in too many groups for the token to carry them (Entra's groups overage, about 200) does it call
 Microsoft Graph (`apps/web/src/lib/graph-client.ts`), which needs `MS_TENANT_ID`, `MS_CLIENT_ID` and

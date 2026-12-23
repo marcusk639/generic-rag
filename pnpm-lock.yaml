@@ -577,6 +577,9 @@ importers:
       '@opentelemetry/api':
         specifier: ^1
         version: 1.10.0
+      '@rag/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@rag/core':
         specifier: workspace:*
         version: link:../core

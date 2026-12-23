@@ -1,20 +1,32 @@
-import {
-  DENY_ALL_SCOPE,
-  principalToScope,
-  type AuthorizationScope,
-} from "@rag/core";
-import type { AuditCaller } from "@rag/services";
+import { DENY_ALL_SCOPE, type AuthorizationScope } from "@rag/core";
+import { resolveAuthorizationScope, type AuditCaller } from "@rag/services";
 import type { FastifyRequest } from "fastify";
+
+/** One resolution per request: a route that reads the scope twice gets one answer. */
+const resolved = new WeakMap<FastifyRequest, Promise<AuthorizationScope>>();
 
 /**
  * Derive the MANDATORY retrieval authorization scope from the authenticated
- * request's principal. Centralized so /search and /ask cannot diverge, and so
- * the fail-closed default is applied identically at both call sites.
+ * request's principal. Centralized so every route resolves it identically and
+ * the fail-closed default is applied everywhere: no principal is
+ * `DENY_ALL_SCOPE`. Per-document ACL principals (D-39) come from
+ * `resolveAuthorizationScope` with the deployment's group resolver
+ * (`request.server.groupResolver`, absent while ACL_ENFORCEMENT is off).
+ * Rejects with `GroupResolutionError` (503) when the directory cannot be read.
  */
-export function scopeFromRequest(request: FastifyRequest): AuthorizationScope {
-  return request.principal
-    ? principalToScope(request.principal)
-    : DENY_ALL_SCOPE;
+export function scopeFromRequest(
+  request: FastifyRequest,
+): Promise<AuthorizationScope> {
+  const principal = request.principal;
+  if (!principal) return Promise.resolve(DENY_ALL_SCOPE);
+  let scope = resolved.get(request);
+  if (!scope) {
+    scope = resolveAuthorizationScope(principal, {
+      groupResolver: request.server.groupResolver,
+    });
+    resolved.set(request, scope);
+  }
+  return scope;
 }
 
 /**

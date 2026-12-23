@@ -6,6 +6,7 @@ import {
   tenantPrincipal,
   userPrincipal,
 } from "./acl.js";
+import { RagError } from "./errors.js";
 
 const OID = "3F2504E0-4F89-11D3-9A0C-0305E82C3301";
 
@@ -51,5 +52,14 @@ describe("ACL principals", () => {
     const err = new GroupResolutionError("graph unreachable");
     expect(err).toBeInstanceOf(Error);
     expect(err.name).toBe("GroupResolutionError");
+  });
+
+  it("GroupResolutionError is a RagError with code GROUP_RESOLUTION_FAILED", () => {
+    const err = new GroupResolutionError("graph unreachable", {
+      cause: new Error("x"),
+    });
+    expect(err).toBeInstanceOf(RagError);
+    expect(err.code).toBe("GROUP_RESOLUTION_FAILED");
+    expect(err.cause).toBeInstanceOf(Error);
   });
 });

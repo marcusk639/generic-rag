@@ -40,13 +40,17 @@ import { parseConfiguredConsumerId } from "./consumer-id.js";
  *   - `scoped` — enforced to exactly `allowedSourceIds`. An empty list means
  *     "may read NOTHING" (fail closed), never "everything".
  *
- * `subject` (scoped only) is the verified per-user identity (the AAD oid from
- * a BFF-asserted scope-assertion JWT's `sub` claim) — populated ONLY by
- * `InternalScopeAuthProvider`. Static-token/OIDC-derived scoped principals
- * omit it; it exists purely to carry per-user attribution into `audit_log`
- * (retrieval logs need a plain per-user identity for anomaly detection),
- * not to affect authorization — the enforced source-id set is
- * unchanged by its presence or absence.
+ * `subject` (scoped only) is the verified per-user directory object id: the
+ * AAD oid from a BFF-asserted scope-assertion JWT's `sub` claim
+ * (`InternalScopeAuthProvider`) or an OIDC token's `oid` claim. Static scoped
+ * tokens omit it. It carries per-user attribution into `audit_log`, and it is
+ * the identity per-document ACLs (D-39) resolve groups for
+ * (`resolveAuthorizationScope` in `@rag/services`); the enforced source-id
+ * set is unchanged by its presence or absence.
+ *
+ * `sharedScope` (scoped only) marks a credential that stands for several
+ * people at once (a Teams channel). Such a caller never gets document-level
+ * principals: it sees only `source`-mode documents.
  */
 export type Principal =
   | ({
@@ -78,6 +82,7 @@ export type Principal =
       kind: "scoped";
       allowedSourceIds: string[];
       subject?: string;
+      sharedScope?: true;
     } & PrincipalIdentity);
 
 /**

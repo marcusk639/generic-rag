@@ -11,8 +11,8 @@
       "default": "./dist/index.js"
     },
     "./microsoft": {
-      "types": "./dist/microsoft/token-provider.d.ts",
-      "default": "./dist/microsoft/token-provider.js"
+      "types": "./dist/microsoft/index.d.ts",
+      "default": "./dist/microsoft/index.js"
     }
   },
   "scripts": {

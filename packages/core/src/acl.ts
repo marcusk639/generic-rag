@@ -1,3 +1,5 @@
+import { RagError } from "./errors.js";
+
 // ============================================================================
 // Per-document access lists (D-39).
 //
@@ -70,10 +72,15 @@ export interface GroupResolver {
   resolve(oid: string): Promise<CallerDirectoryFacts>;
 }
 
-/** The directory could not be read; the request fails (HTTP 503), closed. */
-export class GroupResolutionError extends Error {
+/**
+ * The directory could not be read; the request fails (HTTP 503), closed. A
+ * `RagError` (code `GROUP_RESOLUTION_FAILED`) so the API error handler and the
+ * MCP tool guard map it like any other server fault: a fixed client message,
+ * never the Graph response.
+ */
+export class GroupResolutionError extends RagError {
   constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
+    super(message, "GROUP_RESOLUTION_FAILED", options?.cause);
     this.name = "GroupResolutionError";
   }
 }

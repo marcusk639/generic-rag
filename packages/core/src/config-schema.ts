@@ -438,6 +438,18 @@ export const Config = z
       .prefault({}),
 
     /**
+     * Per-document ACLs (D-39; `acl-env.ts`). `enabled` (ACL_ENFORCEMENT)
+     * resolves callers' groups from Graph; `groupCacheSeconds`
+     * (ACL_GROUP_CACHE_SECONDS) bounds how long a resolved set is reused.
+     */
+    acl: z
+      .object({
+        enabled: z.boolean().default(false),
+        groupCacheSeconds: z.number().int().min(30).max(900).default(300),
+      })
+      .prefault({}),
+
+    /**
      * Sensitivity-label settings that are infrastructure, not company data.
      * The catalogue and the allow-list policy live in the database and are
      * managed through the admin API (see labels.ts).

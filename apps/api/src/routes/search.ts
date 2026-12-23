@@ -32,7 +32,7 @@ export async function registerSearchRoute(
       deps,
       request.body,
       config.retrieval.defaultTopK,
-      scopeFromRequest(request),
+      await scopeFromRequest(request),
       callerFromRequest(request),
     );
     return { results };

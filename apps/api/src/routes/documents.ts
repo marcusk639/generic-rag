@@ -26,7 +26,7 @@ export async function registerDocumentRoutes(
       return getDocumentById(
         deps,
         request.params.id,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
       );
     },
   );
@@ -43,7 +43,7 @@ export async function registerDocumentRoutes(
       const dl = await getDocumentDownload(
         deps,
         request.params.id,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         callerFromRequest(request),
       );
       reply.header("content-type", dl.contentType);

@@ -114,6 +114,9 @@ export async function buildServer(opts: {
 
   // Bearer-credential auth on every route except /health and /ready.
   app.addHook("onRequest", createAuthHook(buildAuthProvider(config, logger)));
+  // Per-document ACLs (D-39): routes resolve their scope through
+  // `scopeFromRequest`, which reads the caller's groups with this resolver.
+  app.decorate("groupResolver", deps.groupResolver);
 
   // -------- Liveness/readiness probes --------
   app.get("/health", async () => ({ status: "ok" }));

@@ -64,6 +64,8 @@ const suppressed: Array<[string, number, string]> = [
   ["PARSER_ERROR", 502, "Upstream service error"],
   ["EMBEDDING_ERROR", 502, "Upstream service error"],
   ["CONNECTOR_TRANSIENT_ERROR", 503, "Service temporarily unavailable"],
+  // Per-document ACL group resolution; its message carries Graph detail.
+  ["GROUP_RESOLUTION_FAILED", 503, "Service temporarily unavailable"],
   // A storage provider failure; its cause can name the account or a request id.
   ["OBJECT_STORE_ERROR", 502, "Upstream service error"],
 ];

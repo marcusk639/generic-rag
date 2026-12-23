@@ -1,5 +1,6 @@
 import { isPostgresTlsActive } from "./postgres-tls.js";
 import { buildContentScreen } from "./content-screen.js";
+import { buildGroupResolver } from "./group-resolver.js";
 export { initMonitoring, captureException } from "./monitoring.js";
 export { buildContentScreen } from "./content-screen.js";
 export {
@@ -26,6 +27,7 @@ import {
   type AuthProvider,
   type ContentScreen,
   type Config,
+  type GroupResolver,
   type ObjectStore,
   type OidcAuthHooks,
   type ProtectedTermHasher,
@@ -137,6 +139,12 @@ export interface CoreDeps {
   auditLogContent: AuditLogContentPolicy;
   /** `config.generation.model`, or null when generation is not configured. */
   generationModel: string | null;
+  /**
+   * Resolves a caller's directory groups for per-document ACLs (D-39);
+   * undefined while ACL_ENFORCEMENT is off. API routes and MCP sessions pass
+   * it to `resolveAuthorizationScope` (`@rag/services`).
+   */
+  groupResolver?: GroupResolver;
   /** Drain pg-boss (graceful) then the DB pool. Idempotent. */
   close: () => Promise<void>;
 }
@@ -413,6 +421,7 @@ export async function buildCoreDeps(
     : null;
 
   const auditLogSink = createAuditLogSink(config.auditSink, { egressPolicy });
+  const groupResolver = buildGroupResolver(config);
 
   // Same shared policy as the embedder and audit sink above — a hosted
   // reranker ships document text to a third-party vendor, so it belongs
@@ -618,6 +627,7 @@ export async function buildCoreDeps(
     egressPolicy,
     auditLogContent: config.auditLogContent,
     generationModel: config.generation?.model ?? null,
+    ...(groupResolver ? { groupResolver } : {}),
     close,
   };
 }

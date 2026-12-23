@@ -102,7 +102,7 @@ export async function registerSourcePromptRoutes(
       // getSourcePrompt returns null for both "no prompt" and "no such
       // source"; the existence check tells them apart.
       try {
-        await getSource(deps, scopeFromRequest(request), sourceId);
+        await getSource(deps, await scopeFromRequest(request), sourceId);
       } catch (err) {
         if (err instanceof NotFoundError) return sourceNotFound(reply);
         throw err;

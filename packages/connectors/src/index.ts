@@ -10,6 +10,10 @@ export {
   type TokenProvider,
 } from "./microsoft/token-provider.js";
 export {
+  createGraphGroupResolver,
+  type GraphGroupResolverOptions,
+} from "./microsoft/group-resolver.js";
+export {
   SharePointConfigSchema,
   type SharePointConfig,
 } from "./sharepoint/config.js";

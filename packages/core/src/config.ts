@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "fs";
 import { join } from "path";
 import { z } from "zod";
 import { parsePrincipalsConfig } from "./access-control.js";
+import { aclFromEnv, assertAclConfig } from "./acl-env.js";
 import {
   parseClaimList,
   parseInternalScopeSigners,
@@ -552,6 +553,8 @@ export function loadConfig(
         "commercial" | "gcc" | "gcchigh" | "dod" | undefined,
     },
 
+    acl: aclFromEnv(env),
+
     labels: { neverAllow: parseNeverAllowLabels(env.LABELS_NEVER_ALLOW) },
 
     generation:
@@ -668,6 +671,7 @@ export function loadConfig(
 
   assertContentScreenConfig(cfg.contentScreen, cfg.complianceMode);
   assertObjectStoreConfig(cfg.objectStore, cfg.environment);
+  assertAclConfig(cfg);
 
   return cfg;
 }
