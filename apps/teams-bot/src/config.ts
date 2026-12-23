@@ -58,7 +58,42 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   DATABASE_SSL: z.enum(["disable", "require", "no-verify"]).optional(),
   PORT: z.coerce.number().int().positive().default(3978),
+  BOT_STATE_CONTAINER_URL: z.string().optional(),
 });
+
+/** Where the bot keeps its state when more than one replica runs (E2). */
+export interface BotStateSettings {
+  /** `https://<account>.blob.<suffix>/<container>`, no trailing slash. */
+  containerUrl: string;
+  containerName: string;
+  /** The managed identity that signs Blob requests (`edge` on Azure). */
+  managedIdentityClientId: string;
+  /** The cloud profile's Blob token audience (D-40). */
+  storageScope: string;
+}
+
+const CONTAINER_NAME = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){2,62}$/;
+
+/** A container URL with no SAS, no blob path and https only. */
+function parseContainerUrl(raw: string): { url: string; name: string } {
+  const where = "BOT_STATE_CONTAINER_URL";
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    fail(where, "must be a URL");
+  }
+  if (url.protocol !== "https:") fail(where, "must use https");
+  if (url.search || url.hash || url.username || url.password) {
+    fail(where, "must carry no query, fragment or credentials (no SAS)");
+  }
+  const segments = url.pathname.split("/").filter((s) => s.length > 0);
+  const name = segments[0];
+  if (segments.length !== 1 || !name || !CONTAINER_NAME.test(name)) {
+    fail(where, "must name exactly one Blob container");
+  }
+  return { url: `${url.origin}/${name}`, name };
+}
 
 /** The bot's Bot Framework identity, in the SDK's `AuthConfiguration` terms. */
 export interface BotConnectionSettings {
@@ -94,6 +129,8 @@ export interface BotConfig {
   databaseUrl: string;
   databaseSsl: "disable" | "require" | "no-verify" | undefined;
   port: number;
+  /** Blob state shared by every replica; null = in-process (local dev). */
+  state: BotStateSettings | null;
 }
 
 function fail(path: string, message: string): never {
@@ -148,6 +185,24 @@ export function loadBotConfig(env: NodeJS.ProcessEnv): BotConfig {
 
   const tenantId = parsed[BOT_ENV.tenantId];
   const azure = azureEndpoints(parsed.AZURE_CLOUD);
+
+  let state: BotStateSettings | null = null;
+  if (parsed.BOT_STATE_CONTAINER_URL) {
+    const container = parseContainerUrl(parsed.BOT_STATE_CONTAINER_URL);
+    if (!parsed.AZURE_CLIENT_ID) {
+      fail(
+        "AZURE_CLIENT_ID",
+        "is required when BOT_STATE_CONTAINER_URL is set",
+      );
+    }
+    state = {
+      containerUrl: container.url,
+      containerName: container.name,
+      managedIdentityClientId: parsed.AZURE_CLIENT_ID,
+      storageScope: azure.storageScope,
+    };
+  }
+
   return {
     connection: {
       clientId: parsed[BOT_ENV.clientId],
@@ -168,5 +223,6 @@ export function loadBotConfig(env: NodeJS.ProcessEnv): BotConfig {
     databaseUrl: parsed.DATABASE_URL,
     databaseSsl: parsed.DATABASE_SSL,
     port: parsed.PORT,
+    state,
   };
 }

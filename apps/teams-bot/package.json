@@ -12,9 +12,11 @@
     "package": "pnpm build && node scripts/build-teams-package.mjs"
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
     "@microsoft/agents-activity": "1.10.2",
     "@microsoft/agents-hosting": "1.10.2",
     "@microsoft/agents-hosting-extensions-teams": "1.10.2",
+    "@microsoft/agents-hosting-storage-blob": "1.10.2",
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",
     "express": "^5.3.0",

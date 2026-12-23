@@ -17,6 +17,10 @@ import {
   withOperatorEnv,
 } from "./shared.js";
 
+/** The bot's state container; Terraform's `azapi_resource.teams_bot_state`
+ * creates it and grants the edge identity Storage Blob Data Contributor on it. */
+export const BOT_STATE_CONTAINER = "teams-bot-state";
+
 /** Env that web and teams-bot share. */
 function clientEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const apiUrl = s.apiExternal
@@ -72,6 +76,12 @@ function teamsBotEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     plain("BOT_ENTRA_SSO_SCOPE", `${bot.appIdUri}/${bot.ssoScope}`),
     plain("BOT_OAUTH_CONNECTION_NAME", bot.oauthConnectionName),
     secret("INTERNAL_SCOPE_JWT_SECRET", "scope-secret-teams-bot"),
+    // Shared state (E2), reached through the blob private endpoint and signed
+    // by AZURE_CLIENT_ID (the edge identity) with the cloud's storage scope.
+    plain(
+      "BOT_STATE_CONTAINER_URL",
+      `${o.blobAccountUrl}/${BOT_STATE_CONTAINER}`,
+    ),
   ];
 }
 
@@ -107,7 +117,9 @@ function buildTeamsBot(
     cpu: "0.5",
     memory: "1Gi",
     minReplicas: 1,
-    maxReplicas: 1, // the bot's MemoryStorage is per replica
+    // State is in Blob with versioned writes, so replicas share sign-ins and
+    // history, and a duplicate token exchange is processed once (E2).
+    maxReplicas: 3,
     ingress: { external: true, targetPort: 3978, allowInsecure: false },
     probePath: "/health",
     env: withOperatorEnv(teamsBotEnv(s, o), s, ["teamsBot"]),

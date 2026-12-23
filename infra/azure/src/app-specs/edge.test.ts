@@ -121,7 +121,7 @@ describe("edge app specs", () => {
     }
   });
 
-  it("teams-bot is external on 3978 with exactly one replica", () => {
+  it("teams-bot is external on 3978", () => {
     const bot = get(specs(), "rag-teams-bot");
     expect(bot.ingress).toEqual({
       external: true,
@@ -129,12 +129,7 @@ describe("edge app specs", () => {
       allowInsecure: false,
     });
     expect(bot.probePath).toBe("/health");
-    expect([bot.cpu, bot.memory, bot.minReplicas, bot.maxReplicas]).toEqual([
-      "0.5",
-      "1Gi",
-      1,
-      1,
-    ]);
+    expect([bot.cpu, bot.memory]).toEqual(["0.5", "1Gi"]);
     const env = envOf(bot);
     expect(env[`${BOT_SETTINGS}clientId`]).toBe(
       "00000000-0000-0000-0000-000000000006",
@@ -149,6 +144,24 @@ describe("edge app specs", () => {
     expect(env.DATABASE_SSL).toBe("require");
     expect(env.MICROSOFT_APP_ID).toBeUndefined();
     expect(env.MICROSOFT_APP_TENANT_ID).toBeUndefined();
+  });
+
+  it("teams bot runs minReplicas 1, maxReplicas 3", () => {
+    const bot = get(specs(), "rag-teams-bot");
+    expect([bot.minReplicas, bot.maxReplicas]).toEqual([1, 3]);
+  });
+
+  it("teams-bot keeps its state in the teams-bot-state container, signed by the edge identity", () => {
+    const bot = get(specs(), "rag-teams-bot");
+    const env = envOf(bot);
+    expect(env.BOT_STATE_CONTAINER_URL).toBe(
+      `${exampleOutputs().blobAccountUrl}/teams-bot-state`,
+    );
+    expect(env.AZURE_CLIENT_ID).toBe(exampleOutputs().edgeIdentityClientId);
+    expect(bot.identity).toBe("edge");
+    expect(envOf(get(specs(), "rag-web")).BOT_STATE_CONTAINER_URL).toBe(
+      undefined,
+    );
   });
 
   it("teams-bot signs to Bot Framework with FederatedCredentials through the edge identity by default", () => {

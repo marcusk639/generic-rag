@@ -199,6 +199,9 @@ importers:
 
   apps/teams-bot:
     dependencies:
+      '@azure/identity':
+        specifier: ^4.14.1
+        version: 4.14.1
       '@microsoft/agents-activity':
         specifier: 1.10.2
         version: 1.10.2
@@ -206,6 +209,9 @@ importers:
         specifier: 1.10.2
         version: 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)
       '@microsoft/agents-hosting-extensions-teams':
+        specifier: 1.10.2
+        version: 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)
+      '@microsoft/agents-hosting-storage-blob':
         specifier: 1.10.2
         version: 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)
       '@rag/core':
@@ -1025,6 +1031,10 @@ packages:
 
   '@azure/opentelemetry-instrumentation-azure-sdk@1.1.0-beta.1':
     resolution: {integrity: sha512-FJCHWlMA//XMs5rxf1z/mN0gaWPbJhlAVw5l4IxKhEtZX2bgNERlqbdBWXNjjkok+nTh0UcKqV5G0rrCupo+4A==}
+    engines: {node: '>=20.0.0'}
+
+  '@azure/storage-blob@12.31.0':
+    resolution: {integrity: sha512-DBgNv10aCSxopt92DkTDD0o9xScXeBqPKGmR50FPZQaEcH4JLQ+GEOGEDv19V5BMkB7kxr+m4h6il/cCDPvmHg==}
     engines: {node: '>=20.0.0'}
 
   '@azure/storage-blob@12.34.0':
@@ -2078,6 +2088,10 @@ packages:
     resolution: {integrity: sha512-4gwLvhdW7Q+EB7mWgGA84KRqmPBxC2uFn7fw7zBJm0sZ367enmIAfLPPdQ5ARKm1d1yr9rv5Mmpm/Xc+CbSEpw==}
     engines: {node: '>=22.0.0'}
     deprecated: This package is deprecated. Use @microsoft/agents-hosting-extensions-msteams instead.
+
+  '@microsoft/agents-hosting-storage-blob@1.10.2':
+    resolution: {integrity: sha512-/EkSxflr+qYZrcTvPfceYlv1sofAfzD1Ib65x6nXp0LfcE/zfJrbrdBwKcJZsMaQ6msF78b15xgxV+GoBHedwA==}
+    engines: {node: '>=22.0.0'}
 
   '@microsoft/agents-hosting@1.10.2':
     resolution: {integrity: sha512-l8ZNDQTGrSwNaXwivRwE5hOxhYkB7U+mIi3HlnSsVpUEGAZoNp+RMgXP71J4C9RRNp2qGXo6ySukoKNFN5VGhQ==}
@@ -6925,6 +6939,25 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@azure/storage-blob@12.31.0':
+    dependencies:
+      '@azure/abort-controller': 2.2.0
+      '@azure/core-auth': 1.11.0
+      '@azure/core-client': 1.11.1
+      '@azure/core-http-compat': 2.5.0(@azure/core-client@1.11.1)(@azure/core-rest-pipeline@1.25.0)
+      '@azure/core-lro': 2.7.2
+      '@azure/core-paging': 1.7.0
+      '@azure/core-rest-pipeline': 1.25.0
+      '@azure/core-tracing': 1.4.0
+      '@azure/core-util': 1.14.0
+      '@azure/core-xml': 1.6.1
+      '@azure/logger': 1.4.0
+      '@azure/storage-common': 12.5.0(@azure/core-client@1.11.1)
+      events: 3.3.0
+      tslib: 2.9.1
+    transitivePeerDependencies:
+      - supports-color
+
   '@azure/storage-blob@12.34.0':
     dependencies:
       '@azure/abort-controller': 2.2.0
@@ -7731,6 +7764,19 @@ snapshots:
 
   '@microsoft/agents-hosting-extensions-teams@1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)':
     dependencies:
+      '@microsoft/agents-activity': 1.10.2
+      '@microsoft/agents-hosting': 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)
+      '@microsoft/agents-telemetry': 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)
+      zod: 4.6.6
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+      - '@opentelemetry/api-logs'
+      - supports-color
+
+  '@microsoft/agents-hosting-storage-blob@1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@azure/core-auth': 1.10.1
+      '@azure/storage-blob': 12.31.0
       '@microsoft/agents-activity': 1.10.2
       '@microsoft/agents-hosting': 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)
       '@microsoft/agents-telemetry': 1.10.2(@opentelemetry/api-logs@0.221.0)(@opentelemetry/api@1.10.0)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MemoryStorage } from "@microsoft/agents-hosting";
+import { MemoryStorageV2 } from "@microsoft/agents-hosting";
 import { TeamsInfo } from "@microsoft/agents-hosting-extensions-teams";
 import { KbAgent, createTeamsGetMemberOids } from "./bot.js";
 import type { BotDeps } from "./bot.js";
@@ -40,7 +40,7 @@ function makeDeps(over: Partial<BotDeps> = {}) {
       disclaimer: "AI draft",
     })),
     submitFeedback: vi.fn(async () => undefined),
-    storage: new MemoryStorage(),
+    storage: new MemoryStorageV2(),
     ...over,
   } satisfies BotDeps;
 }
@@ -50,8 +50,9 @@ function harness(
   tokens: FakeTokenService = new FakeTokenService(),
 ) {
   const adapter = new TestAdapter(tokens);
+  // One storage for sign-in state and history, as in production (index.ts).
   const agent = new KbAgent(deps, {
-    storage: new MemoryStorage(),
+    storage: deps.storage,
     authorization: botAuthorization(TEST_CONNECTION),
     adapter,
   });
@@ -542,7 +543,7 @@ describe("KbAgent", () => {
     expect(
       () =>
         new KbAgent(makeDeps(), {
-          storage: new MemoryStorage(),
+          storage: new MemoryStorageV2(),
           authorization: {},
           adapter: new TestAdapter(),
         }),

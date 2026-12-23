@@ -39,7 +39,7 @@ bot) and `infra/azure/terraform/apps` (the Container Apps and the migrate job). 
 | `rag-mcp`            | `rag-mcp`            | external (internal if `mcpExternal` is false) | 1        | 1 vCPU / 2 GiB   | MCP server over HTTP                               |
 | `rag-worker`         | `rag-worker`         | none                                          | 1        | 1 vCPU / 2 GiB   | Ingestion jobs (pg-boss)                           |
 | `rag-web`            | `rag-web`            | external                                      | 1 to 3   | 0.5 vCPU / 1 GiB | Next.js UI and BFF                                 |
-| `rag-teams-bot`      | `rag-teams-bot`      | external                                      | 1        | 0.5 vCPU / 1 GiB | Teams bot (`features.teamsBot`)                    |
+| `rag-teams-bot`      | `rag-teams-bot`      | external                                      | 1 to 3   | 0.5 vCPU / 1 GiB | Teams bot (`features.teamsBot`)                    |
 | `rag-ollama-scanner` | `rag-ollama-scanner` | internal                                      | 1        | 4 vCPU / 8 GiB   | Layer 1.5 content scan (`features.contentScanner`) |
 | `rag-migrate` (job)  | `rag-worker`         | none                                          | manual   | 0.5 vCPU / 1 GiB | Runs migrations before the worker rolls out        |
 
@@ -47,8 +47,8 @@ The table mirrors `buildCoreSpecs` and `buildEdgeSpecs` in `infra/azure/src/app-
 
 Around them: Azure Container Registry (Premium), Key Vault (RBAC), Postgres Flexible Server 16 (pgvector), one Azure
 OpenAI account (embedding deployment, plus a generation deployment when `openai.generation` is set), a Blob account
-with an `originals` container, Log Analytics, optional Application Insights, a VNet with private endpoints, and the
-Azure Bot. Images are built on the GitHub runner and pushed to ACR inside a just-in-time lease. The identities,
+with an `originals` container (plus `teams-bot-state` when the bot is on), Log Analytics, optional Application
+Insights, a VNet with private endpoints, and the Azure Bot. Images are built on the GitHub runner and pushed to ACR inside a just-in-time lease. The identities,
 secret catalogue and rollout stages are in `infra/azure/src/secrets.ts` and `infra/azure/src/deploy-apps.ts`
 (`STAGES`).
 
@@ -151,6 +151,17 @@ no client secret; the bot refuses to start if one is set. `authType: "ClientSecr
 connection below, which the Bot Service token store uses for user sign-in (it can also be made secretless with the
 "AAD v2 with Federated Credentials" provider). UNVERIFIED against a live tenant: the first deploy should send the bot a
 DM and confirm an answer.
+
+**Teams bot state and replicas (Task E2).** The bot runs 1 to 3 replicas. They share one Blob container,
+`teams-bot-state`, in the originals account: the Agents SDK's sign-in state (the question waiting for the token
+exchange), conversation history and token-exchange claims. Terraform creates the container and grants the `edge`
+identity Storage Blob Data Contributor on that container only (never the account, so the edge apps cannot read
+`originals`); the deploy sets `BOT_STATE_CONTAINER_URL` to it, and the bot signs with `AZURE_CLIENT_ID` and the cloud
+profile's storage scope through the blob private endpoint. History writes carry the blob ETag as the expected version
+and retry up to 3 times on a conflict; a `signin/tokenExchange` that Teams delivers twice is claimed with a create-only
+write, so only one replica answers it. A lifecycle rule deletes superseded blob versions after a day and state left
+untouched for 30 days. UNVERIFIED live: that the SDK's start-up `createIfNotExists` on the container succeeds under a
+container-scoped grant, and how real Teams duplicates of a token exchange arrive across replicas.
 
 **Per-document ACLs (`ACL_ENFORCEMENT=true`, D-39).** The api and mcp apps then read each caller's groups from
 Graph, so the Graph app also needs the Application permissions `GroupMember.Read.All` and `User.Read.All`, with
@@ -543,9 +554,9 @@ az containerapp revision restart -n <app> -g <rg> --revision <revision>
   still re-sent, but the tag stays absent and a later rotation to an equal version would not be. The password must meet
   Postgres complexity rules.
 
-**Revision overlap.** During a revision switch the single-replica Teams bot and MCP server briefly run as two
-instances. In-flight MCP sessions and pending bot sign-ins (the stored activity the Agents SDK resumes after
-sign-in, kept in per-replica memory until Task E2) are dropped on every deploy.
+**Revision overlap.** During a revision switch the single-replica MCP server briefly runs as two instances, and
+in-flight MCP sessions are dropped on every deploy. The Teams bot's sign-ins and history survive a deploy: they are in
+the shared `teams-bot-state` container, not in a replica's memory.
 
 **Tearing down and recreating.** Delete the resource group: `az group delete -n <rg>`. This is the supported path.
 `terraform destroy` per root would need the var files the CLI builds in a temporary directory (including the ephemeral

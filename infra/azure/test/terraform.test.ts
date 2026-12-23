@@ -21,6 +21,21 @@ it("never declares azurerm_storage_account (its keys and connection strings woul
   expect(sources).not.toMatch(/resource\s+"azurerm_storage_account"/);
 });
 
+// An override cannot target one for_each key, so bot.tftest.hcl cannot tell
+// the identities apart: which one the bot state grant names is checked here.
+it("the teams-bot-state grant goes to the edge identity, not core", () => {
+  const src = readFileSync(join(infraDir, "bot.tf"), "utf8");
+  // Up to the block's closing brace at column 0 (terraform fmt layout).
+  const block =
+    /resource\s+"azurerm_role_assignment"\s+"bot_state_contributor"\s*\{[\s\S]*?\n\}/.exec(
+      src,
+    )?.[0];
+  expect(block).toBeDefined();
+  expect(block).toMatch(
+    /principal_id\s*=\s*azurerm_user_assigned_identity\.this\["edge"\]\.principal_id/,
+  );
+});
+
 /** Every bracket-balanced `ignore_changes = [ ... ]` list in a file (may span lines). */
 function ignoreChangesLists(src: string): string[] {
   const lists: string[] = [];

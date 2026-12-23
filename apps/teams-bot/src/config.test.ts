@@ -110,4 +110,60 @@ describe("loadBotConfig", () => {
       /M365_CLOUD/,
     );
   });
+
+  describe("BOT_STATE_CONTAINER_URL", () => {
+    const URL_PUBLIC = "https://stragx.blob.core.windows.net/teams-bot-state";
+
+    it("unset means in-process state (local dev)", () => {
+      expect(loadBotConfig(BASE).state).toBeNull();
+    });
+
+    it("set gives Blob state signed by the edge identity with the cloud's storage scope", () => {
+      expect(
+        loadBotConfig({ ...BASE, BOT_STATE_CONTAINER_URL: `${URL_PUBLIC}/` })
+          .state,
+      ).toEqual({
+        containerUrl: URL_PUBLIC,
+        containerName: "teams-bot-state",
+        managedIdentityClientId: EDGE,
+        storageScope: "https://storage.azure.com/.default",
+      });
+      const gov = loadBotConfig({
+        ...BASE,
+        AZURE_CLOUD: "usgovernment",
+        BOT_STATE_CONTAINER_URL:
+          "https://stragx.blob.core.usgovcloudapi.net/teams-bot-state",
+      });
+      expect(gov.state?.storageScope).toBe(
+        "https://storage.usgovcloudapi.net/.default",
+      );
+    });
+
+    it("requires AZURE_CLIENT_ID (the identity that reads and writes the state)", () => {
+      const { AZURE_CLIENT_ID: _omit, ...rest } = BASE;
+      expect(() =>
+        loadBotConfig({
+          ...rest,
+          [BOT_ENV.authType]: "ClientSecret",
+          [BOT_ENV.clientSecret]: "s",
+          BOT_STATE_CONTAINER_URL: URL_PUBLIC,
+        }),
+      ).toThrow(/AZURE_CLIENT_ID/);
+    });
+
+    it.each([
+      ["http://stragx.blob.core.windows.net/teams-bot-state", "plain http"],
+      ["https://stragx.blob.core.windows.net", "no container"],
+      [
+        "https://stragx.blob.core.windows.net/a/b",
+        "a blob path, not a container",
+      ],
+      ["https://stragx.blob.core.windows.net/c?sv=2024&sig=x", "a SAS query"],
+      ["not a url", "not a URL"],
+    ])("refuses %s (%s)", (value) => {
+      expect(() =>
+        loadBotConfig({ ...BASE, BOT_STATE_CONTAINER_URL: value }),
+      ).toThrow(/BOT_STATE_CONTAINER_URL/);
+    });
+  });
 });

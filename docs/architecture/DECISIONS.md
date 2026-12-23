@@ -599,8 +599,9 @@ Rejected alternatives for D-07:
   `authorizeJWT` (issuer validation on); `GET /health` is open. The bot's own Bot Framework credential is the SDK
   connection `serviceConnection`, default `authType` `FederatedCredentials` signed by the `edge` managed identity, so
   no app password exists; `ClientSecret` is the fallback for hosts without a managed identity. Bot Framework token
-  service and scope come from the cloud profile (D-40). State moves to `BlobsStorageV2` in Task E2; until then it is
-  per-replica `MemoryStorage` and the bot runs one replica.
+  service and scope come from the cloud profile (D-40). State is `BlobsStorageV2` (Task E2): one `teams-bot-state`
+  container shared by 1 to 3 replicas, with expected-version history writes and a create-only claim per
+  `signin/tokenExchange` id so a duplicate exchange is answered once; `MemoryStorageV2` only for local dev.
 - **Why:** `botbuilder` 4.23 is archived (gap G4) and needed an app password; the architecture asks for a supported
   Teams SDK and workload identities instead of shared secrets.
 - **Rejected:** keeping the botbuilder pending-question stash (the SDK resumes the stored activity itself, pinned by

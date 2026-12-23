@@ -8,7 +8,7 @@ import {
 import type {
   AuthorizationOptions,
   CloudAdapter,
-  Storage,
+  StorageV2,
   TurnContext,
 } from "@microsoft/agents-hosting";
 import { TeamsInfo } from "@microsoft/agents-hosting-extensions-teams";
@@ -29,6 +29,12 @@ import {
   usageCard,
 } from "./cards.js";
 import { createProductionScopeDeps, mintScope } from "./scope.js";
+import {
+  ConversationHistory,
+  HISTORY_FORWARDED_TURNS,
+  historyKey,
+} from "./history.js";
+import { TokenExchangeDedup } from "./token-exchange-dedup.js";
 import type { BotConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import type { Logger } from "./logger.js";
@@ -96,9 +102,10 @@ export interface BotDeps {
     rating: FeedbackRating;
     scopeToken: string;
   }): Promise<void>;
-  /** Holds per-user conversation history. Production: the same storage the
-   * agent keeps its sign-in state in (`index.ts`). */
-  storage: Storage;
+  /** Holds per-user conversation history and the token-exchange claims.
+   * Production: the same versioned storage the agent keeps its sign-in state
+   * in (`state.ts`: `BlobsStorageV2`, shared by every replica). */
+  storage: StorageV2;
   /** Structured logger for failures (N-6: routes teams-bot errors into the
    * same pino stream as the API instead of `console.*`). Optional so test
    * doubles don't need to supply one — the constructor falls back to a
@@ -158,29 +165,6 @@ const isMessage = (context: TurnContext): boolean =>
   context.activity.type === ActivityTypes.Message;
 
 /**
- * Conversation history for follow-up questions (decision B0: ephemeral).
- * Kept in `BotDeps.storage`; losing it degrades the bot to single-turn
- * answers, never to wrong ones.
- *
- * Keyed per (channel, conversation, user) — one user's conversation is never
- * fed into another user's retrieval, even in a shared channel.
- *
- * `HISTORY_STORED_TURNS` bounds storage growth; `HISTORY_FORWARDED_TURNS` is
- * the API's request bound (@rag/core MAX_HISTORY_TURNS). How many turns the
- * rewrite actually uses is decided server-side by the condenser.
- */
-const HISTORY_STORED_TURNS = 20;
-const HISTORY_FORWARDED_TURNS = 12;
-
-function historyKey(context: TurnContext): string | null {
-  const channelId = context.activity.channelId;
-  const conversationId = context.activity.conversation?.id;
-  const userId = context.activity.from?.id;
-  if (!channelId || !conversationId || !userId) return null;
-  return `teams-bot/history/${channelId}/${conversationId}/${userId}`;
-}
-
-/**
  * Classifies the conversation. Fail-safe inversion: ONLY an explicit
  * `"personal"` conversationType gets the asker's full personal scope (DM);
  * `"channel"`, `"groupChat"`, and anything unknown/missing gets the
@@ -196,8 +180,9 @@ function classifyConversation(context: TurnContext): ConversationKind {
 }
 
 export interface KbAgentOptions {
-  /** Where the SDK keeps sign-in state (the activity awaiting sign-in). */
-  storage: Storage;
+  /** Where the SDK keeps sign-in state (the activity awaiting sign-in).
+   * Versioned (StorageV2) so replicas sharing it detect each other's writes. */
+  storage: StorageV2;
   /** Must contain the `SSO_HANDLER_ID` handler (`auth.ts:botAuthorization`). */
   authorization: AuthorizationOptions;
   /** Production: `KbCloudAdapter` (`adapter.ts`); tests: `TestAdapter`. */
@@ -240,11 +225,15 @@ function agentOptions(opts: KbAgentOptions) {
 export class KbAgent extends AgentApplication<TurnState> {
   private readonly deps: BotDeps;
   private readonly logger: Logger;
+  private readonly history: ConversationHistory;
 
   constructor(deps: BotDeps, opts: KbAgentOptions) {
     super(agentOptions(opts));
     this.deps = deps;
     this.logger = deps.logger ?? createLogger();
+    this.history = new ConversationHistory(deps.storage, this.logger);
+    // Runs before the SDK sees the invoke: one replica per signin/tokenExchange.
+    opts.adapter.use(new TokenExchangeDedup(deps.storage, this.logger));
 
     this.addRoute(
       async (ctx) =>
@@ -381,18 +370,7 @@ export class KbAgent extends AgentApplication<TurnState> {
 
   private async readHistory(context: TurnContext): Promise<HistoryTurn[]> {
     const key = historyKey(context);
-    if (!key) return [];
-    try {
-      const stored = (await this.deps.storage.read([key]))[key] as
-        { turns?: HistoryTurn[] } | undefined;
-      return Array.isArray(stored?.turns) ? stored.turns : [];
-    } catch (error) {
-      this.logger.error(
-        { err: error },
-        "KbAgent: failed to read conversation history",
-      );
-      return [];
-    }
+    return key ? this.history.read(key) : [];
   }
 
   private async appendHistory(
@@ -402,24 +380,13 @@ export class KbAgent extends AgentApplication<TurnState> {
   ): Promise<void> {
     const key = historyKey(context);
     if (!key) return;
-    // Re-read rather than reuse the history read before the (slow) model call:
-    // a second message from the same user can finish in the meantime, and
-    // writing the stale copy back would drop its exchange.
-    const history = await this.readHistory(context);
-    const exchange: HistoryTurn[] = [
+    // A conditional append that re-reads on a conflict: another message from
+    // the same user, on this replica or another, can finish during the slow
+    // model call, and its exchange must not be overwritten.
+    await this.history.append(key, [
       { role: "user", content: question },
       { role: "assistant", content: answer },
-    ];
-    const turns = [...history, ...exchange].slice(-HISTORY_STORED_TURNS);
-    try {
-      await this.deps.storage.write({ [key]: { turns } });
-    } catch (error) {
-      // Losing history only costs the next follow-up its context.
-      this.logger.error(
-        { err: error },
-        "KbAgent: failed to store conversation history",
-      );
-    }
+    ]);
   }
 
   /**
@@ -554,7 +521,7 @@ export function createTeamsGetMemberOids(
  */
 export function createProductionBotDeps(
   config: BotConfig,
-  storage: Storage,
+  storage: StorageV2,
   logger: Logger,
 ): BotDeps {
   const authDeps = createProductionAuthDeps(SSO_HANDLER_ID);

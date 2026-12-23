@@ -41,6 +41,25 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = azapi_resource.storage
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.Storage/storageAccounts/stragtest"
+  }
+}
+
+# Applies to both identities (an override cannot target one for_each key), so
+# which identity the bot state grant names is asserted on the source in
+# test/terraform.test.ts.
+override_resource {
+  target          = azurerm_user_assigned_identity.this
+  override_during = plan
+  values = {
+    principal_id = "00000000-0000-0000-0000-0000000000ed"
+  }
+}
+
 variables {
   name                          = "test"
   name_salt                     = ""
@@ -145,5 +164,44 @@ run "no_bot_exists_when_teams_bot_enabled_is_false" {
   assert {
     condition     = output.bot_name == ""
     error_message = "bot_name is empty when the bot is off"
+  }
+}
+
+run "the_bot_state_container_exists_and_only_the_edge_identity_gets_blob_data_contributor_on_it" {
+  command = plan
+
+  assert {
+    condition     = length(azapi_resource.teams_bot_state) == 1 && azapi_resource.teams_bot_state[0].name == "teams-bot-state" && azapi_resource.teams_bot_state[0].parent_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.Storage/storageAccounts/stragtest/blobServices/default" && azapi_resource.teams_bot_state[0].body.properties.publicAccess == "None"
+    error_message = "a private teams-bot-state container is created in the account when the bot is on"
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.bot_state_contributor) == 1 && endswith(azurerm_role_assignment.bot_state_contributor[0].role_definition_id, "ba92f5b4-2d11-453d-a403-e96b0029c9fe") && azurerm_role_assignment.bot_state_contributor[0].principal_id == "00000000-0000-0000-0000-0000000000ed"
+    error_message = "the edge identity gets Storage Blob Data Contributor"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.bot_state_contributor[0].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-test/providers/Microsoft.Storage/storageAccounts/stragtest/blobServices/default/containers/teams-bot-state"
+    error_message = "the grant is scoped to the teams-bot-state container, never the account (the originals stay out of the edge identity reach)"
+  }
+
+  assert {
+    condition     = length(azapi_resource.blob_lifecycle) == 1 && azapi_resource.blob_lifecycle[0].body.properties.policy.rules[0].definition.filters.prefixMatch == ["teams-bot-state/"] && azapi_resource.blob_lifecycle[0].body.properties.policy.rules[0].definition.actions.baseBlob.delete.daysAfterModificationGreaterThan == 30 && azapi_resource.blob_lifecycle[0].body.properties.policy.rules[0].definition.actions.version.delete.daysAfterCreationGreaterThan == 1
+    error_message = "bot state left untouched for 30 days, and every superseded version after a day, is deleted; nothing outside teams-bot-state/ is matched"
+  }
+}
+
+run "no_bot_state_container_or_grant_when_teams_bot_enabled_is_false" {
+  command = plan
+
+  variables {
+    teams_bot_enabled = false
+    tenant_id         = ""
+    bot_app_id        = ""
+  }
+
+  assert {
+    condition     = length(azapi_resource.teams_bot_state) == 0 && length(azurerm_role_assignment.bot_state_contributor) == 0 && length(azapi_resource.blob_lifecycle) == 0
+    error_message = "no bot state resources when the bot is off"
   }
 }
