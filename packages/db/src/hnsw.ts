@@ -38,7 +38,20 @@ const ITERATIVE_SCAN_MODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * `SET LOCAL` statements for pgvector's iterative index scan (0.8.0+). With a
+ * `off` has to be set, not left alone: pgvector 1.0 changed the server default
+ * of `hnsw.iterative_scan` from `off` to `strict_order`. Before 0.8.0 the
+ * setting does not exist and a plain `SET` would error on the reserved `hnsw`
+ * prefix, so it is set only when `pg_settings` lists it. The `'[0]'::vector`
+ * literal is coerced at parse time, which loads the pgvector library — and so
+ * defines the setting — before `pg_settings` is read, even on a connection
+ * that has not touched a vector yet.
+ */
+const ITERATIVE_SCAN_OFF = `SELECT set_config('hnsw.iterative_scan', 'off', true)
+  FROM pg_settings
+  WHERE name = 'hnsw.iterative_scan' AND '[0]'::vector IS NOT NULL`;
+
+/**
+ * Statements for pgvector's iterative index scan (0.8.0+). With a
  * selective filter, a plain HNSW scan stops after `ef_search` tuples and the
  * filter can leave fewer than `LIMIT` rows; an iterative scan keeps walking
  * the graph until the limit is met or `max_scan_tuples` is reached. The values
@@ -60,7 +73,7 @@ export function iterativeScanStatements(
       `hnsw max_scan_tuples must be a positive integer, got ${maxScanTuples}`,
     );
   }
-  if (mode === "off") return [];
+  if (mode === "off") return [ITERATIVE_SCAN_OFF];
   const statements = [`SET LOCAL hnsw.iterative_scan = ${mode}`];
   if (maxScanTuples !== undefined) {
     statements.push(`SET LOCAL hnsw.max_scan_tuples = ${maxScanTuples}`);

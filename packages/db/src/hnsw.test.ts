@@ -6,8 +6,24 @@ import {
 } from "./hnsw.js";
 
 describe("iterativeScanStatements", () => {
-  it("emits no statements when off", () =>
-    expect(iterativeScanStatements("off")).toEqual([]));
+  it("turns the scan off explicitly when off: pgvector 1.0 defaults to strict_order", () => {
+    const statements = iterativeScanStatements("off");
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toContain(
+      "set_config('hnsw.iterative_scan', 'off', true)",
+    );
+  });
+
+  it("guards the off statement so pgvector < 0.8 (no such setting) still runs", () => {
+    const [statement] = iterativeScanStatements("off");
+    expect(statement).toContain("FROM pg_settings");
+    expect(statement).toContain("name = 'hnsw.iterative_scan'");
+  });
+
+  it("never sets max_scan_tuples when off", () =>
+    expect(iterativeScanStatements("off", 40000).join(" ")).not.toContain(
+      "max_scan_tuples",
+    ));
 
   it("sets strict_order", () =>
     expect(iterativeScanStatements("strict_order")).toEqual([
