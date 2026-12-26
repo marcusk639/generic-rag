@@ -479,6 +479,53 @@ describe("getDocumentDownloadLink", () => {
     expect(sign.mock.calls[0]![1].expiresInSeconds).toBe(expected);
   });
 
+  it.each([
+    [
+      "a document under per-document ACL is clamped",
+      "document",
+      3600,
+      undefined,
+      300,
+    ],
+    [
+      "a per-document ACL link may still be shortened",
+      "document",
+      3600,
+      60,
+      60,
+    ],
+    [
+      "a per-document ACL request above the cap is clamped",
+      "document",
+      3600,
+      9999,
+      300,
+    ],
+    [
+      "a source-mode document keeps the configured TTL",
+      "source",
+      3600,
+      undefined,
+      3600,
+    ],
+  ])("%s", async (_case, aclMode, ttl, requested, expected) => {
+    getDocumentMock.mockResolvedValue({ ...ROW, aclMode });
+    const { deps, store } = setup({ ttl });
+    const sign = vi.spyOn(store as FakeObjectStore, "createSignedReadUrl");
+    const link = await getDocumentDownloadLink(
+      deps,
+      DOC_ID,
+      ADMIN_SCOPE,
+      ADMIN_CALLER,
+      requested === undefined ? {} : { expiresInSeconds: requested },
+    );
+    expect(sign.mock.calls[0]![1].expiresInSeconds).toBe(expected);
+    // The reported expiry is the signed one, i.e. the clamped one.
+    expect(link.expiresAt).toEqual(
+      (await sign.mock.results[0]!.value).expiresAt,
+    );
+  });
+
   it.each([0, -5, 1.5, Number.NaN])(
     "rejects a requested lifetime of %s without signing, and audits it",
     async (requested) => {
