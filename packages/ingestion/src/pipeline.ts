@@ -14,9 +14,10 @@ import {
 } from "@rag/core";
 import { classifyDocument } from "./classify-document.js";
 import {
+  auditLabelOf,
+  declaredAuditLabel,
   resolveStartingLabels,
   type LabelGateLoader,
-  type LabelGateSnapshot,
   type SourceLabelConfig,
 } from "./label-gate.js";
 import { DeletionReconciliationError } from "./errors.js";
@@ -28,10 +29,8 @@ import {
   type ContentScanner,
 } from "@rag/core";
 import {
-  type AuditLabel,
   type IngestOutcome,
   auditLabelFields,
-  UNLABELLED,
   flagSensitiveContent,
   runRedactionGate,
   runSemanticScan,
@@ -770,18 +769,4 @@ export async function ingestOne(
 
 function sha256(input: string): string {
   return createHash("sha256").update(input).digest("hex");
-}
-
-function auditLabelOf(label: { id: string; name: string } | null): AuditLabel {
-  return label ? { name: label.name, id: label.id } : UNLABELLED;
-}
-
-/** The source's declared label as an audit label, for failure rows. */
-function declaredAuditLabel(
-  source: SourceLabelConfig | undefined,
-  gate: LabelGateSnapshot,
-): AuditLabel {
-  const id = source?.declaredLabelId;
-  const label = id ? gate.ctx.labelsById.get(id) : undefined;
-  return auditLabelOf(label ?? null);
 }

@@ -6,6 +6,7 @@ import {
   type LabelSource,
 } from "@rag/core";
 import { loadLabelGateState, type Db } from "@rag/db";
+import { UNLABELLED, type AuditLabel } from "./ingest-gates.js";
 
 /** A source's label configuration (`sources.label_id` / `label_source`). */
 export interface SourceLabelConfig {
@@ -107,4 +108,20 @@ export function resolveStartingLabels(
     return refuse("file-label-unknown");
   }
   return { labelIds: [...new Set(ids as string[])], from: "file-label" };
+}
+
+export function auditLabelOf(
+  label: { id: string; name: string } | null,
+): AuditLabel {
+  return label ? { name: label.name, id: label.id } : UNLABELLED;
+}
+
+/** The source's declared label as an audit label, for failure rows. */
+export function declaredAuditLabel(
+  source: SourceLabelConfig | undefined,
+  gate: LabelGateSnapshot,
+): AuditLabel {
+  const id = source?.declaredLabelId;
+  const label = id ? gate.ctx.labelsById.get(id) : undefined;
+  return auditLabelOf(label ?? null);
 }
