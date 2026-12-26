@@ -201,7 +201,8 @@ run "vnet_builds_images_on_an_acr_agent_pool_in_its_own_subnet" {
       azurerm_subnet_network_security_group_association.acr_tasks[0].subnet_id == azurerm_subnet.acr_tasks[0].id &&
       length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Deny" && r.direction == "Outbound" && r.destination_address_prefix == "VirtualNetwork"]) == 1 &&
       length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Allow" && r.destination_port_range == "443" && contains(r.destination_address_prefixes, azurerm_subnet.pe.address_prefixes[0])]) == 1 &&
-      length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Deny" && r.destination_address_prefix == "Internet"]) == 0
+      length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Deny" && r.destination_address_prefix == "Internet"]) == 0 &&
+      length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Allow" && r.destination_address_prefix == "168.63.129.16" && r.priority < 200 && contains(coalesce(r.destination_port_ranges, []), "80") && contains(coalesce(r.destination_port_ranges, []), "32526")]) == 1
     )
     error_message = "snet-acr-tasks needs an NSG: allow DNS and 443 to the PE subnet, deny the rest of the VNet, keep Internet open"
   }

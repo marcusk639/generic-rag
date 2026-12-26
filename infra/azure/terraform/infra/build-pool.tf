@@ -48,6 +48,20 @@ resource "azurerm_network_security_group" "acr_tasks" {
     destination_address_prefix = "168.63.129.16"
   }
 
+  # The host's WireServer and guest-agent ports on the same platform address;
+  # the VirtualNetwork deny below would otherwise cover them.
+  security_rule {
+    name                       = "allow-azure-platform-agent"
+    priority                   = 105
+    direction                  = "Outbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_ranges    = ["80", "32526"]
+    source_address_prefix      = "*"
+    destination_address_prefix = "168.63.129.16"
+  }
+
   security_rule {
     name                         = "allow-private-endpoints-https"
     priority                     = 110
