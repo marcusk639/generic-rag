@@ -24,6 +24,22 @@ export interface SqlRunner {
   query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
 }
 
+/**
+ * A runner that can hand out ONE connection for a multi-statement unit: a
+ * Pool would spread BEGIN ... COMMIT over different connections.
+ */
+export interface AppRunner extends SqlRunner {
+  withClient<T>(fn: (client: SqlRunner) => Promise<T>): Promise<T>;
+}
+
+/** An `AppRunner` over a single already-open connection (a pg Client). */
+export function singleConnection(client: SqlRunner): AppRunner {
+  return {
+    query: (text, values) => client.query(text, values),
+    withClient: (fn) => fn(client),
+  };
+}
+
 /** The NOLOGIN role that holds the app's grants; each Entra role is a member. */
 export const APP_ROLE = "rag_app";
 
@@ -38,7 +54,6 @@ export const EDGE_ROLE = "rag_edge";
 
 /** Tables the edge apps read (scope resolution, the access admin, the digest page). */
 export const EDGE_READ_TABLES = [
-  "sources",
   "access_groups",
   "access_group_members",
   "access_group_sources",
@@ -47,6 +62,21 @@ export const EDGE_READ_TABLES = [
   "sensitivity_labels",
   "label_policy_versions",
   "label_policy_allowed_labels",
+] as const;
+
+/**
+ * Columns of `sources` the edge reads. Not `config` (connector settings,
+ * impersonation subjects, credential-like values; `toPublicSource` strips it
+ * for the same reason) and not `cursor` (sync state). The edge's queries must
+ * name these columns: `SELECT *` on `sources` is denied.
+ */
+export const EDGE_SOURCES_COLUMNS = [
+  "id",
+  "kind",
+  "name",
+  "label_id",
+  "label_source",
+  "created_at",
 ] as const;
 
 /**
@@ -176,7 +206,7 @@ async function assertRoleMapsTo(
  */
 export async function ensureEntraRoles(
   admin: SqlRunner,
-  app: SqlRunner,
+  app: AppRunner,
   roles: readonly EntraRole[],
 ): Promise<void> {
   if (roles.length === 0) return;
@@ -195,48 +225,75 @@ export async function ensureEntraRoles(
       await assertRoleMapsTo(admin, role);
     }
   }
-  for (const group of [APP_ROLE, EDGE_ROLE]) {
-    await app.query(
-      `DO $$ BEGIN
-         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${group}') THEN
-           CREATE ROLE ${group} NOLOGIN;
-         END IF;
-       END $$`,
-    );
-    await app.query(`GRANT USAGE ON SCHEMA public TO ${group}`);
-  }
-  await app.query(
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`,
-  );
-  await app.query(
-    `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`,
-  );
-  await app.query(
-    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}`,
-  );
-  await app.query(
-    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${APP_ROLE}`,
-  );
-  // Edge: reset to nothing, then grant the lists, so a table dropped from a
-  // list loses its privilege on the next run. No default privileges: a new
-  // table is invisible to the edge until it is listed.
-  await app.query(
-    `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${EDGE_ROLE}`,
-  );
-  await app.query(
-    `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM ${EDGE_ROLE}`,
-  );
-  await app.query(
-    `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM ${EDGE_ROLE}`,
-  );
-  await app.query(`GRANT SELECT ON ${list(EDGE_READ_TABLES)} TO ${EDGE_ROLE}`);
-  await app.query(
-    `GRANT INSERT, UPDATE ON ${list(EDGE_WRITE_TABLES)} TO ${EDGE_ROLE}`,
-  );
-  for (const role of roles) {
-    const wanted = (role.access ?? "edge") === "app" ? APP_ROLE : EDGE_ROLE;
-    const other = wanted === APP_ROLE ? EDGE_ROLE : APP_ROLE;
-    await app.query(`REVOKE ${other} FROM ${quote(role.name)}`);
-    await app.query(`GRANT ${wanted} TO ${quote(role.name)}`);
-  }
+  // One transaction on one connection: the edge reset (REVOKE ALL, then the
+  // GRANTs) and the membership moves are never visible half-done, so the edge
+  // role is never bare while the previous revision still serves traffic.
+  await app.withClient(async (c) => {
+    await c.query("BEGIN");
+    try {
+      for (const group of [APP_ROLE, EDGE_ROLE]) {
+        await c.query(
+          `DO $$ BEGIN
+           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${group}') THEN
+             CREATE ROLE ${group} NOLOGIN;
+           END IF;
+         END $$`,
+        );
+        await c.query(`GRANT USAGE ON SCHEMA public TO ${group}`);
+      }
+      await c.query(
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`,
+      );
+      await c.query(
+        `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`,
+      );
+      await c.query(
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}`,
+      );
+      await c.query(
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${APP_ROLE}`,
+      );
+      // Edge: reset to nothing, then grant the lists, so a table dropped from a
+      // list loses its privilege on the next run. No default privileges: a new
+      // table is invisible to the edge until it is listed.
+      await c.query(
+        `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${EDGE_ROLE}`,
+      );
+      await c.query(
+        `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM ${EDGE_ROLE}`,
+      );
+      await c.query(
+        `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM ${EDGE_ROLE}`,
+      );
+      await c.query(
+        `GRANT SELECT ON ${list(EDGE_READ_TABLES)} TO ${EDGE_ROLE}`,
+      );
+      await c.query(
+        `GRANT SELECT (${EDGE_SOURCES_COLUMNS.join(", ")}) ON sources TO ${EDGE_ROLE}`,
+      );
+      await c.query(
+        `GRANT INSERT, UPDATE ON ${list(EDGE_WRITE_TABLES)} TO ${EDGE_ROLE}`,
+      );
+      for (const role of roles) {
+        const wanted = (role.access ?? "edge") === "app" ? APP_ROLE : EDGE_ROLE;
+        const other = wanted === APP_ROLE ? EDGE_ROLE : APP_ROLE;
+        if (wanted === EDGE_ROLE) {
+          // Only the group role may carry the edge's privileges: drop anything
+          // granted straight to the login (by hand, or by an older release).
+          await c.query(
+            `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${quote(role.name)}`,
+          );
+          await c.query(
+            `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM ${quote(role.name)}`,
+          );
+        }
+        await c.query(`REVOKE ${other} FROM ${quote(role.name)}`);
+        await c.query(`GRANT ${wanted} TO ${quote(role.name)}`);
+      }
+      await c.query("COMMIT");
+    } catch (err) {
+      await c.query("ROLLBACK");
+      throw err;
+    }
+  });
 }

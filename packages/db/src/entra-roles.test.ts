@@ -10,11 +10,16 @@ function fakeRunner(
   existing: string[] = [],
   principals: Record<string, string> = {},
   tableRows: unknown[] = [],
+  failOn?: string,
 ) {
   const queries: { text: string; values: unknown[] }[] = [];
-  const runner: SqlRunner = {
+  const runner = {
+    async withClient<T>(fn: (c: SqlRunner) => Promise<T>): Promise<T> {
+      return fn(runner);
+    },
     async query(text: string, values: unknown[] = []) {
       queries.push({ text, values });
+      if (failOn && text.includes(failOn)) throw new Error("boom");
       if (text.includes("pgaadauth_list_principals")) {
         const id = principals[String(values[0])];
         return {
@@ -82,6 +87,58 @@ describe("ensureEntraRoles", () => {
     expect(appSql).toContain('REVOKE rag_app FROM "id-rag-prod-edge"');
     expect(appSql).toContain('GRANT rag_app TO "id-rag-prod-ops"');
     expect(appSql).toContain('REVOKE rag_edge FROM "id-rag-prod-ops"');
+  });
+
+  it("applies every app-database grant in one transaction, so the edge role is never left bare", async () => {
+    const app = fakeRunner();
+    await ensureEntraRoles(fakeRunner().runner, app.runner, [EDGE]);
+    const all = app.queries.map((q) => q.text.trim());
+    // The read-only ownership check precedes the transaction.
+    const texts = all.slice(all.indexOf("BEGIN"));
+    expect(texts[0]).toBe("BEGIN");
+    expect(texts.at(-1)).toBe("COMMIT");
+    expect(texts.filter((t) => t === "BEGIN" || t === "COMMIT")).toHaveLength(
+      2,
+    );
+    const revoke = texts.findIndex((t) =>
+      t.startsWith("REVOKE ALL ON ALL TABLES"),
+    );
+    expect(revoke).toBeGreaterThan(0);
+    expect(revoke).toBeLessThan(texts.length - 1);
+  });
+
+  it("resets privileges granted straight to an edge login, inside the transaction, but not to an app login", async () => {
+    const app = fakeRunner();
+    await ensureEntraRoles(
+      fakeRunner([OTHER.name], { [OTHER.name]: OTHER.objectId }).runner,
+      app.runner,
+      [EDGE, { ...OTHER, access: "app" }],
+    );
+    const texts = app.queries.map((q) => q.text.trim());
+    const begin = texts.indexOf("BEGIN");
+    const commit = texts.lastIndexOf("COMMIT");
+    for (const kind of ["TABLES", "SEQUENCES"]) {
+      const i = texts.indexOf(
+        `REVOKE ALL ON ALL ${kind} IN SCHEMA public FROM "id-rag-prod-edge"`,
+      );
+      expect(i).toBeGreaterThan(begin);
+      expect(i).toBeLessThan(commit);
+    }
+    expect(
+      texts.filter((t) =>
+        t.includes('ALL TABLES IN SCHEMA public FROM "id-rag-prod-ops"'),
+      ),
+    ).toEqual([]);
+  });
+
+  it("rolls back, never commits, when a statement fails mid-sequence", async () => {
+    const app = fakeRunner([], {}, [], "GRANT SELECT ON");
+    await expect(
+      ensureEntraRoles(fakeRunner().runner, app.runner, [EDGE]),
+    ).rejects.toThrow("boom");
+    const texts = app.queries.map((q) => q.text.trim());
+    expect(texts).toContain("ROLLBACK");
+    expect(texts).not.toContain("COMMIT");
   });
 
   it("fails loudly when an existing role maps to a different object id", async () => {

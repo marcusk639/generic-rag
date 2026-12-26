@@ -54,6 +54,20 @@ export async function listSources(db: Db) {
 }
 
 /**
+ * Id and name of every source, oldest first. For the edge apps (web admin),
+ * whose database role may not read `sources.config` or `cursor`
+ * (`EDGE_SOURCES_COLUMNS`): never `listSources`, whose `SELECT *` it denies.
+ */
+export async function listSourceSummaries(
+  db: Db,
+): Promise<{ id: string; name: string }[]> {
+  return db
+    .select({ id: sources.id, name: sources.name })
+    .from(sources)
+    .orderBy(sources.createdAt);
+}
+
+/**
  * Permanently delete a source and all associated rows (documents, chunks,
  * ingestion_jobs, pending_uploads). All child tables carry
  * `ON DELETE CASCADE → sources`, so a single statement handles everything.

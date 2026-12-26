@@ -17,9 +17,17 @@ import {
   listSourceAssignmentHistoryForStaff,
 } from "./access-scope.js";
 import { listGroupMembershipHistoryForUser } from "./access-groups.js";
-import { ensureEntraRoles, type SqlRunner } from "./entra-roles.js";
+import {
+  ensureEntraRoles,
+  singleConnection,
+  type SqlRunner,
+} from "./entra-roles.js";
 import { applyMigrations } from "./migrate.js";
-import { createSource, listDocsGapDigestRuns, listSources } from "./queries.js";
+import {
+  createSource,
+  listDocsGapDigestRuns,
+  listSourceSummaries,
+} from "./queries.js";
 
 /**
  * DB-backed: runs the real edge write and read paths (apps/web admin access
@@ -83,8 +91,15 @@ maybe("rag_edge least privilege (live Postgres)", () => {
       type: "service" as const,
       access: "edge" as const,
     };
-    await ensureEntraRoles(fakeAdmin, appClient, [role]);
-    await ensureEntraRoles(fakeAdmin, appClient, [role]); // idempotent
+    await ensureEntraRoles(fakeAdmin, singleConnection(appClient), [role]);
+    // Privileges granted straight to the login (by hand, or by an older
+    // release) must not survive the next run.
+    await appClient.query(`GRANT SELECT ON documents TO ${login}`);
+    await appClient.query(
+      `GRANT INSERT, UPDATE ON document_acl_entries TO ${login}`,
+    );
+    await appClient.query(`GRANT SELECT (config) ON sources TO ${login}`);
+    await ensureEntraRoles(fakeAdmin, singleConnection(appClient), [role]); // idempotent
     await appClient.end();
 
     sourceId = (
@@ -146,7 +161,7 @@ maybe("rag_edge least privilege (live Postgres)", () => {
     await listSourceAssignmentHistoryForStaff(edge, user);
     await revokeSourceAccess(edge, { userId: user, sourceId });
     expect(await resolveSourceIdsForUser(edge, user)).toEqual([]);
-    expect((await listSources(edge)).length).toBeGreaterThan(0);
+    expect((await listSourceSummaries(edge)).length).toBeGreaterThan(0);
     await listDocsGapDigestRuns(edge);
   });
 
@@ -163,6 +178,10 @@ maybe("rag_edge least privilege (live Postgres)", () => {
     ["audit_log", "SELECT 1 FROM audit_log"],
     ["documents", "SELECT 1 FROM documents"],
     ["document_acl_entries", "SELECT 1 FROM document_acl_entries"],
+    ["sources.config", "SELECT config FROM sources"],
+    ["sources.cursor", "SELECT cursor FROM sources"],
+    ["sources (SELECT *)", "SELECT * FROM sources"],
+    ["sources.updated_at", "SELECT updated_at FROM sources"],
   ])("denies %s: %s", async (_t, statement) => {
     await expect(edgePg.query(statement)).rejects.toMatchObject({
       code: "42501",

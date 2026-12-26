@@ -724,7 +724,7 @@ Rejected alternatives for D-07:
   migrate, pg-boss, web, bot, CLIs) is built from discrete fields by `resolvePgConnection`, never from a
   `connectionString`. On Azure (`postgres.auth: "entra"`) the `core` identity is the server's Entra administrator;
   the migrate job creates the `edge` identity's login role with `pgaadauth_create_principal_with_oid` and makes it a
-  member of `rag_edge`: SELECT on the tables the edge apps read and INSERT/UPDATE only on `access_group_members` and
+  member of `rag_edge`: SELECT on the tables the edge apps read (on `sources` only the columns in `EDGE_SOURCES_COLUMNS`, never `config` or `cursor`; the edge reads `listSourceSummaries`, not `listSources`) and INSERT/UPDATE only on `access_group_members` and
   `staff_source_assignments` (the web admin's grant and revoke actions), with no default privileges, so a new table is
   unreachable for the edge until it is listed in `packages/db/src/entra-roles.ts`. An existing role is checked against
   its Entra object id, and tables owned by another login fail the migration with a clear error. `rag_app` (broad DML)

@@ -41,12 +41,28 @@ import {
 import {
   assertTablesOwnable,
   ensureEntraRoles,
+  type AppRunner,
   parseEntraRoles,
   type EntraRole,
 } from "./entra-roles.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(__dirname, "..", "drizzle");
+
+/** A Pool as an `AppRunner`: `withClient` pins one connection. */
+function poolRunner(pool: pg.Pool): AppRunner {
+  return {
+    query: (text, values) => pool.query(text, values),
+    async withClient(fn) {
+      const client = await pool.connect();
+      try {
+        return await fn(client);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
 
 export async function applyMigrations(
   databaseUrl: string,
@@ -123,7 +139,7 @@ export async function applyMigrations(
         max: 1,
       });
       try {
-        await ensureEntraRoles(adminPool, pool, opts.entraRoles);
+        await ensureEntraRoles(adminPool, poolRunner(pool), opts.entraRoles);
         process.stdout.write(
           `✓ Entra roles ensured (${opts.entraRoles.length})\n`,
         );
