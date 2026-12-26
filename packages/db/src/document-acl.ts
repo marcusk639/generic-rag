@@ -48,6 +48,7 @@ export async function replaceDocumentAcl(
         aclMode: "document",
         aclSyncedAt: valid ? sql`now()` : null,
         aclRevision: sql`${documents.aclRevision} + 1`,
+        aclWrittenAt: sql`now()`,
       })
       .where(eq(documents.id, documentId))
       .returning({ id: documents.id });

@@ -41,9 +41,29 @@ export const WRITE_TIME_QUARANTINE_REASON =
  */
 export async function upsertDocument(
   db: Db,
-  row: Omit<NewDocument, "aclMode" | "aclSyncedAt"> & { acl?: AclReading },
+  row: Omit<
+    NewDocument,
+    "aclMode" | "aclSyncedAt" | "aclRevision" | "aclWrittenAt"
+  > & {
+    acl?: AclReading;
+    /**
+     * `aclReadMarker(db)`, taken BEFORE the permissions in `acl` were read. If
+     * the document's access list was written after it (a scheduled refresh),
+     * `acl` is dropped and the content is still written, so a sync can never
+     * overwrite a refresh that committed while it ran. Conservative: a refresh
+     * whose Graph read predates the marker but commits after it also wins, and
+     * its list stands until the next refresh. Omit it and `acl` always writes.
+     */
+    aclReadStartedAt?: string;
+  },
   gate: { neverAllowLabels: readonly string[] },
-): Promise<{ id: string; contentChanged: boolean; quarantined: boolean }> {
+): Promise<{
+  id: string;
+  contentChanged: boolean;
+  quarantined: boolean;
+  /** `acl` was dropped because a newer access list is stored. */
+  aclSkipped: boolean;
+}> {
   const excludedLabelIds = await resolveNeverAllowLabelIds(
     db,
     gate.neverAllowLabels,
@@ -132,11 +152,39 @@ export async function upsertDocument(
     `);
     const head = result.rows[0];
     if (!head) throw new Error("upsertDocument: no row returned");
-    if (enforced && row.acl) await replaceDocumentAcl(tx, head.id, row.acl);
+    let aclSkipped = false;
+    if (enforced && row.acl) {
+      if (row.aclReadStartedAt) {
+        // The upsert above holds this row's lock, so no refresh can write
+        // between this check and the replace.
+        const written = await tx.execute<{ newer: boolean }>(sql`
+          SELECT COALESCE(acl_written_at > ${row.aclReadStartedAt}::timestamptz, false)
+            AS newer
+          FROM documents WHERE id = ${head.id}
+        `);
+        aclSkipped = written.rows[0]?.newer === true;
+      }
+      if (!aclSkipped) await replaceDocumentAcl(tx, head.id, row.acl);
+    }
     return {
       id: head.id,
       contentChanged: head.content_changed,
       quarantined: head.quarantined,
+      aclSkipped,
     };
   });
+}
+
+/**
+ * The database clock now, as an opaque string for `upsertDocument`'s
+ * `aclReadStartedAt`. Take it before reading a source's permissions: only the
+ * database clock is compared with `acl_written_at`, so connector hosts need no
+ * synchronized time.
+ */
+export async function aclReadMarker(db: Db): Promise<string> {
+  const r = await db.execute<{ t: string }>(
+    sql`SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC',
+                       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS t`,
+  );
+  return r.rows[0]!.t;
 }

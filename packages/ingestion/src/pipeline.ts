@@ -111,6 +111,13 @@ export interface PipelineDeps {
    */
   labelGate: LabelGateLoader;
   /**
+   * `aclReadMarker(db)` from @rag/db. Taken before each `connector.list` (and
+   * before the retry pass), i.e. before the connector reads any permission it
+   * hands back, and passed to `upsertDocument` so an older reading never
+   * overwrites a newer scheduled refresh. Omitted: the reading always writes.
+   */
+  aclReadMarker?: () => Promise<string>;
+  /**
    * Where original document bytes are persisted so cited documents can be
    * downloaded later. Null/undefined disables storage (the document is still
    * ingested and searchable; it just won't be downloadable).
@@ -229,10 +236,13 @@ export async function runIngestion(
   // The retry pass's tally is the run's starting tally, so there is one count
   // and nothing to merge. It runs `ingestOne` too, so it can hit a broken gate
   // just as the page loop can.
+  const retryMarker = opts.retryFailed
+    ? await deps.aclReadMarker?.()
+    : undefined;
   const tally = opts.retryFailed
     ? await retryFailedDocuments(
         { db: deps.db, log, sourceId, connector, label: failureLabel },
-        (doc) => ingestOne(sourceId, doc, deps),
+        (doc) => ingestOne(sourceId, doc, deps, retryMarker),
       )
     : emptyTally();
   const documentsRetried = tally.documentsProcessed;
@@ -245,6 +255,8 @@ export async function runIngestion(
   // persisted cursor. With the default unbounded budget this drains the whole
   // source in one call (the historical behavior).
   do {
+    // Before the connector reads this page's permissions (see `aclReadMarker`).
+    const aclReadStartedAt = await deps.aclReadMarker?.();
     const page = await connector.list({ cursor, maxItems: opts.pageSize });
     pageDone = page.done;
     pagesProcessed++;
@@ -262,7 +274,7 @@ export async function runIngestion(
     await ingestAndTally({
       items: page.documents,
       concurrency: opts.concurrency,
-      ingest: (doc) => ingestOne(sourceId, doc, deps),
+      ingest: (doc) => ingestOne(sourceId, doc, deps, aclReadStartedAt),
       onFailure: (_externalId, err) => log.error({ err }, "document failed"),
       into: tally,
       db: deps.db,
@@ -410,6 +422,8 @@ export async function ingestOne(
   sourceId: string,
   source: SourceDocument,
   deps: PipelineDeps,
+  /** `deps.aclReadMarker()` taken before `source`'s permissions were read. */
+  aclReadStartedAt?: string,
 ): Promise<IngestOutcome> {
   const { db, parser, chunker, embedder, objectStore, logger } = deps;
   // ⚠ `externalId` ONLY: the title is the raw, unredacted filename, which in
@@ -606,6 +620,7 @@ export async function ingestOne(
       gateLabelIds: classification.gateLabelIds,
       // D-39: applied only while the source enforces permissions (write time).
       acl: source.acl,
+      ...(aclReadStartedAt ? { aclReadStartedAt } : {}),
     },
     // The write re-checks the CURRENT policy (and this ceiling): if it was
     // tightened since the gate read it, the row is written quarantined.

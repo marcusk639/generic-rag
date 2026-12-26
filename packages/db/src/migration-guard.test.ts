@@ -452,12 +452,12 @@ describe("drizzle migration guard — 0030 ACL refresh index", () => {
 describe("drizzle migration guard — 0031 ACL revision", () => {
   const TAG = "0031_document_acl_revision";
 
-  it("is journaled as idx 30 at when 1808000000000, last, after 0030", async () => {
+  it("is journaled as idx 30 at when 1808000000000, after 0030", async () => {
     const journal = JSON.parse(
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
+    expect(i).toBe(30);
     expect(journal.entries[i]!.idx).toBe(30);
     expect(journal.entries[i]!.when).toBe(1808000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0030_document_acl_refresh_index");
@@ -470,6 +470,31 @@ describe("drizzle migration guard — 0031 ACL revision", () => {
       .trim();
     expect(text).toBe(
       "ALTER TABLE documents ADD COLUMN acl_revision bigint NOT NULL DEFAULT 0;",
+    );
+  });
+});
+
+describe("drizzle migration guard — 0032 ACL written-at", () => {
+  const TAG = "0032_document_acl_written_at";
+
+  it("is journaled as idx 31 at when 1809000000000, last, after 0031", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(31);
+    expect(journal.entries[i]!.when).toBe(1809000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0031_document_acl_revision");
+  });
+
+  it("only adds one nullable timestamptz column", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      "ALTER TABLE documents ADD COLUMN acl_written_at timestamptz;",
     );
   });
 });

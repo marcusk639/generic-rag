@@ -185,6 +185,8 @@ export const documents = pgTable(
     aclRevision: bigint("acl_revision", { mode: "number" })
       .notNull()
       .default(0),
+    /** When the access list was last written (0032); see `aclReadMarker`. */
+    aclWrittenAt: timestamp("acl_written_at", { withTimezone: true }),
   },
   (table) => ({
     labelIdx: index("documents_label_idx").on(table.labelId),

@@ -75,4 +75,36 @@ describe("pipeline document ACL (D-39)", () => {
     await runIngestion("src", oneDoc(), null, OPTS, deps);
     expect(upsertDocumentMock.mock.calls[0]![1].acl).toBeUndefined();
   });
+
+  it("takes the ACL read marker before each connector.list and hands it to upsertDocument", async () => {
+    const order: string[] = [];
+    const marker = vi.fn(async () => {
+      order.push("marker");
+      return `2026-12-25T00:00:0${marker.mock.calls.length}.000000Z`;
+    });
+    const { connector } = makeConnector([
+      { documents: ["d1"], nextCursor: "c1", done: false },
+      { documents: ["d2"], nextCursor: null, done: true },
+    ]);
+    const list = connector.list.bind(connector);
+    connector.list = (async (opts: never) => {
+      order.push("list");
+      return list(opts);
+    }) as typeof connector.list;
+    const deps = { ...makeDeps(), aclReadMarker: marker };
+
+    await runIngestion("src", connector, null, OPTS, deps);
+
+    expect(order).toEqual(["marker", "list", "marker", "list"]);
+    expect(
+      upsertDocumentMock.mock.calls.map((c) => c[1].aclReadStartedAt),
+    ).toEqual(["2026-12-25T00:00:01.000000Z", "2026-12-25T00:00:02.000000Z"]);
+  });
+
+  it("sends no marker when none is configured", async () => {
+    await runIngestion("src", oneDoc(), null, OPTS, makeDeps());
+    expect(upsertDocumentMock.mock.calls[0]![1]).not.toHaveProperty(
+      "aclReadStartedAt",
+    );
+  });
 });

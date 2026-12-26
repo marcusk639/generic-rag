@@ -11,7 +11,7 @@ import {
   replaceDocumentAcl,
   setSourcePermissionEnforcement,
 } from "./document-acl.js";
-import { upsertDocument } from "./document-upsert.js";
+import { aclReadMarker, upsertDocument } from "./document-upsert.js";
 import { applyMigrations } from "./migrate.js";
 import { createSource, updateSourceCursor } from "./queries.js";
 
@@ -64,7 +64,11 @@ maybe("document ACL storage (live Postgres)", () => {
   const upsert = (
     sourceId: string,
     externalId: string,
-    extra: { acl?: AclReading; title?: string } = {},
+    extra: {
+      acl?: AclReading;
+      title?: string;
+      aclReadStartedAt?: string;
+    } = {},
   ) =>
     upsertDocument(
       db,
@@ -77,6 +81,9 @@ maybe("document ACL storage (live Postgres)", () => {
         metadata: {},
         markdown: "x",
         ...(extra.acl ? { acl: extra.acl } : {}),
+        ...(extra.aclReadStartedAt
+          ? { aclReadStartedAt: extra.aclReadStartedAt }
+          : {}),
       },
       { neverAllowLabels: [] },
     );
@@ -407,6 +414,53 @@ maybe("document ACL storage (live Postgres)", () => {
     expect(
       await refreshDocumentAcl(db, s, id, resolved(U1, G1), again!.aclRevision),
     ).toBe("written");
+  });
+
+  it("an upsert whose permissions were read before a newer refresh keeps the refreshed list but still writes the content", async () => {
+    const s = await source(true);
+    const { id } = await upsert(s, "reverse-race", {
+      acl: resolved(U1, U2),
+      title: "old",
+    });
+    // The sync begins: it will read permissions, then spend time on bytes...
+    const startedAt = await aclReadMarker(db);
+    const staleReading = resolved(U1, U2);
+    // ...meanwhile the scheduled refresh sees U2 revoked and writes.
+    const [listed] = await listAclRefreshBatch(db, s, null, 10);
+    expect(
+      await refreshDocumentAcl(db, s, id, resolved(U1), listed!.aclRevision),
+    ).toBe("written");
+    // The sync's older reading must not restore U2; its content still lands.
+    const result = await upsert(s, "reverse-race", {
+      acl: staleReading,
+      title: "new",
+      aclReadStartedAt: startedAt,
+    });
+    expect(result.aclSkipped).toBe(true);
+    expect(await state(id)).toMatchObject({ principals: [U1], title: "new" });
+  });
+
+  it("an upsert whose permissions were read after the last ACL write still writes them", async () => {
+    const s = await source(true);
+    const { id } = await upsert(s, "reverse-ok", { acl: resolved(U1) });
+    const startedAt = await aclReadMarker(db);
+    const result = await upsert(s, "reverse-ok", {
+      acl: resolved(U1, U2),
+      aclReadStartedAt: startedAt,
+    });
+    expect(result.aclSkipped).toBe(false);
+    expect(await state(id)).toMatchObject({ principals: [U1, U2].sort() });
+  });
+
+  it("a brand-new document always gets its permissions", async () => {
+    const s = await source(true);
+    const startedAt = await aclReadMarker(db);
+    const { id, aclSkipped } = await upsert(s, "reverse-new", {
+      acl: resolved(U2),
+      aclReadStartedAt: startedAt,
+    });
+    expect(aclSkipped).toBe(false);
+    expect(await state(id)).toMatchObject({ principals: [U2] });
   });
 
   it("has the partial index that serves listAclRefreshBatch", async () => {
