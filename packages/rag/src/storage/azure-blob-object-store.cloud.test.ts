@@ -48,14 +48,15 @@ describe("createObjectStore — cloud profile", () => {
     );
     expect(ctorOptions).toEqual([
       expect.objectContaining({
-        audience: "https://storage.usgovcloudapi.net/.default",
+        // storage.azure.com is the storage resource ID in every cloud.
+        audience: "https://storage.azure.com/.default",
       }),
     ]);
   });
 });
 
 describe("AzureBlobObjectStore — cloud profile", () => {
-  it("blob store requests the usgovcloudapi storage scope", () => {
+  it("blob store passes its configured storage scope to the client", () => {
     ctorOptions.length = 0;
     new AzureBlobObjectStore({
       accountUrl: "https://acct.blob.core.usgovcloudapi.net",
@@ -64,11 +65,11 @@ describe("AzureBlobObjectStore — cloud profile", () => {
       managedIdentityClientId: "mi",
       keyPrefix: "originals/",
       egressPolicy: new EgressPolicy(["acct.blob.core.usgovcloudapi.net"]),
-      storageScope: "https://storage.usgovcloudapi.net/.default",
+      storageScope: "https://storage.example.test/.default",
     });
     expect(ctorOptions).toEqual([
       expect.objectContaining({
-        audience: "https://storage.usgovcloudapi.net/.default",
+        audience: "https://storage.example.test/.default",
       }),
     ]);
   });
