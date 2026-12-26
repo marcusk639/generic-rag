@@ -653,6 +653,10 @@ tag exists (`--tag` must be a 7 to 40 character hex SHA).
 does not move traffic in that mode (not verified on this deployment). Migrations are forward-only, so rolling back
 across one means a point-in-time restore of Postgres (35-day retention), not an older image.
 
+**Migrations that lock.** Drizzle runs each migration in a transaction, so an index is built without `CONCURRENTLY`
+and blocks writes to its table for the build. `0030_document_acl_refresh_index` (a partial index on `documents`) reads
+only the table's main pages, so it takes seconds even for a large corpus; ingestion writes wait for it, reads do not.
+
 **Terraform state.** One state file per root and per rollout stage under `<name>/` in the `tfstate` container
 (`<name>/infra.tfstate`, `<name>/apps-<stage>.tfstate`). Blob versioning is the state backup. After an interrupted run,
 a stale lock shows as `Error acquiring the state lock`. Unlock inside a `state` lease:
