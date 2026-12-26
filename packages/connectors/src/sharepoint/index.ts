@@ -164,8 +164,8 @@ export class SharePointConnector implements Connector {
       );
     }
     this.config = parsed.data;
-    this.graph = graph ?? new GraphClient(credentials);
     this.logger = logger.child({ connector: "sharepoint" });
+    this.graph = graph ?? new GraphClient(credentials, { log: this.logger });
     this.readFileLabels = options.readFileLabels === true;
     this.labelTenantId = labelTenantIdFrom(
       this.config.labelTenantId,
@@ -212,7 +212,7 @@ export class SharePointConnector implements Connector {
   /** Built on first use, so a source that never reads ACLs builds no MSAL app. */
   private siteGroups(): SiteGroupExpander {
     this.siteGroupsImpl ??= createSiteGroupExpander(
-      createTokenProvider(this.credentials),
+      createTokenProvider(this.credentials, { log: this.logger }),
       { tenantId: this.tenantId, log: this.logger },
     );
     return this.siteGroupsImpl;

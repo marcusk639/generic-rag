@@ -178,11 +178,15 @@ describe("createTokenProvider — certificate", () => {
     const good = readFileSync(pemPath, "utf8");
     writeFileSync(path, good);
     vi.useFakeTimers({ toFake: ["Date"] });
+    const log = { warn: vi.fn() };
     try {
-      const provider = createTokenProvider({
-        ...commercial,
-        auth: { kind: "certificate", certificatePemPath: path },
-      });
+      const provider = createTokenProvider(
+        {
+          ...commercial,
+          auth: { kind: "certificate", certificatePemPath: path },
+        },
+        { log },
+      );
       await provider("https://graph.microsoft.com/.default");
       expect(msal.configs).toHaveLength(1);
 
@@ -195,6 +199,14 @@ describe("createTokenProvider — certificate", () => {
         provider("https://graph.microsoft.com/.default"),
       ).resolves.toBeTypeOf("string");
       expect(msal.configs).toHaveLength(1);
+      // A bad rotation is visible: a fixed code, never the path or the error text.
+      expect(log.warn).toHaveBeenCalledTimes(1);
+      const [fields] = log.warn.mock.calls[0] as [Record<string, unknown>];
+      expect(fields).toEqual({
+        marker: "graph.cert_rotation_failed",
+        errorName: "ConnectorAuthError",
+      });
+      expect(JSON.stringify(log.warn.mock.calls)).not.toContain(path);
 
       // The rotation completes: the next miss rebuilds around the new file.
       writeFileSync(path, good);

@@ -46,7 +46,18 @@ const REFRESH_MARGIN_MS = 60_000;
  */
 const providers = new Map<string, TokenProvider>();
 
-export function createTokenProvider(creds: GraphCredentials): TokenProvider {
+/** The slice of a pino logger the provider uses. */
+export interface TokenProviderLog {
+  warn(fields: Record<string, unknown>, message: string): void;
+}
+
+/** Per shared provider: the latest logger a caller passed (they outlive callers). */
+const logs = new Map<string, { log?: TokenProviderLog }>();
+
+export function createTokenProvider(
+  creds: GraphCredentials,
+  opts: { log?: TokenProviderLog } = {},
+): TokenProvider {
   const key = [
     creds.tenantId,
     creds.clientId,
@@ -54,9 +65,15 @@ export function createTokenProvider(creds: GraphCredentials): TokenProvider {
     credentialFingerprint(creds.auth),
     creds.endpoints.authorityHost,
   ].join("|");
+  let state = logs.get(key);
+  if (!state) {
+    state = {};
+    logs.set(key, state);
+  }
+  if (opts.log) state.log = opts.log;
   const existing = providers.get(key);
   if (existing) return existing;
-  const provider = buildProvider(creds);
+  const provider = buildProvider(creds, state);
   providers.set(key, provider);
   return provider;
 }
@@ -86,9 +103,13 @@ function fileSignature(path: string): string {
 /** Test seam: forget every cached provider. */
 export function resetTokenProviders(): void {
   providers.clear();
+  logs.clear();
 }
 
-function buildProvider(creds: GraphCredentials): TokenProvider {
+function buildProvider(
+  creds: GraphCredentials,
+  state: { log?: TokenProviderLog },
+): TokenProvider {
   const newApp = () =>
     new ConfidentialClientApplication({
       auth: {
@@ -118,8 +139,18 @@ function buildProvider(creds: GraphCredentials): TokenProvider {
         try {
           msal = newApp();
           signature = current;
-        } catch {
-          // fall through with the previous app
+        } catch (err) {
+          // Keep serving on the previous app, but say so: a rotation that
+          // never parses would otherwise stay invisible until the old
+          // certificate expires. Fixed code and error class only, never the
+          // path or the message.
+          state.log?.warn(
+            {
+              marker: "graph.cert_rotation_failed",
+              errorName: err instanceof Error ? err.name : "unknown",
+            },
+            "graph certificate changed but could not be loaded; keeping the previous one",
+          );
         }
       }
     }

@@ -1,6 +1,7 @@
 import { ConnectorAuthError } from "@rag/core";
 import {
   createTokenProvider,
+  type TokenProviderLog,
   type GraphCredentials,
   type TokenProvider,
 } from "../microsoft/token-provider.js";
@@ -63,7 +64,11 @@ export class GraphClient implements GraphReader {
 
   constructor(
     credentials: GraphCredentials,
-    deps: { fetch?: typeof fetch; retry?: RetryPolicy } = {},
+    deps: {
+      fetch?: typeof fetch;
+      retry?: RetryPolicy;
+      log?: TokenProviderLog;
+    } = {},
   ) {
     this.fetchImpl = deps.fetch ?? fetch;
     this.retry = deps.retry ?? createRetryPolicy();
@@ -78,7 +83,10 @@ export class GraphClient implements GraphReader {
     ]);
     // Shared across clients with the same credentials: cached tokens survive
     // the per-sync-job client.
-    this.tokens = createTokenProvider(credentials);
+    this.tokens = createTokenProvider(
+      credentials,
+      deps.log ? { log: deps.log } : {},
+    );
   }
 
   /** A usable Graph bearer token (cached by the shared provider). */
