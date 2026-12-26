@@ -724,7 +724,11 @@ Rejected alternatives for D-07:
   migrate, pg-boss, web, bot, CLIs) is built from discrete fields by `resolvePgConnection`, never from a
   `connectionString`. On Azure (`postgres.auth: "entra"`) the `core` identity is the server's Entra administrator;
   the migrate job creates the `edge` identity's login role with `pgaadauth_create_principal_with_oid` and makes it a
-  member of `rag_app` (DML on schema `public`). `database-url` and `database-url-edge` carry no password, and
+  member of `rag_edge`: SELECT on the tables the edge apps read and INSERT/UPDATE only on `access_group_members` and
+  `staff_source_assignments` (the web admin's grant and revoke actions), with no default privileges, so a new table is
+  unreachable for the edge until it is listed in `packages/db/src/entra-roles.ts`. An existing role is checked against
+  its Entra object id, and tables owned by another login fail the migration with a clear error. `rag_app` (broad DML)
+  remains for roles marked `access: "app"`. `database-url` and `database-url-edge` carry no password, and
   password login is turned off after cutover.
 - **Why:** workload identities instead of shared secrets; a Postgres password in Key Vault is a long-lived secret
   every app can read. pg 8.23.1 silently drops a `password` function whenever `connectionString` is also passed
@@ -732,7 +736,7 @@ Rejected alternatives for D-07:
 - **Rejected:** a token baked into `DATABASE_URL` at deploy (it expires within the hour); a pgbouncer in front
   (another component to run); one shared role for core and edge (the bot and web need no DDL).
 - **Consequences:** this reverses the "Entra authentication to Postgres" exclusion in the runbook. The core apps
-  still connect as the Entra administrator; a least-privilege role for them is a later step. libpq tools use
+  still connect as the Entra administrator; a least-privilege role for them is a later step (the edge split is done). libpq tools use
   `PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms ...)`.
 - **Status:** active. **Source:** `packages/db/src/connection.ts`, `packages/db/src/entra-roles.ts`;
   [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).

@@ -6,11 +6,22 @@ import {
 } from "./entra-roles.js";
 
 /** Records every statement; `existing` role names answer the pg_roles probe. */
-function fakeRunner(existing: string[] = []) {
+function fakeRunner(
+  existing: string[] = [],
+  principals: Record<string, string> = {},
+  tableRows: unknown[] = [],
+) {
   const queries: { text: string; values: unknown[] }[] = [];
   const runner: SqlRunner = {
     async query(text: string, values: unknown[] = []) {
       queries.push({ text, values });
+      if (text.includes("pgaadauth_list_principals")) {
+        const id = principals[String(values[0])];
+        return {
+          rows: id ? [{ rolename: values[0], objectid: id }] : [],
+        };
+      }
+      if (text.includes("FROM pg_class")) return { rows: tableRows };
       if (text.includes("FROM pg_roles")) {
         return { rows: existing.includes(String(values[0])) ? [{ x: 1 }] : [] };
       }
@@ -33,9 +44,12 @@ const OTHER = {
 
 describe("ensureEntraRoles", () => {
   it("ensureEntraRoles calls pgaadauth_create_principal_with_oid once per missing role and grants rag_app", async () => {
-    const admin = fakeRunner([OTHER.name]);
+    const admin = fakeRunner([OTHER.name], { [OTHER.name]: OTHER.objectId });
     const app = fakeRunner();
-    await ensureEntraRoles(admin.runner, app.runner, [EDGE, OTHER]);
+    await ensureEntraRoles(admin.runner, app.runner, [
+      EDGE,
+      { ...OTHER, access: "app" },
+    ]);
 
     const creates = admin.queries.filter((q) =>
       q.text.includes("pgaadauth_create_principal_with_oid"),
@@ -51,14 +65,49 @@ describe("ensureEntraRoles", () => {
 
     const appSql = app.queries.map((q) => q.text).join("\n");
     expect(appSql).toContain("CREATE ROLE rag_app NOLOGIN");
+    expect(appSql).toContain("CREATE ROLE rag_edge NOLOGIN");
     expect(appSql).toContain(
       "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rag_app",
     );
     expect(appSql).toContain(
       "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO rag_app",
     );
-    expect(appSql).toContain('GRANT rag_app TO "id-rag-prod-edge"');
+    // The edge role never gets table-wide or default privileges.
+    expect(appSql).not.toMatch(/ON ALL TABLES IN SCHEMA public TO rag_edge/);
+    expect(appSql).not.toMatch(/^ALTER DEFAULT PRIVILEGES.* GRANT .*rag_edge/m);
+    expect(appSql).toContain(
+      'GRANT INSERT, UPDATE ON "access_group_members", "staff_source_assignments" TO rag_edge',
+    );
+    expect(appSql).toContain('GRANT rag_edge TO "id-rag-prod-edge"');
+    expect(appSql).toContain('REVOKE rag_app FROM "id-rag-prod-edge"');
     expect(appSql).toContain('GRANT rag_app TO "id-rag-prod-ops"');
+    expect(appSql).toContain('REVOKE rag_edge FROM "id-rag-prod-ops"');
+  });
+
+  it("fails loudly when an existing role maps to a different object id", async () => {
+    const admin = fakeRunner([EDGE.name], {
+      [EDGE.name]: "aaaaaaaa-0000-0000-0000-000000000000",
+    });
+    await expect(
+      ensureEntraRoles(admin.runner, fakeRunner().runner, [EDGE]),
+    ).rejects.toThrow(/id-rag-prod-edge.*aaaaaaaa.*recreated/s);
+  });
+
+  it("fails loudly when an existing role is not an Entra principal", async () => {
+    const admin = fakeRunner([EDGE.name]);
+    await expect(
+      ensureEntraRoles(admin.runner, fakeRunner().runner, [EDGE]),
+    ).rejects.toThrow(/not a Microsoft Entra principal/);
+  });
+
+  it("refuses to grant when tables are owned by another login", async () => {
+    const app = fakeRunner([], {}, [
+      { table: "documents", owner: "rag", user: "id-rag-prod-core" },
+    ]);
+    await expect(
+      ensureEntraRoles(fakeRunner().runner, app.runner, [EDGE]),
+    ).rejects.toThrow(/documents.*owned by "rag".*REASSIGN OWNED/s);
+    expect(app.queries.some((q) => q.text.startsWith("GRANT"))).toBe(false);
   });
 
   it("never interpolates an object id: it travels as a bind parameter", async () => {

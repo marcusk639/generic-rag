@@ -259,7 +259,7 @@ function buildMigrate(
       plain("DATABASE_SSL", "require"),
       plain("LOG_LEVEL", "info"),
       // Entra: migrate runs as the core identity (the server's Entra admin)
-      // and creates the edge identity's login role with rag_app grants.
+      // and creates the edge identity's login role in the least-privilege rag_edge role.
       ...(s.postgres.auth === "entra"
         ? [
             plain("DATABASE_AUTH", "entra"),
@@ -271,6 +271,7 @@ function buildMigrate(
                   name: identityName(s, "edge"),
                   objectId: o.edgeIdentityPrincipalId,
                   type: "service",
+                  access: "edge",
                 },
               ]),
             ),

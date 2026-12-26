@@ -122,6 +122,7 @@ describe("Entra auth to Postgres (postgres.auth entra)", () => {
         name: "id-rag-example-edge",
         objectId: exampleOutputs().edgeIdentityPrincipalId,
         type: "service",
+        access: "edge",
       },
     ]);
   });

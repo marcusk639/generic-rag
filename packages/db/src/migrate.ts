@@ -39,6 +39,7 @@ import {
   type TokenSource,
 } from "./connection.js";
 import {
+  assertTablesOwnable,
   ensureEntraRoles,
   parseEntraRoles,
   type EntraRole,
@@ -71,6 +72,10 @@ export async function applyMigrations(
   });
 
   try {
+    // A database first migrated by another login (the password role) leaves
+    // tables this Entra user cannot alter; say so now, not as a DDL error.
+    if (auth.kind === "entra") await assertTablesOwnable(pool);
+
     // Phase 1: idempotent bootstrap — runs against any database, every time.
     // Safe because every statement in 0000_init.sql uses IF NOT EXISTS or
     // DO blocks with EXCEPTION handling.

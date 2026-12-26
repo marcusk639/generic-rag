@@ -9,7 +9,15 @@ export interface EntraRole {
   /** The principal's Entra object id. */
   objectId: string;
   type: "service";
+  /**
+   * Which grant set the login role gets. `edge` (the default, so an omitted
+   * value fails safe) is the narrow role web and the Teams bot use; `app` is
+   * the broad DML role. The core identity is the Entra admin and needs neither.
+   */
+  access?: EntraAccess;
 }
+
+export type EntraAccess = "edge" | "app";
 
 /** The query surface `ensureEntraRoles` needs (a pg Client or Pool). */
 export interface SqlRunner {
@@ -18,6 +26,38 @@ export interface SqlRunner {
 
 /** The NOLOGIN role that holds the app's grants; each Entra role is a member. */
 export const APP_ROLE = "rag_app";
+
+/**
+ * The NOLOGIN role web and the Teams bot connect through (D-41). It reads only
+ * `EDGE_READ_TABLES` and writes only `EDGE_WRITE_TABLES`; a future table gets
+ * no edge privilege until it is listed here. Derived from every `@rag/db` call
+ * in apps/web and apps/teams-bot; `entra-roles.live.test.ts` runs them as this
+ * role.
+ */
+export const EDGE_ROLE = "rag_edge";
+
+/** Tables the edge apps read (scope resolution, the access admin, the digest page). */
+export const EDGE_READ_TABLES = [
+  "sources",
+  "access_groups",
+  "access_group_members",
+  "access_group_sources",
+  "staff_source_assignments",
+  "docs_gap_digest_runs",
+  "sensitivity_labels",
+  "label_policy_versions",
+  "label_policy_allowed_labels",
+] as const;
+
+/**
+ * Tables the edge apps write: only the web admin's grant and revoke actions
+ * (group membership, direct source assignment). Never document_acl_entries,
+ * documents, sources, or an audit table.
+ */
+export const EDGE_WRITE_TABLES = [
+  "access_group_members",
+  "staff_source_assignments",
+] as const;
 
 /**
  * Role names become quoted identifiers, so they are limited to characters a
@@ -34,7 +74,8 @@ function isEntraRole(v: unknown): v is EntraRole {
     ROLE_NAME.test(r.name) &&
     typeof r.objectId === "string" &&
     GUID.test(r.objectId) &&
-    r.type === "service"
+    r.type === "service" &&
+    (r.access === undefined || r.access === "edge" || r.access === "app")
   );
 }
 
@@ -49,14 +90,78 @@ export function parseEntraRoles(raw: string | undefined): EntraRole[] {
   }
   if (!Array.isArray(json) || !json.every(isEntraRole)) {
     throw new Error(
-      'DATABASE_ENTRA_ROLES must be an array of { name, objectId (GUID), type: "service" }, ' +
+      'DATABASE_ENTRA_ROLES must be an array of { name, objectId (GUID), type: "service", access?: "edge" | "app" }, ' +
         "with role names of letters, digits, '_', '.', '@' or '-'",
     );
   }
-  return json.map(({ name, objectId, type }) => ({ name, objectId, type }));
+  return json.map(({ name, objectId, type, access }) => ({
+    name,
+    objectId,
+    type,
+    ...(access !== undefined ? { access } : {}),
+  }));
 }
 
 const quote = (name: string): string => `"${name}"`;
+const list = (names: readonly string[]): string => names.map(quote).join(", ");
+
+/**
+ * Throws when a table in `public` is owned by a role the connected user is not
+ * a member of: its migrations would fail on it and its GRANTs would be refused,
+ * so a database first migrated by another login (the password role) must not
+ * be carried on silently by the Entra administrator.
+ */
+export async function assertTablesOwnable(db: SqlRunner): Promise<void> {
+  const { rows } = await db.query(
+    `SELECT c.relname AS "table", r.rolname AS owner, current_user AS "user"
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       JOIN pg_roles r ON r.oid = c.relowner
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+        AND NOT pg_has_role(current_user, c.relowner, 'USAGE')
+      ORDER BY c.relname`,
+  );
+  if (rows.length === 0) return;
+  const found = rows as { table: string; owner: string; user: string }[];
+  const owners = [...new Set(found.map((r) => r.owner))].map(quote).join(", ");
+  throw new Error(
+    `Tables in schema public (${found.map((r) => r.table).join(", ")}) are owned by ${owners}, ` +
+      `not by the migrating role "${found[0]!.user}" or a role it belongs to, so migrations and ` +
+      `grants cannot run. Connect as the owner and run REASSIGN OWNED BY ${owners} TO "${found[0]!.user}" ` +
+      `(or ALTER TABLE ... OWNER TO), then re-run the migration.`,
+  );
+}
+
+/**
+ * Checks an existing login role against the object id it should map to. Azure
+ * keeps the mapping in a `pgaadauth` security label, read through the
+ * documented `pgaadauth_list_principals`. A recreated managed identity has a
+ * new object id; leaving the old mapping would keep granting the old principal.
+ */
+async function assertRoleMapsTo(
+  admin: SqlRunner,
+  role: EntraRole,
+): Promise<void> {
+  const { rows } = await admin.query(
+    "SELECT rolename, objectid FROM pg_catalog.pgaadauth_list_principals(false) WHERE rolename = $1",
+    [role.name],
+  );
+  const row = rows[0] as { rolename: string; objectid: string } | undefined;
+  if (!row) {
+    throw new Error(
+      `Postgres role "${role.name}" exists but is not a Microsoft Entra principal ` +
+        `(not listed by pgaadauth_list_principals). Drop it or rename the identity, then re-run.`,
+    );
+  }
+  if (String(row.objectid).toLowerCase() !== role.objectId.toLowerCase()) {
+    throw new Error(
+      `Postgres role "${role.name}" maps to Entra object id ${row.objectid}, but the identity's ` +
+        `object id is ${role.objectId} (the managed identity was recreated). ` +
+        `Run DROP ROLE "${role.name}" (after REASSIGN OWNED / DROP OWNED if it owns anything) in the ` +
+        `postgres database, then re-run the migration to create it again.`,
+    );
+  }
+}
 
 /**
  * Runs as the Entra administrator after the migrations.
@@ -64,9 +169,10 @@ const quote = (name: string): string => `"${name}"`;
  * `admin` is a connection to the `postgres` database, where Azure's
  * `pgaadauth_create_principal_with_oid(roleName, objectId, objectType, isAdmin,
  * isMfa)` must run; it creates each missing login role (never an admin, no
- * MFA claim). `app` is a connection to the app database, where `rag_app`
- * gets DML on schema `public` (now and for future tables) and each role
- * becomes a member. Re-running is safe.
+ * MFA claim) and an existing one is checked against its object id. `app` is a
+ * connection to the app database, where `rag_app` (broad DML) and `rag_edge`
+ * (the explicit table lists above) are set up and each role becomes a member
+ * of the one its `access` names, and of no other. Re-running is safe.
  */
 export async function ensureEntraRoles(
   admin: SqlRunner,
@@ -74,6 +180,7 @@ export async function ensureEntraRoles(
   roles: readonly EntraRole[],
 ): Promise<void> {
   if (roles.length === 0) return;
+  await assertTablesOwnable(app);
   for (const role of roles) {
     const exists = await admin.query(
       "SELECT 1 FROM pg_roles WHERE rolname = $1",
@@ -84,16 +191,20 @@ export async function ensureEntraRoles(
         "SELECT * FROM pg_catalog.pgaadauth_create_principal_with_oid($1, $2, $3, false, false)",
         [role.name, role.objectId, role.type],
       );
+    } else {
+      await assertRoleMapsTo(admin, role);
     }
   }
-  await app.query(
-    `DO $$ BEGIN
-       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${APP_ROLE}') THEN
-         CREATE ROLE ${APP_ROLE} NOLOGIN;
-       END IF;
-     END $$`,
-  );
-  await app.query(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`);
+  for (const group of [APP_ROLE, EDGE_ROLE]) {
+    await app.query(
+      `DO $$ BEGIN
+         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${group}') THEN
+           CREATE ROLE ${group} NOLOGIN;
+         END IF;
+       END $$`,
+    );
+    await app.query(`GRANT USAGE ON SCHEMA public TO ${group}`);
+  }
   await app.query(
     `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`,
   );
@@ -106,7 +217,26 @@ export async function ensureEntraRoles(
   await app.query(
     `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${APP_ROLE}`,
   );
+  // Edge: reset to nothing, then grant the lists, so a table dropped from a
+  // list loses its privilege on the next run. No default privileges: a new
+  // table is invisible to the edge until it is listed.
+  await app.query(
+    `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${EDGE_ROLE}`,
+  );
+  await app.query(
+    `REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM ${EDGE_ROLE}`,
+  );
+  await app.query(
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM ${EDGE_ROLE}`,
+  );
+  await app.query(`GRANT SELECT ON ${list(EDGE_READ_TABLES)} TO ${EDGE_ROLE}`);
+  await app.query(
+    `GRANT INSERT, UPDATE ON ${list(EDGE_WRITE_TABLES)} TO ${EDGE_ROLE}`,
+  );
   for (const role of roles) {
-    await app.query(`GRANT ${APP_ROLE} TO ${quote(role.name)}`);
+    const wanted = (role.access ?? "edge") === "app" ? APP_ROLE : EDGE_ROLE;
+    const other = wanted === APP_ROLE ? EDGE_ROLE : APP_ROLE;
+    await app.query(`REVOKE ${other} FROM ${quote(role.name)}`);
+    await app.query(`GRANT ${wanted} TO ${quote(role.name)}`);
   }
 }
