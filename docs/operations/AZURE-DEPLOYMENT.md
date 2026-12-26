@@ -828,7 +828,8 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 
 Follow-up for the operator before go-live:
 
-- **Switch Postgres to Entra auth** ([D-41](../architecture/DECISIONS.md)). Set `postgres.auth: "entra"` and run
+- **Switch Postgres to Entra auth** ([D-41](../architecture/DECISIONS.md)). Until then every app, the edge ones
+  included, connects as the password administrator; the least-privilege `rag_edge` role exists only under Entra. Set `postgres.auth: "entra"` and run
   `--phase infra` then `--phase apps`: the core identity becomes the server's Entra administrator, the migrate job
   creates the edge identity's role as a member of `rag_edge`, and `database-url` / `database-url-edge` carry no
   password. `rag_edge` can read the nine tables web and the bot use and insert or update only
