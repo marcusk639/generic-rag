@@ -834,7 +834,9 @@ Follow-up for the operator before go-live:
   creates the edge identity's role as a member of `rag_edge`, and `database-url` / `database-url-edge` carry no
   password. `rag_edge` can read the nine tables web and the bot use and insert or update only
   `access_group_members` and `staff_source_assignments` (the access admin's writes); it cannot touch documents, ACL
-  entries, sources or the audit log, and gets nothing on tables added later (`EDGE_READ_TABLES` and
+  entries or the audit log, reads only the id, kind, name and label columns of `sources` (never `config` or `cursor`,
+  so a tool connecting as the edge login must name columns rather than `SELECT *`), and gets nothing on tables added
+  later (`EDGE_READ_TABLES` and
   `EDGE_WRITE_TABLES` in `packages/db/src/entra-roles.ts`). A deployment whose edge role is already in `rag_app` is
   moved to `rag_edge` by the next migrate run. Once every app is healthy, set `postgres.passwordAuth: false` and run
   `--phase infra` again to turn password login off. A server created with password auth already off has no
