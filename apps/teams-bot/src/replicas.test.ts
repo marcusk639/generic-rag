@@ -149,6 +149,11 @@ describe("two replicas sharing one storage", () => {
 
     expect(answers(first)).toHaveLength(1);
     expect(invokeStatus(duplicate)).toBe(200);
+    // The same body the SDK sends for a handled exchange.
+    expect(duplicate.find((a) => a.type === "invokeResponse")?.value).toEqual({
+      status: 200,
+      body: { id: "exchange-1", connectionName: TEST_CONNECTION },
+    });
     expect(visible(duplicate)).toHaveLength(0);
     expect(deps.askKb).toHaveBeenCalledTimes(1);
   });

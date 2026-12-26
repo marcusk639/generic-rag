@@ -62,6 +62,10 @@ export class TokenExchangeDedup implements Middleware {
       return;
     }
 
+    const exchangeValue = context.activity.value as {
+      id?: string;
+      connectionName?: string;
+    };
     const claim = (
       await this.storage.write(
         { [key]: { claimedAt: Date.now() } },
@@ -75,7 +79,14 @@ export class TokenExchangeDedup implements Middleware {
       await context.sendActivity(
         Activity.fromObject({
           type: ActivityTypes.InvokeResponse,
-          value: { status: 200 },
+          // Same shape as the SDK's own 200 for a handled exchange.
+          value: {
+            status: 200,
+            body: {
+              id: exchangeValue.id,
+              connectionName: exchangeValue.connectionName,
+            },
+          },
         }),
       );
       return;
