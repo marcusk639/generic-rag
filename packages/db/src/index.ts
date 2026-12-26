@@ -21,6 +21,7 @@ export * from "./label-enforcement.js";
 export * from "./acl-enforcement.js";
 export * from "./document-upsert.js";
 export * from "./schema-document-acl.js";
+export * from "./schema-access.js";
 export * from "./document-acl.js";
 export * from "./protected-terms.js";
 export * from "./pending-uploads.js";
