@@ -10,17 +10,14 @@ resource "azurerm_postgresql_flexible_server" "this" {
   geo_redundant_backup_enabled  = var.postgres_geo_redundant_backup
   public_network_access_enabled = false
 
-  # Always set, also with password auth off. administrator_login is ForceNew
-  # once set, so making it conditional would replace an existing server when
-  # password auth is turned off after the Entra cutover. The provider schema
-  # (azurerm 5.16.0) marks it and the write-only password plain optional, with
-  # no conflict against authentication.password_auth_enabled. Not verified
-  # against the Azure API: a server CREATED with password auth off and a login
-  # supplied (the first apply always has password auth on; see
-  # postgres_password_auth).
-  administrator_login               = "ragadmin"
-  administrator_password_wo         = var.postgres_admin_password
-  administrator_password_wo_version = var.postgres_admin_password_version
+  # Only with password auth on. azurerm refuses a login or password at
+  # creation when password_auth_enabled is false, and on an existing server
+  # null is a no-op: administrator_login is computed, so the provider keeps
+  # the stored value rather than replacing the server (provider docs for
+  # azurerm_postgresql_flexible_server; r_create.go).
+  administrator_login               = local.postgres_admin_login
+  administrator_password_wo         = var.postgres_password_auth ? var.postgres_admin_password : null
+  administrator_password_wo_version = var.postgres_password_auth ? var.postgres_admin_password_version : null
 
   authentication {
     active_directory_auth_enabled = var.postgres_entra_auth
@@ -91,4 +88,9 @@ resource "azurerm_postgresql_flexible_server_database" "rag" {
   collation = "en_US.utf8"
 
   depends_on = [azurerm_postgresql_flexible_server_configuration.secure_transport]
+}
+
+locals {
+  # Null with password auth off; see administrator_login above.
+  postgres_admin_login = var.postgres_password_auth ? "ragadmin" : null
 }

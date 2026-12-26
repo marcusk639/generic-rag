@@ -353,6 +353,11 @@ run "postgres_entra_auth_makes_the_core_identity_the_entra_admin" {
 
   }
 
+  assert {
+    condition     = local.postgres_admin_login == null
+    error_message = "no administrator login with password auth off: azurerm refuses one at creation, and null is a no-op on an existing server"
+  }
+
 
 
   assert {
