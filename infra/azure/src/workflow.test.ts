@@ -438,30 +438,73 @@ describe("azure workflows", () => {
     const cloudIndex = steps.findIndex((s) => s.id === "cloud");
     const cloud = steps[cloudIndex]!;
 
-    function selectCloud(settings: unknown) {
+    const ID_TOKEN_URL = "https://pipelines.example/idtoken/1?api-version=2.0";
+
+    function selectCloud(
+      settings: unknown,
+      extraEnv: Record<string, string> = {
+        ACTIONS_ID_TOKEN_REQUEST_URL: ID_TOKEN_URL,
+      },
+    ) {
       const dir = mkdtempSync(join(tmpdir(), "cloud-step-"));
       const file = join(dir, "settings.json");
       const out = join(dir, "output");
+      const envFile = join(dir, "env");
       writeFileSync(file, JSON.stringify(settings));
       writeFileSync(out, "");
+      writeFileSync(envFile, "");
       const r = spawnSync("bash", ["-e", "-c", cloud.run!], {
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
           SETTINGS_FILE: file,
           GITHUB_OUTPUT: out,
+          GITHUB_ENV: envFile,
+          ...extraEnv,
         },
         encoding: "utf8",
       });
-      const outputs = Object.fromEntries(
-        readFileSync(out, "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => l.split("=", 2) as [string, string]),
-      );
+      const lines = (p: string) =>
+        Object.fromEntries(
+          readFileSync(p, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => {
+              const i = l.indexOf("=");
+              return [l.slice(0, i), l.slice(i + 1)] as [string, string];
+            }),
+        );
+      const outputs = lines(out);
+      const jobEnv = lines(envFile);
       rmSync(dir, { recursive: true, force: true });
-      return { ...r, outputs };
+      return { ...r, outputs, jobEnv };
     }
+
+    // go-azure-sdk's GitHub OIDC authorizer (azurerm provider and backend)
+    // adds audience=api://AzureADTokenExchange unless the request URL already
+    // carries one, which an Entra US Government credential rejects.
+    it("gives Terraform's own GitHub OIDC request the Government audience", () => {
+      const r = selectCloud({
+        cloud: { azure: "usgovernment", m365: "gcchigh" },
+      });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.jobEnv).toEqual({
+        ARM_OIDC_REQUEST_URL: `${ID_TOKEN_URL}&audience=api%3A%2F%2FAzureADTokenExchangeUSGov`,
+      });
+    });
+
+    it("leaves Terraform's OIDC request alone in the public cloud", () => {
+      expect(selectCloud({}).jobEnv).toEqual({});
+    });
+
+    it("sets no request URL where the job has no GitHub OIDC (the in-VNet runner)", () => {
+      const r = selectCloud(
+        { cloud: { azure: "usgovernment", m365: "gcchigh" } },
+        {},
+      );
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.jobEnv).toEqual({});
+    });
 
     it("runs after the settings file is written and before either sign-in", () => {
       const settingsIndex = steps.findIndex((s) => s.id === "settings");
