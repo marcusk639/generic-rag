@@ -759,6 +759,13 @@ password file) and deletes afterwards, so it cannot be repeated by hand. Then:
   The table, category and column names are _proven at the first sandbox deploy_; if empty, run `AzureDiagnostics | take 20` and adjust.
   Also list executions: `az containerapp job execution list -n rag-migrate -g <rg> -o table`.
 
+- **The migrate job refuses to grant roles** (Entra auth). It checks before granting and names the fix:
+  - _Tables owned by another role_ (typically the first migration ran as the password admin): connect as that owner
+    and run `REASSIGN OWNED BY "<owner>" TO "<entra admin role>"`, then re-run the migration.
+  - _A role maps to a different Entra object id_ (the managed identity was recreated): in the `postgres` database run
+    `DROP OWNED BY "<role>"` and `DROP ROLE "<role>"`, then re-run; the migration creates it again.
+  - _A role is not a Microsoft Entra principal_: drop it or rename the identity, then re-run.
+
 - **Egress refused at boot.** A service names the host it refused. `EGRESS_ALLOWED_HOSTS` is built in
   `infra/azure/src/egress.ts` (OpenAI, Blob, the Application Insights hosts, and `rag-ollama-scanner` when the content
   scanner is on); add others with `extraEgressHosts`.
@@ -819,9 +826,14 @@ Follow-up for the operator before go-live:
 
 - **Switch Postgres to Entra auth** ([D-41](../architecture/DECISIONS.md)). Set `postgres.auth: "entra"` and run
   `--phase infra` then `--phase apps`: the core identity becomes the server's Entra administrator, the migrate job
-  creates the edge identity's role (member of `rag_app`, DML on `public` only), and `database-url` /
-  `database-url-edge` carry no password. Once every app is healthy, set `postgres.passwordAuth: false` and run
-  `--phase infra` again to turn password login off. The core apps still connect as the Entra administrator, so a
+  creates the edge identity's role as a member of `rag_edge`, and `database-url` / `database-url-edge` carry no
+  password. `rag_edge` can read the nine tables web and the bot use and insert or update only
+  `access_group_members` and `staff_source_assignments` (the access admin's writes); it cannot touch documents, ACL
+  entries, sources or the audit log, and gets nothing on tables added later (`EDGE_READ_TABLES` and
+  `EDGE_WRITE_TABLES` in `packages/db/src/entra-roles.ts`). A deployment whose edge role is already in `rag_app` is
+  moved to `rag_edge` by the next migrate run. Once every app is healthy, set `postgres.passwordAuth: false` and run
+  `--phase infra` again to turn password login off. A server created with password auth already off has no
+  administrator login; the `postgres_admin_user` output is then empty, and `postgres.auth: "password"` is refused. The core apps still connect as the Entra administrator, so a
   least-privilege role for api, mcp and worker remains a go-live decision.
 
 A first sandbox deploy ran on 2026-12-18 (eastus2, `complianceMode: "none"`, scanner, Teams bot and Graph off) and was
@@ -879,7 +891,8 @@ Set `cloud` in the settings file ([D-40](../architecture/DECISIONS.md)):
   `openai.deploymentType` (or the generation override) `global`: Azure Government offers `Standard`,
   `DataZoneStandard` and the provisioned types only. `text-embedding-3-large` is `DataZoneStandard` there.
 - The nine private DNS zones switch to their Government names (`infra/azure/terraform/infra/network.tf`), and the Blob
-  URL uses `core.usgovcloudapi.net`.
+  URL uses `core.usgovcloudapi.net`. The Blob token scope stays `https://storage.azure.com/.default`, which is the
+  storage resource ID in every cloud.
 - Under strict mode, `AZURE_OPENAI_ENDPOINT` must be a host of the configured cloud, so a Government deployment cannot
   send data to a commercial resource.
 - Run `az cloud set --name AzureUSGovernment` before `az login`, and log in to the Government tenant.
