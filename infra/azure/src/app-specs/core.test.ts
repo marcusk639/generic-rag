@@ -64,6 +64,36 @@ describe("cloud profile env", () => {
     }
   });
 
+  it("OIDC_ISSUER follows the Microsoft 365 cloud's sign-in authority", () => {
+    const issuerFor = (m365: "commercial" | "gcc" | "gcchigh" | "dod") => {
+      const government = m365 === "gcchigh" || m365 === "dod";
+      return envOf(
+        get(
+          specs({
+            cloud: { azure: government ? "usgovernment" : "public", m365 },
+            ...(government ? { location: "usgovvirginia" } : {}),
+            features: { teamsBot: false },
+            auth: { oidcAudience: "api://rag" },
+          }),
+          "rag-api",
+        ),
+      ).OIDC_ISSUER;
+    };
+    const tenant = exampleSettings().auth.tenantId;
+    expect(issuerFor("commercial")).toBe(
+      `https://login.microsoftonline.com/${tenant}/v2.0`,
+    );
+    expect(issuerFor("gcc")).toBe(
+      `https://login.microsoftonline.com/${tenant}/v2.0`,
+    );
+    expect(issuerFor("gcchigh")).toBe(
+      `https://login.microsoftonline.us/${tenant}/v2.0`,
+    );
+    expect(issuerFor("dod")).toBe(
+      `https://login.microsoftonline.us/${tenant}/v2.0`,
+    );
+  });
+
   it("the parser and the scanner, which never read them, get neither", () => {
     const list = specs({ features: { contentScanner: true } });
     for (const name of ["rag-parser", "rag-ollama-scanner"]) {

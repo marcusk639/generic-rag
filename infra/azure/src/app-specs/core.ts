@@ -1,3 +1,4 @@
+import { graphEndpoints } from "@rag/core";
 import type { AppSpec, EnvVar } from "../app-spec.js";
 import { egressHosts } from "../egress.js";
 import type { InfraOutputs } from "../infra-outputs.js";
@@ -93,7 +94,9 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     env.push(
       plain(
         "OIDC_ISSUER",
-        `https://login.microsoftonline.com/${s.auth.tenantId}/v2.0`,
+        // Users sign in to the Microsoft 365 tenant, so its cloud picks the
+        // issuer host (GCC High and DoD: login.microsoftonline.us).
+        `${graphEndpoints(s.cloud.m365).authorityHost}/${s.auth.tenantId}/v2.0`,
       ),
       plain("OIDC_AUDIENCE", s.auth.oidcAudience),
     );
