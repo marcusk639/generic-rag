@@ -210,6 +210,15 @@ export async function ensureEntraRoles(
   roles: readonly EntraRole[],
 ): Promise<void> {
   if (roles.length === 0) return;
+  const me = await app.query(`SELECT current_user AS "user"`);
+  const migrating = (me.rows[0] as { user?: string } | undefined)?.user;
+  const self = roles.find((r) => r.name === migrating);
+  if (self) {
+    throw new Error(
+      `DATABASE_ENTRA_ROLES lists "${self.name}", the migrating role that owns the tables. ` +
+        `Remove it: managing it here would reset its own privileges.`,
+    );
+  }
   await assertTablesOwnable(app);
   for (const role of roles) {
     const exists = await admin.query(
@@ -292,7 +301,8 @@ export async function ensureEntraRoles(
       }
       await c.query("COMMIT");
     } catch (err) {
-      await c.query("ROLLBACK");
+      // A broken connection fails the ROLLBACK too; report the cause.
+      await c.query("ROLLBACK").catch(() => undefined);
       throw err;
     }
   });

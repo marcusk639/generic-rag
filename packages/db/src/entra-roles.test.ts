@@ -11,6 +11,7 @@ function fakeRunner(
   principals: Record<string, string> = {},
   tableRows: unknown[] = [],
   failOn?: string,
+  currentUser = "id-rag-prod-core",
 ) {
   const queries: { text: string; values: unknown[] }[] = [];
   const runner = {
@@ -20,6 +21,9 @@ function fakeRunner(
     async query(text: string, values: unknown[] = []) {
       queries.push({ text, values });
       if (failOn && text.includes(failOn)) throw new Error("boom");
+      if (text.includes("SELECT current_user")) {
+        return { rows: [{ user: currentUser }] };
+      }
       if (text.includes("pgaadauth_list_principals")) {
         const id = principals[String(values[0])];
         return {
@@ -139,6 +143,28 @@ describe("ensureEntraRoles", () => {
     const texts = app.queries.map((q) => q.text.trim());
     expect(texts).toContain("ROLLBACK");
     expect(texts).not.toContain("COMMIT");
+  });
+
+  it("rethrows the original error when ROLLBACK itself fails", async () => {
+    const app = fakeRunner([], {}, [], "GRANT SELECT ON");
+    const inner = app.runner.query.bind(app.runner);
+    app.runner.query = async (text: string, values: unknown[] = []) => {
+      if (text.trim() === "ROLLBACK") throw new Error("connection lost");
+      return inner(text, values);
+    };
+    await expect(
+      ensureEntraRoles(fakeRunner().runner, app.runner, [EDGE]),
+    ).rejects.toThrow("boom");
+  });
+
+  it("refuses to manage the migrating role itself", async () => {
+    // The migrating identity owns the tables; as an edge role it would revoke
+    // its own privileges.
+    const app = fakeRunner([], {}, [], undefined, EDGE.name);
+    await expect(
+      ensureEntraRoles(fakeRunner().runner, app.runner, [EDGE]),
+    ).rejects.toThrow(/id-rag-prod-edge.*migrating role/s);
+    expect(app.queries.some((q) => q.text.includes("REVOKE"))).toBe(false);
   });
 
   it("fails loudly when an existing role maps to a different object id", async () => {
