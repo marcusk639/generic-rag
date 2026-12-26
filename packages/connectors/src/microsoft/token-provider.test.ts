@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -141,6 +141,31 @@ describe("createTokenProvider — certificate", () => {
     writeFileSync(pemPath, readFileSync(key, "utf8") + certPem);
   });
 
+  it("certificate: a rotated file is picked up on the next token acquisition, no restart", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const provider = createTokenProvider({
+        ...commercial,
+        auth: { kind: "certificate", certificatePemPath: pemPath },
+      });
+      await provider("https://graph.microsoft.com/.default");
+      expect(msal.configs).toHaveLength(1);
+
+      // Cached token, file unchanged: nothing is rebuilt.
+      await provider("https://graph.microsoft.com/.default");
+      expect(msal.configs).toHaveLength(1);
+
+      // The file rotates (new mtime) and the cached token expires.
+      const later = new Date(Date.now() + 2 * 3_600_000);
+      utimesSync(pemPath, later, later);
+      vi.setSystemTime(later);
+      await provider("https://graph.microsoft.com/.default");
+      expect(msal.configs).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("certificate: builds an MSAL clientCertificate with thumbprintSha256 from the PEM", async () => {
     const provider = createTokenProvider({
       ...commercial,
@@ -211,5 +236,26 @@ describe("createTokenProvider — secret and caching", () => {
     }
     expect(msal.configs).toHaveLength(1);
     expect(msal.requests).toHaveLength(1);
+  });
+});
+
+describe("createTokenProvider — cache key", () => {
+  const secretCreds = (clientSecret: string) => ({
+    ...commercial,
+    auth: { kind: "secret" as const, clientSecret },
+  });
+
+  it("reuses the provider for the same secret", () => {
+    expect(createTokenProvider(secretCreds("s1"))).toBe(
+      createTokenProvider(secretCreds("s1")),
+    );
+  });
+
+  it("a rotated client secret gets a new provider", async () => {
+    const before = createTokenProvider(secretCreds("old-secret"));
+    const after = createTokenProvider(secretCreds("new-secret"));
+    expect(after).not.toBe(before);
+    await after("https://graph.microsoft.com/.default");
+    expect(msal.configs.at(-1)?.auth.clientSecret).toBe("new-secret");
   });
 });

@@ -1,5 +1,5 @@
-import { X509Certificate } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { X509Certificate, createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import {
   ConfidentialClientApplication,
   type AuthenticationResult,
@@ -38,9 +38,11 @@ export type TokenProvider = (scope: string) => Promise<string>;
 const REFRESH_MARGIN_MS = 60_000;
 
 /**
- * One provider per (tenant, app, auth kind, authority): every GraphClient a
+ * One provider per (tenant, app, credential, authority): every GraphClient a
  * worker builds per sync job shares it, so a job does not re-run the
- * managed-identity exchange or re-read the certificate.
+ * managed-identity exchange or re-read the certificate. The credential is part
+ * of the key as a one-way fingerprint (never the raw secret), so a rotated
+ * client secret gets a fresh provider without a restart.
  */
 const providers = new Map<string, TokenProvider>();
 
@@ -49,6 +51,7 @@ export function createTokenProvider(creds: GraphCredentials): TokenProvider {
     creds.tenantId,
     creds.clientId,
     creds.auth.kind,
+    credentialFingerprint(creds.auth),
     creds.endpoints.authorityHost,
   ].join("|");
   const existing = providers.get(key);
@@ -58,24 +61,60 @@ export function createTokenProvider(creds: GraphCredentials): TokenProvider {
   return provider;
 }
 
+function credentialFingerprint(auth: GraphAuth): string {
+  switch (auth.kind) {
+    case "secret":
+      return createHash("sha256").update(auth.clientSecret).digest("hex");
+    case "certificate":
+      // The file's content is re-read on rotation by the provider itself.
+      return createHash("sha256").update(auth.certificatePemPath).digest("hex");
+    case "managed-identity":
+      return auth.managedIdentityClientId;
+  }
+}
+
+/** Cheap change detector for a mounted certificate file (Key Vault rotation). */
+function fileSignature(path: string): string {
+  try {
+    const st = statSync(path);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "unreadable";
+  }
+}
+
 /** Test seam: forget every cached provider. */
 export function resetTokenProviders(): void {
   providers.clear();
 }
 
 function buildProvider(creds: GraphCredentials): TokenProvider {
-  const msal = new ConfidentialClientApplication({
-    auth: {
-      clientId: creds.clientId,
-      authority: `${creds.endpoints.authorityHost}/${creds.tenantId}`,
-      ...clientCredential(creds),
-    },
-  });
+  const newApp = () =>
+    new ConfidentialClientApplication({
+      auth: {
+        clientId: creds.clientId,
+        authority: `${creds.endpoints.authorityHost}/${creds.tenantId}`,
+        ...clientCredential(creds),
+      },
+    });
+  const certPath =
+    creds.auth.kind === "certificate" ? creds.auth.certificatePemPath : null;
+  let signature = certPath ? fileSignature(certPath) : "";
+  let msal = newApp();
   const cache = new Map<string, { value: string; expiresOnMs: number }>();
   return async (scope) => {
     const cached = cache.get(scope);
     if (cached && cached.expiresOnMs - Date.now() > REFRESH_MARGIN_MS) {
       return cached.value;
+    }
+    // Only on a cache miss (about hourly): a rotated certificate file is
+    // picked up by rebuilding the MSAL app around the new key.
+    if (certPath) {
+      const current = fileSignature(certPath);
+      if (current !== signature) {
+        msal = newApp();
+        signature = current;
+      }
     }
     let result: AuthenticationResult | null;
     try {
