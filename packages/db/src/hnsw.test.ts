@@ -16,8 +16,8 @@ describe("iterativeScanStatements", () => {
 
   it("guards the off statement so pgvector < 0.8 (no such setting) still runs", () => {
     const [statement] = iterativeScanStatements("off");
-    expect(statement).toContain("FROM pg_settings");
-    expect(statement).toContain("name = 'hnsw.iterative_scan'");
+    expect(statement).not.toContain("pg_settings");
+    expect(statement).toContain("current_setting('hnsw.iterative_scan', true)");
   });
 
   it("never sets max_scan_tuples when off", () =>

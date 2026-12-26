@@ -41,14 +41,17 @@ const ITERATIVE_SCAN_MODES: ReadonlySet<string> = new Set([
  * `off` has to be set, not left alone: pgvector 1.0 changed the server default
  * of `hnsw.iterative_scan` from `off` to `strict_order`. Before 0.8.0 the
  * setting does not exist and a plain `SET` would error on the reserved `hnsw`
- * prefix, so it is set only when `pg_settings` lists it. The `'[0]'::vector`
- * literal is coerced at parse time, which loads the pgvector library — and so
- * defines the setting — before `pg_settings` is read, even on a connection
- * that has not touched a vector yet.
+ * prefix, so it is set only when `current_setting(..., true)` finds it (NULL,
+ * not an error, when missing). The `'[0]'::vector` literal is coerced at parse
+ * time, which loads the pgvector library — and so defines the setting — before
+ * the setting is read, even on a connection that has not touched a vector
+ * yet. Checked live on pgvector 1.0.0 (sets off, from a strict_order default)
+ * and 0.7.4 (no rows, no error), fresh connection and after the library is
+ * loaded. Replaces a `pg_settings` scan (~350 rows) on every search.
  */
 const ITERATIVE_SCAN_OFF = `SELECT set_config('hnsw.iterative_scan', 'off', true)
-  FROM pg_settings
-  WHERE name = 'hnsw.iterative_scan' AND '[0]'::vector IS NOT NULL`;
+  WHERE '[0]'::vector IS NOT NULL
+    AND current_setting('hnsw.iterative_scan', true) IS NOT NULL`;
 
 /**
  * Statements for pgvector's iterative index scan (0.8.0+). With a
