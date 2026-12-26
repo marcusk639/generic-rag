@@ -40,7 +40,7 @@ describe("createBotStorage", () => {
           "https://stragx.blob.core.usgovcloudapi.net/teams-bot-state",
         containerName: "teams-bot-state",
         managedIdentityClientId: EDGE,
-        storageScope: "https://storage.usgovcloudapi.net/.default",
+        storageScope: "https://storage.azure.com/.default",
       },
       log,
     );
@@ -53,7 +53,7 @@ describe("createBotStorage", () => {
     expect(connectionString).toBeUndefined();
     expect(options).toEqual({
       storagePipelineOptions: {
-        audience: "https://storage.usgovcloudapi.net/.default",
+        audience: "https://storage.azure.com/.default",
       },
     });
     expect(url).toBe(

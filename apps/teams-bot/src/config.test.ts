@@ -223,7 +223,7 @@ describe("loadBotConfig", () => {
           "https://stragx.blob.core.usgovcloudapi.net/teams-bot-state",
       });
       expect(gov.state?.storageScope).toBe(
-        "https://storage.usgovcloudapi.net/.default",
+        "https://storage.azure.com/.default",
       );
     });
 

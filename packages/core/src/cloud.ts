@@ -74,7 +74,12 @@ const AZURE: Readonly<Record<AzureCloud, AzureEndpoints>> = deepFreeze({
     cognitiveServicesScope: "https://cognitiveservices.azure.us/.default",
     openaiHostSuffixes: [".openai.azure.us", ".cognitiveservices.azure.us"],
     postgresScope: "https://ossrdbms-aad.database.usgovcloudapi.net/.default",
-    storageScope: "https://storage.usgovcloudapi.net/.default",
+    // Microsoft Learn ("Authorize access to blobs using Microsoft Entra ID",
+    // MSAL resource IDs): https://storage.azure.com/ is the resource ID for
+    // any storage account and is the same in Azure Global and Azure
+    // Government. https://storage.usgovcloudapi.net is not a documented
+    // audience; the only other documented form is per-account.
+    storageScope: "https://storage.azure.com/.default",
     tokenExchangeAudience: "api://AzureADTokenExchangeUSGov",
     botFramework: {
       channelService: "https://botframework.azure.us",

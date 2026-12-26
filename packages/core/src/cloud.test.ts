@@ -29,7 +29,7 @@ describe("azureEndpoints", () => {
       cognitiveServicesScope: "https://cognitiveservices.azure.us/.default",
       openaiHostSuffixes: [".openai.azure.us", ".cognitiveservices.azure.us"],
       postgresScope: "https://ossrdbms-aad.database.usgovcloudapi.net/.default",
-      storageScope: "https://storage.usgovcloudapi.net/.default",
+      storageScope: "https://storage.azure.com/.default",
       tokenExchangeAudience: "api://AzureADTokenExchangeUSGov",
       botFramework: {
         channelService: "https://botframework.azure.us",
