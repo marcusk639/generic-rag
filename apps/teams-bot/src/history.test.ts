@@ -13,6 +13,7 @@ import {
   HISTORY_STORED_TURNS,
   HISTORY_WRITE_RETRIES,
 } from "./history.js";
+import { MAX_HISTORY_TURN_CHARS } from "@rag/core";
 import type { Logger } from "./logger.js";
 
 const KEY = "teams-bot/history/msteams/conv/user";
@@ -138,5 +139,24 @@ describe("ConversationHistory", () => {
     await new ConversationHistory(storage, log).append(KEY, [turn("q")]);
     expect(write).toHaveBeenCalledTimes(1);
     expect(log.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("over-long turns", () => {
+  const long = "x".repeat(MAX_HISTORY_TURN_CHARS * 2);
+
+  it("stores a turn no longer than the API accepts", async () => {
+    const history = new ConversationHistory(new MemoryStorageV2(), logger());
+    await history.append(KEY, [turn(long)]);
+    const [stored] = await history.read(KEY);
+    expect(stored?.content.length).toBe(MAX_HISTORY_TURN_CHARS);
+  });
+
+  it("clamps an over-long turn already in state when reading", async () => {
+    const storage = new MemoryStorageV2();
+    await storage.write({ [KEY]: { turns: [turn(long), turn("short")] } });
+    const turns = await new ConversationHistory(storage, logger()).read(KEY);
+    expect(turns[0]?.content.length).toBe(MAX_HISTORY_TURN_CHARS);
+    expect(turns[1]?.content).toBe("short");
   });
 });

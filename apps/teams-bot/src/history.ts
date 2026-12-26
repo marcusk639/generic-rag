@@ -8,6 +8,7 @@ import type {
   StorageWriteOptions,
   TurnContext,
 } from "@microsoft/agents-hosting";
+import { MAX_HISTORY_TURN_CHARS } from "@rag/core";
 import type { HistoryTurn } from "./rag-client.js";
 import type { Logger } from "./logger.js";
 
@@ -28,6 +29,23 @@ export const HISTORY_FORWARDED_TURNS = 12;
 /** Retries after the first attempt when another replica (or another turn on
  * this one) wrote the same history between our read and our write. */
 export const HISTORY_WRITE_RETRIES = 3;
+
+const TRUNCATION_MARK = "…";
+
+/**
+ * The API rejects any history turn over `MAX_HISTORY_TURN_CHARS`, so one long
+ * answer would fail every follow-up that forwards it. Applied when storing and
+ * when reading, so over-long entries already in state are harmless too.
+ */
+export function clampTurn(turn: HistoryTurn): HistoryTurn {
+  if (turn.content.length <= MAX_HISTORY_TURN_CHARS) return turn;
+  return {
+    ...turn,
+    content:
+      turn.content.slice(0, MAX_HISTORY_TURN_CHARS - TRUNCATION_MARK.length) +
+      TRUNCATION_MARK,
+  };
+}
 
 export function historyKey(context: TurnContext): string | null {
   const channelId = context.activity.channelId;
@@ -83,7 +101,9 @@ export class ConversationHistory {
     try {
       for (let attempt = 0; attempt <= HISTORY_WRITE_RETRIES; attempt += 1) {
         const { turns, condition } = await this.snapshot(key);
-        const next = [...turns, ...exchange].slice(-HISTORY_STORED_TURNS);
+        const next = [...turns, ...exchange.map(clampTurn)].slice(
+          -HISTORY_STORED_TURNS,
+        );
         const result = (
           await this.storage.write({ [key]: { turns: next } }, condition)
         )[key];
@@ -113,7 +133,7 @@ export class ConversationHistory {
       return { turns: [], condition: { mode: StorageWriteMode.CreateOnly } };
     }
     const parsed = storedHistory.safeParse(result.value);
-    const turns = parsed.success ? parsed.data.turns : [];
+    const turns = parsed.success ? parsed.data.turns.map(clampTurn) : [];
     // Every StorageV2 provider the bot uses returns a version; without one
     // there is nothing to condition on, so the write is a plain upsert.
     const condition: StorageWriteOptions = result.version
