@@ -14,7 +14,7 @@ import {
   type LoadedPack,
   type ObjectStore,
 } from "@rag/core";
-import { getSource, type Db } from "@rag/db";
+import { aclReadMarker, getSource, type Db } from "@rag/db";
 import { env, TEST_SCANNER_PACK_DIR } from "../env.js";
 import { FakeEmbedder } from "@rag/test-fixtures";
 
@@ -107,6 +107,7 @@ export async function runOneIngestion(
       labelGate:
         overrides?.labelGate ??
         createDbLabelGate(db, overrides?.neverAllowLabels ?? []),
+      aclReadMarker: () => aclReadMarker(db),
       pack: overrides?.pack ?? DEFAULT_PACK,
       ...(overrides?.contentScreen
         ? { contentScreen: overrides.contentScreen }

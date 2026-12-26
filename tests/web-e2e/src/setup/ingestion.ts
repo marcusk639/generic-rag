@@ -13,6 +13,7 @@ import {
   type LoadedPack,
 } from "@rag/core";
 import {
+  aclReadMarker,
   appendPolicyVersion,
   createLabel,
   createSource,
@@ -141,6 +142,7 @@ export async function runOneIngestion(
       // The fixture source carries the allowed test label (createFixtureSource).
       sourceLabel: { labelSource: "declared", declaredLabelId: labelId },
       labelGate: createDbLabelGate(db, []),
+      aclReadMarker: () => aclReadMarker(db),
       pack: DEFAULT_PACK,
     },
   );
