@@ -308,7 +308,7 @@ async function seedSecrets(
       : ([
           [
             DATABASE_URL_SECRET,
-            databaseUrl(o.postgresAdminUser, password, o.postgresFqdn),
+            databaseUrl(passwordLogin(o), password, o.postgresFqdn),
           ],
         ] as [string, string][])),
     [
@@ -446,4 +446,15 @@ export async function readInfraOutputs(
     await deps.tf("infra", ["init", ...backendConfigArgs(s, infraStateKey(s))]);
     return readOutputs(deps);
   });
+}
+
+/** The admin login for password auth; a server created Entra-only has none. */
+function passwordLogin(o: InfraOutputs): string {
+  if (!o.postgresAdminUser) {
+    throw new Error(
+      'postgres.auth is "password", but the Postgres server has no administrator login ' +
+        '(it was created with password auth off). Set postgres.auth to "entra".',
+    );
+  }
+  return o.postgresAdminUser;
 }

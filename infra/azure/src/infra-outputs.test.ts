@@ -52,6 +52,13 @@ describe("parseInfraOutputs", () => {
     );
   });
 
+  it("accepts an empty admin user for a server created Entra-only", () => {
+    expect(
+      parseInfraOutputs(raw({ postgres_admin_user: out("") }))
+        .postgresAdminUser,
+    ).toBe("");
+  });
+
   it("accepts an empty bot name when the bot is off", () => {
     expect(parseInfraOutputs(raw({ bot_name: out("") })).botName).toBe("");
   });

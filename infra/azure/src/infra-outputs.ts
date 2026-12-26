@@ -76,7 +76,8 @@ const OutputsSchema = z.object({
   openaiGenerationDeployment: str,
   postgresFqdn: nonEmpty,
   postgresServerName: nonEmpty,
-  postgresAdminUser: nonEmpty,
+  // Empty for a server created Entra-only (no administrator login).
+  postgresAdminUser: str,
   postgresDatabase: nonEmpty,
   blobAccountUrl: originOnly,
   blobAccountName: nonEmpty,

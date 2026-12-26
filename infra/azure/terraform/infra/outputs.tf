@@ -76,7 +76,8 @@ output "postgres_server_name" {
 }
 
 output "postgres_admin_user" {
-  value = azurerm_postgresql_flexible_server.this.administrator_login
+  # "" for a server created with password auth off (no administrator login).
+  value = try(coalesce(azurerm_postgresql_flexible_server.this.administrator_login), "")
 }
 
 output "postgres_database" {
