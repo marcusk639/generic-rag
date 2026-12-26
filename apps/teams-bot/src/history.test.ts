@@ -10,6 +10,7 @@ import type {
 } from "@microsoft/agents-hosting";
 import {
   ConversationHistory,
+  clampTurn,
   HISTORY_STORED_TURNS,
   HISTORY_WRITE_RETRIES,
 } from "./history.js";
@@ -150,6 +151,14 @@ describe("over-long turns", () => {
     await history.append(KEY, [turn(long)]);
     const [stored] = await history.read(KEY);
     expect(stored?.content.length).toBe(MAX_HISTORY_TURN_CHARS);
+  });
+
+  it("does not split a surrogate pair at the cut", () => {
+    const content =
+      "a".repeat(MAX_HISTORY_TURN_CHARS - 2) + "\u{1F600}" + "tail";
+    const clamped = clampTurn(turn(content)).content;
+    expect(clamped.length).toBeLessThanOrEqual(MAX_HISTORY_TURN_CHARS);
+    expect(clamped).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   it("clamps an over-long turn already in state when reading", async () => {

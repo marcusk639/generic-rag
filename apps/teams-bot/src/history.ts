@@ -39,12 +39,11 @@ const TRUNCATION_MARK = "…";
  */
 export function clampTurn(turn: HistoryTurn): HistoryTurn {
   if (turn.content.length <= MAX_HISTORY_TURN_CHARS) return turn;
-  return {
-    ...turn,
-    content:
-      turn.content.slice(0, MAX_HISTORY_TURN_CHARS - TRUNCATION_MARK.length) +
-      TRUNCATION_MARK,
-  };
+  // Never leave half of a surrogate pair before the mark.
+  const kept = turn.content
+    .slice(0, MAX_HISTORY_TURN_CHARS - TRUNCATION_MARK.length)
+    .replace(/[\uD800-\uDBFF]$/, "");
+  return { ...turn, content: kept + TRUNCATION_MARK };
 }
 
 export function historyKey(context: TurnContext): string | null {
