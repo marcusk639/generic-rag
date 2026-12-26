@@ -97,6 +97,24 @@ runs:
         printf '%s' "$SETTINGS" > "$RUNNER_TEMP/settings.json"
         echo "path=$RUNNER_TEMP/settings.json" >> "$GITHUB_OUTPUT"
 
+    # az defaults to the public cloud. Government settings (cloud.azure
+    # usgovernment) need AzureUSGovernment for both sign-ins, and Entra US
+    # Government trusts only the USGov token-exchange audience for GitHub OIDC.
+    - name: Select the Azure cloud
+      id: cloud
+      shell: bash
+      env:
+        SETTINGS_FILE: ${{ steps.settings.outputs.path }}
+      run: |
+        azure=$(node -e 'const s = JSON.parse(require("fs").readFileSync(process.env.SETTINGS_FILE, "utf8")); process.stdout.write(String(s.cloud?.azure ?? "public"))')
+        case "$azure" in
+          public) name=AzureCloud; audience=api://AzureADTokenExchange ;;
+          usgovernment) name=AzureUSGovernment; audience=api://AzureADTokenExchangeUSGov ;;
+          *) echo "::error::settings cloud.azure must be public or usgovernment"; exit 1 ;;
+        esac
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+        echo "audience=$audience" >> "$GITHUB_OUTPUT"
+
     # The in-VNet runner deploys as the ci identity. Terraform follows it
     # through the CLI (infra/azure/src/runner.ts), not the job's ARM_* OIDC env.
     - name: Sign in with the runner's managed identity
@@ -106,11 +124,13 @@ runs:
         SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
         TENANT_ID: ${{ inputs.tenant-id }}
         EXPECTED_CI_CLIENT_ID: ${{ inputs.ci-client-id }}
+        AZ_CLOUD: ${{ steps.cloud.outputs.name }}
       run: |
         if [ -z "${EXPECTED_CI_CLIENT_ID:-}" ] || [ "${AZURE_CLIENT_ID:-}" != "$EXPECTED_CI_CLIENT_ID" ]; then
           echo "::error::this runner's ci identity (AZURE_CLIENT_ID '${AZURE_CLIENT_ID:-}') is not the environment's AZURE_CI_CLIENT_ID '${EXPECTED_CI_CLIENT_ID:-}'"
           exit 1
         fi
+        az cloud set --name "${AZ_CLOUD:?}" --only-show-errors
         az login --identity --client-id "$AZURE_CLIENT_ID" --only-show-errors -o none
         az account set --subscription "$SUBSCRIPTION_ID"
         tenant=$(az account show --query tenantId -o tsv)
@@ -125,3 +145,5 @@ runs:
         client-id: ${{ inputs.client-id }}
         tenant-id: ${{ inputs.tenant-id }}
         subscription-id: ${{ inputs.subscription-id }}
+        environment: ${{ steps.cloud.outputs.name }}
+        audience: ${{ steps.cloud.outputs.audience }}

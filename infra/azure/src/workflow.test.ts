@@ -19,6 +19,7 @@ const ROOT = join(import.meta.dirname, "../../..");
 const read = (p: string): string => readFileSync(join(ROOT, p), "utf8");
 
 type Step = {
+  id?: string;
   name?: string;
   uses?: string;
   run?: string;
@@ -368,6 +369,7 @@ describe("azure workflows", () => {
           SUBSCRIPTION_ID: "sub",
           TENANT_ID: "tenant",
           FAKE_TENANT: "tenant",
+          AZ_CLOUD: "AzureCloud",
           ...env,
         },
         encoding: "utf8",
@@ -413,6 +415,95 @@ describe("azure workflows", () => {
       const r = runSignIn(env);
       expect(r.status).not.toBe(0);
       expect(r.calls).toBe("");
+    });
+
+    it("points az at the settings' cloud before the managed-identity login", () => {
+      expect(mi.env?.AZ_CLOUD).toBe("${{ steps.cloud.outputs.name }}");
+      const r = runSignIn({
+        AZURE_CLIENT_ID: "ci-a",
+        EXPECTED_CI_CLIENT_ID: "ci-a",
+        AZ_CLOUD: "AzureUSGovernment",
+      });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      const lines = r.calls.trim().split("\n");
+      expect(lines[0]).toBe(
+        "cloud set --name AzureUSGovernment --only-show-errors",
+      );
+      expect(lines[1]).toContain("login --identity");
+    });
+  });
+
+  describe("the sign-in targets the settings' Azure cloud (C4)", () => {
+    const steps = action.runs.steps;
+    const cloudIndex = steps.findIndex((s) => s.id === "cloud");
+    const cloud = steps[cloudIndex]!;
+
+    function selectCloud(settings: unknown) {
+      const dir = mkdtempSync(join(tmpdir(), "cloud-step-"));
+      const file = join(dir, "settings.json");
+      const out = join(dir, "output");
+      writeFileSync(file, JSON.stringify(settings));
+      writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", cloud.run!], {
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          SETTINGS_FILE: file,
+          GITHUB_OUTPUT: out,
+        },
+        encoding: "utf8",
+      });
+      const outputs = Object.fromEntries(
+        readFileSync(out, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => l.split("=", 2) as [string, string]),
+      );
+      rmSync(dir, { recursive: true, force: true });
+      return { ...r, outputs };
+    }
+
+    it("runs after the settings file is written and before either sign-in", () => {
+      const settingsIndex = steps.findIndex((s) => s.id === "settings");
+      const miIndex = steps.findIndex((s) =>
+        (s.run ?? "").includes("az login --identity"),
+      );
+      const oidcIndex = steps.findIndex((s) => s.uses === "azure/login@v2");
+      expect(cloudIndex).toBeGreaterThan(settingsIndex);
+      expect(cloudIndex).toBeLessThan(miIndex);
+      expect(cloudIndex).toBeLessThan(oidcIndex);
+      expect(cloud.env?.SETTINGS_FILE).toBe(
+        "${{ steps.settings.outputs.path }}",
+      );
+    });
+
+    it.each([
+      [{}, "AzureCloud", "api://AzureADTokenExchange"],
+      [
+        { cloud: { azure: "public" } },
+        "AzureCloud",
+        "api://AzureADTokenExchange",
+      ],
+      [
+        { cloud: { azure: "usgovernment", m365: "gcchigh" } },
+        "AzureUSGovernment",
+        "api://AzureADTokenExchangeUSGov",
+      ],
+    ])("maps %j to %s with audience %s", (settings, name, audience) => {
+      const r = selectCloud(settings);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.outputs).toEqual({ name, audience });
+    });
+
+    it("refuses an unknown cloud", () => {
+      const r = selectCloud({ cloud: { azure: "china" } });
+      expect(r.status).not.toBe(0);
+    });
+
+    it("passes the cloud and its OIDC audience to azure/login", () => {
+      const oidc = steps.find((s) => s.uses === "azure/login@v2")!;
+      expect(oidc.with?.environment).toBe("${{ steps.cloud.outputs.name }}");
+      expect(oidc.with?.audience).toBe("${{ steps.cloud.outputs.audience }}");
     });
   });
 });

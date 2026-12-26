@@ -870,8 +870,16 @@ Set `cloud` in the settings file ([D-40](../architecture/DECISIONS.md)):
 - Under strict mode, `AZURE_OPENAI_ENDPOINT` must be a host of the configured cloud, so a Government deployment cannot
   send data to a commercial resource.
 - Run `az cloud set --name AzureUSGovernment` before `az login`, and log in to the Government tenant.
+- In CI the setup action reads `cloud.azure` from `AZURE_DEPLOY_SETTINGS`: the runner's managed-identity login runs
+  `az cloud set` first, and `azure/login` gets `environment: AzureUSGovernment` and the OIDC audience
+  `api://AzureADTokenExchangeUSGov`. Give the deploy identity's GitHub federated credential that audience.
 
 Unverified until a Government sandbox deploy, with what to do if wrong:
+
+- **Terraform's GitHub OIDC on GitHub-hosted runners.** The jobs set `ARM_USE_OIDC`, and the providers request the
+  GitHub token themselves. It is unconfirmed that they ask for the Government audience. If `terraform init` or `plan`
+  fails to sign in, deploy Government environments from the in-VNet runner (`RAG_RUNNER=vnet`), where Terraform
+  follows the `az` login.
 
 - **The Azure OpenAI private DNS zone.** Microsoft lists no `privatelink.openai.azure.us`; the endpoint uses
   `privatelink.cognitiveservices.azure.us`. If the private endpoint does not resolve, add the zone Azure reports for
