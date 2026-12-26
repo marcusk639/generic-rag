@@ -100,11 +100,4 @@ describe("pipeline document ACL (D-39)", () => {
       upsertDocumentMock.mock.calls.map((c) => c[1].aclReadStartedAt),
     ).toEqual(["2026-12-25T00:00:01.000000Z", "2026-12-25T00:00:02.000000Z"]);
   });
-
-  it("sends no marker when none is configured", async () => {
-    await runIngestion("src", oneDoc(), null, OPTS, makeDeps());
-    expect(upsertDocumentMock.mock.calls[0]![1]).not.toHaveProperty(
-      "aclReadStartedAt",
-    );
-  });
 });

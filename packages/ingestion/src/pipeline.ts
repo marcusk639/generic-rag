@@ -114,9 +114,9 @@ export interface PipelineDeps {
    * `aclReadMarker(db)` from @rag/db. Taken before each `connector.list` (and
    * before the retry pass), i.e. before the connector reads any permission it
    * hands back, and passed to `upsertDocument` so an older reading never
-   * overwrites a newer scheduled refresh. Omitted: the reading always writes.
+   * overwrites a newer scheduled refresh. Required, so no caller can drop it.
    */
-  aclReadMarker?: () => Promise<string>;
+  aclReadMarker: () => Promise<string>;
   /**
    * Where original document bytes are persisted so cited documents can be
    * downloaded later. Null/undefined disables storage (the document is still
@@ -236,9 +236,7 @@ export async function runIngestion(
   // The retry pass's tally is the run's starting tally, so there is one count
   // and nothing to merge. It runs `ingestOne` too, so it can hit a broken gate
   // just as the page loop can.
-  const retryMarker = opts.retryFailed
-    ? await deps.aclReadMarker?.()
-    : undefined;
+  const retryMarker = opts.retryFailed ? await deps.aclReadMarker() : undefined;
   const tally = opts.retryFailed
     ? await retryFailedDocuments(
         { db: deps.db, log, sourceId, connector, label: failureLabel },
@@ -256,7 +254,7 @@ export async function runIngestion(
   // source in one call (the historical behavior).
   do {
     // Before the connector reads this page's permissions (see `aclReadMarker`).
-    const aclReadStartedAt = await deps.aclReadMarker?.();
+    const aclReadStartedAt = await deps.aclReadMarker();
     const page = await connector.list({ cursor, maxItems: opts.pageSize });
     pageDone = page.done;
     pagesProcessed++;
