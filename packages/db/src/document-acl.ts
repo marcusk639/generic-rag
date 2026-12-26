@@ -47,6 +47,7 @@ export async function replaceDocumentAcl(
       .set({
         aclMode: "document",
         aclSyncedAt: valid ? sql`now()` : null,
+        aclRevision: sql`${documents.aclRevision} + 1`,
       })
       .where(eq(documents.id, documentId))
       .returning({ id: documents.id });
@@ -105,7 +106,11 @@ export async function setSourcePermissionEnforcement(
     `);
     await tx
       .update(documents)
-      .set({ aclMode: enabled ? "document" : "source", aclSyncedAt: null })
+      .set({
+        aclMode: enabled ? "document" : "source",
+        aclSyncedAt: null,
+        aclRevision: sql`${documents.aclRevision} + 1`,
+      })
       .where(eq(documents.sourceId, sourceId));
   });
 }
@@ -123,7 +128,8 @@ export async function listPermissionEnforcingSourceIds(
 }
 
 /** What `refreshDocumentAcl` did. */
-export type AclRefreshWrite = "written" | "notEnforcing" | "documentGone";
+export type AclRefreshWrite =
+  "written" | "notEnforcing" | "documentGone" | "stale";
 
 /**
  * The scheduled refresh's write: `replaceDocumentAcl`, but only while the
@@ -133,13 +139,19 @@ export type AclRefreshWrite = "written" | "notEnforcing" | "documentGone";
  * document back in `document` mode after the toggle returned it to `source`
  * mode, stranding it hidden. `notEnforcing`: unknown source or enforcement
  * off, nothing written. `documentGone`: the document no longer exists in
- * this source (a sync deleted it), nothing written.
+ * this source (a sync deleted it), nothing written. `stale`: the document's
+ * `aclRevision` is no longer `expectedRevision` (the value read, with the
+ * document, before the Graph call), so a sync or toggle wrote a newer list in
+ * between; the reading is dropped rather than restoring a revoked grant, and
+ * the next refresh reads again. Checked under a row lock on the document, the
+ * same lock `replaceDocumentAcl` takes.
  */
 export async function refreshDocumentAcl(
   db: Db,
   sourceId: string,
   documentId: string,
   reading: AclReading,
+  expectedRevision: number,
 ): Promise<AclRefreshWrite> {
   return db.transaction(async (tx) => {
     const source = await tx.execute<{ enforced: boolean }>(sql`
@@ -149,12 +161,14 @@ export async function refreshDocumentAcl(
     `);
     if (source.rows[0]?.enforced !== true) return "notEnforcing";
     const doc = await tx
-      .select({ id: documents.id })
+      .select({ id: documents.id, revision: documents.aclRevision })
       .from(documents)
       .where(
         and(eq(documents.id, documentId), eq(documents.sourceId, sourceId)),
-      );
+      )
+      .for("update");
     if (doc.length === 0) return "documentGone";
+    if (doc[0]!.revision !== expectedRevision) return "stale";
     await replaceDocumentAcl(tx, documentId, reading);
     return "written";
   });
@@ -170,7 +184,7 @@ export async function listAclRefreshBatch(
   sourceId: string,
   afterId: string | null,
   limit: number,
-): Promise<{ id: string; externalId: string }[]> {
+): Promise<{ id: string; externalId: string; aclRevision: number }[]> {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_REFRESH_BATCH) {
     throw new RangeError(
       `listAclRefreshBatch: limit must be an integer 1-${MAX_REFRESH_BATCH}`,
@@ -180,7 +194,11 @@ export async function listAclRefreshBatch(
     throw new TypeError("listAclRefreshBatch: afterId must be a uuid");
   }
   return db
-    .select({ id: documents.id, externalId: documents.externalId })
+    .select({
+      id: documents.id,
+      externalId: documents.externalId,
+      aclRevision: documents.aclRevision,
+    })
     .from(documents)
     .where(
       and(

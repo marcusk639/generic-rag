@@ -401,7 +401,7 @@ describe("drizzle migration guard — 0029 document ACL", () => {
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
+    expect(i).toBe(28);
     expect(journal.entries[i]!.idx).toBe(28);
     expect(journal.entries[i]!.when).toBe(1806000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0028_source_prompts");
@@ -421,5 +421,55 @@ describe("drizzle migration guard — 0029 document ACL", () => {
       "document_acl_entries",
     ]);
     expect(text).toMatch(/REFERENCES documents\(id\) ON DELETE CASCADE/);
+  });
+});
+
+describe("drizzle migration guard — 0030 ACL refresh index", () => {
+  const TAG = "0030_document_acl_refresh_index";
+
+  it("is journaled as idx 29 at when 1807000000000, after 0029", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(29);
+    expect(journal.entries[i]!.idx).toBe(29);
+    expect(journal.entries[i]!.when).toBe(1807000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0029_document_acl");
+  });
+
+  it("is one partial index on documents and nothing else", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      "CREATE INDEX documents_acl_refresh_idx ON documents (source_id, id) WHERE acl_mode = 'document';",
+    );
+  });
+});
+
+describe("drizzle migration guard — 0031 ACL revision", () => {
+  const TAG = "0031_document_acl_revision";
+
+  it("is journaled as idx 30 at when 1808000000000, last, after 0030", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(30);
+    expect(journal.entries[i]!.when).toBe(1808000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0030_document_acl_refresh_index");
+  });
+
+  it("only adds one NOT NULL column with a default", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      "ALTER TABLE documents ADD COLUMN acl_revision bigint NOT NULL DEFAULT 0;",
+    );
   });
 });

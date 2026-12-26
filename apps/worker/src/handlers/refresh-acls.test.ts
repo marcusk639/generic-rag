@@ -46,6 +46,7 @@ function docs(n: number, start = 0) {
   return Array.from({ length: n }, (_, i) => ({
     id: `doc-${String(start + i).padStart(6, "0")}`,
     externalId: `d1:item-${start + i}`,
+    aclRevision: 7,
   }));
 }
 
@@ -119,10 +120,25 @@ describe("handleRefreshAcls", () => {
       [d.db, SOURCE_ID, page2.at(-1)!.id, 200],
     ]);
     expect(refreshMock).toHaveBeenCalledTimes(417);
-    expect(refreshMock).toHaveBeenCalledWith(d.db, SOURCE_ID, page3[16]!.id, {
-      kind: "resolved",
-      principals: [USER],
-    });
+    expect(refreshMock).toHaveBeenCalledWith(
+      d.db,
+      SOURCE_ID,
+      page3[16]!.id,
+      { kind: "resolved", principals: [USER] },
+      7,
+    );
+  });
+
+  it("does not count a stale write (a newer sync won) as refreshed", async () => {
+    listBatchMock.mockResolvedValueOnce(docs(2));
+    refreshMock.mockResolvedValueOnce("stale").mockResolvedValueOnce("written");
+    const { d, logger } = deps();
+
+    await handleRefreshAcls(job({ sourceId: SOURCE_ID }), d);
+
+    const summary = JSON.stringify(logger.info.mock.calls);
+    expect(summary).toContain('"documents":1');
+    expect(summary).toContain('"stale":1');
   });
 
   it("writes unreadable on a Graph failure", async () => {
@@ -301,6 +317,7 @@ describe("handleRefreshAcls", () => {
       unreadable: 1,
       unreadableReasons: { siteUrlUnavailable: 1 },
       documentGone: 1,
+      stale: 0,
       durationMs: expect.any(Number),
     });
     // Counts and reason codes only: no principals, external ids or doc ids.

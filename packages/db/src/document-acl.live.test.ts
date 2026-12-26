@@ -104,6 +104,13 @@ maybe("document ACL storage (live Postgres)", () => {
     };
   };
 
+  const revision = async (documentId: string): Promise<number> => {
+    const r = await db.execute<{ r: string }>(
+      sql`SELECT acl_revision AS r FROM documents WHERE id = ${documentId}`,
+    );
+    return Number(r.rows[0]!.r);
+  };
+
   const resolved = (...principals: string[]): AclReading => ({
     kind: "resolved",
     principals,
@@ -322,9 +329,9 @@ maybe("document ACL storage (live Postgres)", () => {
   it("refreshDocumentAcl replaces the entries while the source enforces", async () => {
     const s = await source(true);
     const { id } = await upsert(s, "refresh-1", { acl: resolved(U1) });
-    expect(await refreshDocumentAcl(db, s, id, resolved(U2, G1))).toBe(
-      "written",
-    );
+    expect(
+      await refreshDocumentAcl(db, s, id, resolved(U2, G1), await revision(id)),
+    ).toBe("written");
     expect(await state(id)).toMatchObject({
       mode: "document",
       synced: true,
@@ -336,10 +343,13 @@ maybe("document ACL storage (live Postgres)", () => {
     const s = await source(true);
     const { id } = await upsert(s, "refresh-2", { acl: resolved(U1) });
     expect(
-      await refreshDocumentAcl(db, s, id, {
-        kind: "unreadable",
-        reason: "error",
-      }),
+      await refreshDocumentAcl(
+        db,
+        s,
+        id,
+        { kind: "unreadable", reason: "error" },
+        await revision(id),
+      ),
     ).toBe("written");
     expect(await state(id)).toMatchObject({
       mode: "document",
@@ -352,7 +362,7 @@ maybe("document ACL storage (live Postgres)", () => {
     const s = await source(true);
     const { id } = await upsert(s, "refresh-3", { acl: resolved(U1) });
     await setSourcePermissionEnforcement(db, s, false);
-    expect(await refreshDocumentAcl(db, s, id, resolved(U2))).toBe(
+    expect(await refreshDocumentAcl(db, s, id, resolved(U2), 0)).toBe(
       "notEnforcing",
     );
     expect(await state(id)).toMatchObject({ mode: "source", principals: [] });
@@ -364,15 +374,47 @@ maybe("document ACL storage (live Postgres)", () => {
     const { id: foreign } = await upsert(other, "refresh-4", {
       acl: resolved(U1),
     });
-    expect(await refreshDocumentAcl(db, s, randomUUID(), resolved(U1))).toBe(
+    expect(await refreshDocumentAcl(db, s, randomUUID(), resolved(U1), 0)).toBe(
       "documentGone",
     );
-    expect(await refreshDocumentAcl(db, s, foreign, resolved(U2))).toBe(
+    expect(await refreshDocumentAcl(db, s, foreign, resolved(U2), 0)).toBe(
       "documentGone",
     );
     expect(await state(foreign)).toMatchObject({ principals: [U1] });
     expect(
-      await refreshDocumentAcl(db, randomUUID(), foreign, resolved(U2)),
+      await refreshDocumentAcl(db, randomUUID(), foreign, resolved(U2), 0),
     ).toBe("notEnforcing");
+  });
+
+  it("refreshDocumentAcl drops a stale Graph reading that a newer sync overtook (a revoked grant stays revoked)", async () => {
+    const s = await source(true);
+    const { id } = await upsert(s, "refresh-stale", {
+      acl: resolved(U1, U2),
+    });
+    // The refresh lists the document and starts its (slow) Graph read...
+    const [listed] = await listAclRefreshBatch(db, s, null, 10);
+    const readBefore = resolved(U1, U2);
+    // ...meanwhile a sync sees U2's grant revoked and writes the new list.
+    await upsert(s, "refresh-stale", { acl: resolved(U1), title: "edited" });
+    expect(await state(id)).toMatchObject({ principals: [U1] });
+    // The old reading returns and must not restore U2.
+    expect(
+      await refreshDocumentAcl(db, s, id, readBefore, listed!.aclRevision),
+    ).toBe("stale");
+    expect(await state(id)).toMatchObject({ principals: [U1] });
+    // A fresh listing carries the new revision and writes.
+    const [again] = await listAclRefreshBatch(db, s, null, 10);
+    expect(
+      await refreshDocumentAcl(db, s, id, resolved(U1, G1), again!.aclRevision),
+    ).toBe("written");
+  });
+
+  it("has the partial index that serves listAclRefreshBatch", async () => {
+    const r = await db.execute<{ indexdef: string }>(
+      sql`SELECT indexdef FROM pg_indexes WHERE indexname = 'documents_acl_refresh_idx'`,
+    );
+    expect(r.rows[0]?.indexdef).toMatch(
+      /\(source_id, id\) WHERE \(acl_mode = 'document'/,
+    );
   });
 });

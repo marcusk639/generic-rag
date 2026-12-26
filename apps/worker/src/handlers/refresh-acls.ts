@@ -95,6 +95,7 @@ export async function handleRefreshAcls(
     resolved: 0,
     unreadable: 0,
     documentGone: 0,
+    stale: 0,
   };
   const unreadableReasons: Record<string, number> = {};
   let outcome: Outcome = "failed";
@@ -127,6 +128,7 @@ async function refreshSource(
     resolved: number;
     unreadable: number;
     documentGone: number;
+    stale: number;
   },
   reasons: Record<string, number>,
 ): Promise<Outcome> {
@@ -160,9 +162,21 @@ async function refreshSource(
       if (turnedOff) return;
       const reading = await safeRead(read, doc.externalId);
       if (turnedOff) return;
-      const write = await refreshDocumentAcl(db, sourceId, doc.id, reading);
+      const write = await refreshDocumentAcl(
+        db,
+        sourceId,
+        doc.id,
+        reading,
+        doc.aclRevision,
+      );
       if (write === "notEnforcing") {
         turnedOff = true;
+        return;
+      }
+      if (write === "stale") {
+        // A sync wrote a newer list while Graph was read; the next refresh
+        // reads again.
+        counts.stale++;
         return;
       }
       counts.documents++;

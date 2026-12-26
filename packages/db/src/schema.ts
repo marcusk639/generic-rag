@@ -180,6 +180,11 @@ export const documents = pgTable(
     aclMode: aclModeEnum("acl_mode").notNull().default("source"),
     /** Last successful ACL read; null while unread or unreadable. */
     aclSyncedAt: timestamp("acl_synced_at", { withTimezone: true }),
+    /** Bumped by every write of the access list (0031): a refresh that read
+     *  Graph earlier drops its reading when this moved. */
+    aclRevision: bigint("acl_revision", { mode: "number" })
+      .notNull()
+      .default(0),
   },
   (table) => ({
     labelIdx: index("documents_label_idx").on(table.labelId),
@@ -189,6 +194,10 @@ export const documents = pgTable(
     ),
     sourceIdx: index("documents_source_idx").on(table.sourceId),
     contentHashIdx: index("documents_content_hash_idx").on(table.contentHash),
+    // 0030: serves listAclRefreshBatch.
+    aclRefreshIdx: index("documents_acl_refresh_idx")
+      .on(table.sourceId, table.id)
+      .where(sql`acl_mode = 'document'`),
   }),
 );
 
