@@ -112,18 +112,22 @@ export async function registerAccessGroupRoutes(
   };
 
   typed.get(BASE, read, async (request) => ({
-    groups: await listAccessGroups(deps, scopeFromRequest(request)),
+    groups: await listAccessGroups(deps, await scopeFromRequest(request)),
   }));
 
   typed.post(
     BASE,
     { ...write, schema: { body: CreateBody } },
     async (request, reply) => {
-      const result = await createAccessGroup(deps, scopeFromRequest(request), {
-        name: request.body.name,
-        description: request.body.description ?? null,
-        actor: actorOf(request),
-      });
+      const result = await createAccessGroup(
+        deps,
+        await scopeFromRequest(request),
+        {
+          name: request.body.name,
+          description: request.body.description ?? null,
+          actor: actorOf(request),
+        },
+      );
       return result.status === "ok"
         ? reply.code(201).send(result.group)
         : reply
@@ -138,7 +142,7 @@ export async function registerAccessGroupRoutes(
     async (request, reply) => {
       const out = await getAccessGroup(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         request.params.groupId,
       );
       return out.status === "ok" ? out.value : notFound(reply, out);
@@ -151,7 +155,7 @@ export async function registerAccessGroupRoutes(
     async (request, reply) => {
       const out = await listAccessGroupMembers(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         request.params.groupId,
         { includeRevoked: request.query.includeRevoked },
       );
@@ -165,11 +169,15 @@ export async function registerAccessGroupRoutes(
     `${BASE}/:groupId/members`,
     { ...write, schema: { params: GroupParams, body: MemberBody } },
     async (request, reply) => {
-      const out = await addAccessGroupMember(deps, scopeFromRequest(request), {
-        groupId: request.params.groupId,
-        userId: request.body.userId,
-        actor: actorOf(request),
-      });
+      const out = await addAccessGroupMember(
+        deps,
+        await scopeFromRequest(request),
+        {
+          groupId: request.params.groupId,
+          userId: request.body.userId,
+          actor: actorOf(request),
+        },
+      );
       return out.status === "ok" ? out.value : notFound(reply, out);
     },
   );
@@ -180,7 +188,7 @@ export async function registerAccessGroupRoutes(
     async (request, reply) => {
       const out = await removeAccessGroupMember(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         { ...request.params, actor: actorOf(request) },
       );
       return out.status === "ok"
@@ -195,7 +203,7 @@ export async function registerAccessGroupRoutes(
     async (request, reply) => {
       const out = await listAccessGroupSources(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         request.params.groupId,
         { includeRevoked: request.query.includeRevoked },
       );
@@ -211,7 +219,7 @@ export async function registerAccessGroupRoutes(
     async (request, reply) => {
       const out = await grantAccessGroupSource(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         {
           groupId: request.params.groupId,
           sourceId: request.body.sourceId,
@@ -229,7 +237,7 @@ export async function registerAccessGroupRoutes(
     async (request, reply) => {
       const out = await revokeAccessGroupSource(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         { ...request.params, actor: actorOf(request) },
       );
       return out.status === "ok"

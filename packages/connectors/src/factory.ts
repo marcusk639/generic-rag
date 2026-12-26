@@ -5,6 +5,7 @@ import {
   type SourceKind,
   ValidationError,
 } from "@rag/core";
+import type { GraphCredentials } from "./microsoft/token-provider.js";
 import { SharePointConnector } from "./sharepoint/index.js";
 import { GDriveConnector } from "./gdrive/index.js";
 import { GmailConnector } from "./gmail/index.js";
@@ -17,11 +18,12 @@ import { EcfrPart4Connector } from "./ecfr-part4/index.js";
  * config object so callers can construct one ad-hoc (tests, CLI tools).
  */
 export interface ConnectorEnv {
-  microsoft?: {
-    tenantId: string;
-    clientId: string;
-    clientSecret: string;
-  };
+  /**
+   * The Graph app (config.microsoft) plus the cloud profile:
+   * `graphEndpoints(config.cloud.m365)` and the federation audience of
+   * `azureEndpoints(config.cloud.azure)`.
+   */
+  microsoft?: GraphCredentials;
   google?: {
     serviceAccountJson?: string;
     clientId?: string;
@@ -60,20 +62,22 @@ export function createConnector(
       const creds = env.microsoft;
       if (!creds) {
         throw new ValidationError(
-          "sharepoint connector requires microsoft credentials (MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET)",
+          "sharepoint connector requires microsoft credentials (MS_TENANT_ID, MS_CLIENT_ID and MS_AUTH: a secret, certificate or managed identity)",
         );
       }
       return new SharePointConnector(source.config, creds, scoped, undefined, {
         readFileLabels:
           source.labelSource === "file" ||
           source.labelSource === "file-required",
+        // D-39: written only by setSourcePermissionEnforcement (@rag/db).
+        readPermissions: source.config.enforcePermissions === true,
       });
     }
     case "outlook": {
       const creds = env.microsoft;
       if (!creds) {
         throw new ValidationError(
-          "outlook connector requires microsoft credentials (MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET)",
+          "outlook connector requires microsoft credentials (MS_TENANT_ID, MS_CLIENT_ID and MS_AUTH: a secret, certificate or managed identity)",
         );
       }
       return new OutlookConnector(source.config, creds, scoped);

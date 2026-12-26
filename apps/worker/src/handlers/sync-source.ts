@@ -1,4 +1,5 @@
 import {
+  aclReadMarker,
   getSource,
   incrementIngestionJobCounters,
   markSourceSynced,
@@ -138,6 +139,7 @@ export async function handleSyncSource(
           declaredLabelId: source.labelId,
         },
         labelGate: createDbLabelGate(db, config.labels.neverAllow),
+        aclReadMarker: () => aclReadMarker(db),
         // Layer 1 (egress): identifier scanners the pipeline redacts against
         // before anything is embedded. Loaded once at worker startup.
         pack,

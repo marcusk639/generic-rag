@@ -5,9 +5,61 @@ import {
   AZURE_APPROVAL_ROLES,
   DEFAULT_AZURE_APPROVAL_FILE,
   US_AZURE_REGIONS,
+  US_GOV_AZURE_REGIONS,
   checkAzureApproval,
   readAzureApprovalRecord,
 } from "./azure-approval.js";
+
+describe("checkAzureApproval — Azure Government regions", () => {
+  function govRecord(): Rec {
+    return {
+      ...validRecord(),
+      endpoint: "https://example-tenant.openai.azure.us",
+      region: "usgovvirginia",
+      deploymentType: "datazone-us",
+    };
+  }
+  function govCfg(): Config["embedding"] {
+    const cfg = validCfg();
+    return {
+      ...cfg,
+      azure: {
+        ...cfg.azure!,
+        endpoint: "https://example-tenant.openai.azure.us",
+        region: "usgovvirginia",
+        deploymentType: "datazone-us",
+      },
+    } as Config["embedding"];
+  }
+
+  it("approval record accepts usgovvirginia when the cloud is usgovernment and refuses it for public", () => {
+    expect(() =>
+      checkAzureApproval(govRecord(), govCfg(), NOW, "usgovernment"),
+    ).not.toThrow();
+    expect(() =>
+      checkAzureApproval(govRecord(), govCfg(), NOW, "public"),
+    ).toThrow(/region/);
+  });
+
+  it("refuses a commercial region when the cloud is usgovernment", () => {
+    expect(() =>
+      checkAzureApproval(validRecord(), validCfg(), NOW, "usgovernment"),
+    ).toThrow(/region/);
+  });
+
+  it("defaults to the public cloud's regions", () => {
+    expect(() => checkAzureApproval(govRecord(), govCfg(), NOW)).toThrow(
+      /region/,
+    );
+  });
+
+  it("lists the two Government regions", () => {
+    expect([...US_GOV_AZURE_REGIONS]).toEqual([
+      "usgovvirginia",
+      "usgovarizona",
+    ]);
+  });
+});
 
 type Rec = Record<string, unknown>;
 

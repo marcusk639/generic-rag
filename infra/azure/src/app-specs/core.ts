@@ -1,11 +1,15 @@
+import { graphEndpoints } from "@rag/core";
 import type { AppSpec, EnvVar } from "../app-spec.js";
 import { egressHosts } from "../egress.js";
 import type { InfraOutputs } from "../infra-outputs.js";
+import { identityName } from "../secrets.js";
 import type { DeploySettings, ServiceKey } from "../settings.js";
 import {
   COMPLIANCE_VOLUME,
   SCANNER_APP,
+  cloudEnv,
   finalize,
+  graphEnv,
   imageRef,
   plain,
   secret,
@@ -19,8 +23,10 @@ function sharedEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const rpm = Math.floor((s.openai.embeddingCapacityK * 6 * 8) / 10);
   const env: EnvVar[] = [
     plain("NODE_ENV", "production"),
+    ...cloudEnv(s),
     secret("DATABASE_URL", "database-url"),
     plain("DATABASE_SSL", "require"),
+    ...(s.postgres.auth === "entra" ? [plain("DATABASE_AUTH", "entra")] : []),
     plain("PARSER_URL", "http://rag-parser"),
     secret("PARSER_SECRET", "parser-secret"),
     plain("PARSER_TIMEOUT_MS", "60000"),
@@ -76,11 +82,21 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     secret("INTERNAL_SCOPE_JWT_SECRETS", "internal-scope-jwt-secrets"),
     plain("AUTH_PROVIDER", "composite"),
   ];
+  if (s.features.aclEnforcement) {
+    // Caller groups for per-document ACLs (D-39), read as the core identity's
+    // Graph app (GroupMember.Read.All + User.Read.All, runbook section 3).
+    env.push(
+      plain("ACL_ENFORCEMENT", "true"),
+      ...graphEnv(s, o.coreIdentityClientId),
+    );
+  }
   if (s.auth.oidcAudience) {
     env.push(
       plain(
         "OIDC_ISSUER",
-        `https://login.microsoftonline.com/${s.auth.tenantId}/v2.0`,
+        // Users sign in to the Microsoft 365 tenant, so its cloud picks the
+        // issuer host (GCC High and DoD: login.microsoftonline.us).
+        `${graphEndpoints(s.cloud.m365).authorityHost}/${s.auth.tenantId}/v2.0`,
       ),
       plain("OIDC_AUDIENCE", s.auth.oidcAudience),
     );
@@ -104,7 +120,7 @@ function serverEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   return env;
 }
 
-function workerEnv(s: DeploySettings): EnvVar[] {
+function workerEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const env: EnvVar[] = [
     plain("WORKER_CONCURRENCY", "3"),
     // The worker serves no requests, but loadConfig requires at least one API token.
@@ -118,14 +134,7 @@ function workerEnv(s: DeploySettings): EnvVar[] {
     );
   }
   if (s.features.msGraph) {
-    if (!s.auth.graphClientId) {
-      throw new Error("features.msGraph is on but auth.graphClientId is unset");
-    }
-    env.push(
-      plain("MS_TENANT_ID", s.auth.tenantId),
-      plain("MS_CLIENT_ID", s.auth.graphClientId),
-      secret("MS_CLIENT_SECRET", "ms-client-secret"),
-    );
+    env.push(...graphEnv(s, o.coreIdentityClientId));
   }
   return env;
 }
@@ -174,7 +183,7 @@ const CORE_APPS: CoreApp[] = [
     port: null,
     external: () => false,
     maxReplicas: 1,
-    extra: (s) => workerEnv(s),
+    extra: (s, o) => workerEnv(s, o),
   },
 ];
 
@@ -227,7 +236,11 @@ function buildParser(o: InfraOutputs, tag: string): AppSpec {
   });
 }
 
-function buildMigrate(o: InfraOutputs, tag: string): AppSpec {
+function buildMigrate(
+  s: DeploySettings,
+  o: InfraOutputs,
+  tag: string,
+): AppSpec {
   return finalize({
     kind: "job",
     name: "rag-migrate",
@@ -241,9 +254,29 @@ function buildMigrate(o: InfraOutputs, tag: string): AppSpec {
     probePath: null,
     env: [
       plain("NODE_ENV", "production"),
+      ...cloudEnv(s),
       secret("DATABASE_URL", "database-url"),
       plain("DATABASE_SSL", "require"),
       plain("LOG_LEVEL", "info"),
+      // Entra: migrate runs as the core identity (the server's Entra admin)
+      // and creates the edge identity's login role in the least-privilege rag_edge role.
+      ...(s.postgres.auth === "entra"
+        ? [
+            plain("DATABASE_AUTH", "entra"),
+            plain("AZURE_CLIENT_ID", o.coreIdentityClientId),
+            plain(
+              "DATABASE_ENTRA_ROLES",
+              JSON.stringify([
+                {
+                  name: identityName(s, "edge"),
+                  objectId: o.edgeIdentityPrincipalId,
+                  type: "service",
+                  access: "edge",
+                },
+              ]),
+            ),
+          ]
+        : []),
     ],
     volumes: [],
     command: MIGRATE_COMMAND,
@@ -260,6 +293,6 @@ export function buildCoreSpecs(
   return [
     buildParser(o, tag),
     ...CORE_APPS.map((app) => buildCoreApp(app, s, o, tag)),
-    buildMigrate(o, tag),
+    buildMigrate(s, o, tag),
   ];
 }

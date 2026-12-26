@@ -40,6 +40,23 @@ describe("Retriever.search", () => {
     );
   });
 
+  it("passes the configured HNSW iterative scan and tuple cap to hybrid search", async () => {
+    hybridSearch.mockResolvedValue([]);
+    const retriever = new Retriever({} as never, new FakeEmbedder(), {
+      ...DEFAULTS,
+      iterativeScan: "strict_order",
+      maxScanTuples: 40000,
+    });
+    await retriever.search({ query: "q" }, ADMIN_SCOPE);
+    expect(hybridSearch).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        iterativeScan: "strict_order",
+        maxScanTuples: 40000,
+      }),
+    );
+  });
+
   it("always passes the LABELS_NEVER_ALLOW ceiling, admin scope included", async () => {
     hybridSearch.mockResolvedValue([]);
     const retriever = new Retriever({} as never, new FakeEmbedder(), DEFAULTS);
@@ -47,6 +64,37 @@ describe("Retriever.search", () => {
     expect(hybridSearch).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ neverAllowLabels: ["secret"] }),
+    );
+  });
+
+  it("passes the scope's ACL principals; admin passes null", async () => {
+    hybridSearch.mockResolvedValue([]);
+    const retriever = new Retriever({} as never, new FakeEmbedder(), DEFAULTS);
+    await retriever.search({ query: "q" }, ADMIN_SCOPE);
+    expect(hybridSearch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ aclPrincipals: null }),
+    );
+    await retriever.search(
+      { query: "q" },
+      { enforcedSourceIds: ["s1"], aclPrincipals: ["user:a", "group:b"] },
+    );
+    expect(hybridSearch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ aclPrincipals: ["user:a", "group:b"] }),
+    );
+  });
+
+  it("a source-scoped scope with a null ACL fails closed to []", async () => {
+    hybridSearch.mockResolvedValue([]);
+    const retriever = new Retriever({} as never, new FakeEmbedder(), DEFAULTS);
+    await retriever.search(
+      { query: "q" },
+      { enforcedSourceIds: ["s1"], aclPrincipals: null },
+    );
+    expect(hybridSearch).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ aclPrincipals: [] }),
     );
   });
 

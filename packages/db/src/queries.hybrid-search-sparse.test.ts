@@ -94,6 +94,7 @@ const baseOpts = {
   embeddingProvider: "test-provider",
   embeddingModel: "test-model",
   enforcedSourceIds: null,
+  aclPrincipals: null,
   neverAllowLabels: [],
 };
 

@@ -327,6 +327,9 @@ export const ECHOABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   "VALIDATION_ERROR",
   "NOT_FOUND",
   "SYNC_ALREADY_RUNNING",
+  // Fixed text from @rag/services' zero-argument
+  // PermissionEnforcementUnavailableError: why enabling enforcement was refused.
+  "ACL_ENFORCEMENT_DISABLED",
   // Thrown only by the zero-argument SourceCreationForbiddenError.
   "FORBIDDEN",
   // Fixed strings describing a permanent misconfiguration (the first names

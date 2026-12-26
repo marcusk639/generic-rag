@@ -50,11 +50,12 @@ repeating it.
 
 ### Architecture
 
-| Doc                                             | Answers                                                                                                |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Packages, surfaces, ingestion pipeline, queue, schema, migrations, auth, startup gates, failure modes. |
-| [RETRIEVAL.md](architecture/RETRIEVAL.md)       | Hybrid search, the `/ask` pipeline stage by stage, chunking and embeddings.                            |
-| [DECISIONS.md](architecture/DECISIONS.md)       | The durable design decisions, why they were made, and what was rejected.                               |
+| Doc                                                                   | Answers                                                                                                                     |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [ARCHITECTURE.md](architecture/ARCHITECTURE.md)                       | Packages, surfaces, ingestion pipeline, queue, schema, migrations, auth, startup gates, failure modes.                      |
+| [RETRIEVAL.md](architecture/RETRIEVAL.md)                             | Hybrid search, the `/ask` pipeline stage by stage, chunking and embeddings.                                                 |
+| [DECISIONS.md](architecture/DECISIONS.md)                             | The durable design decisions, why they were made, and what was rejected.                                                    |
+| [SharePoint ACL spike](architecture/spikes/2026-12-sharepoint-acl.md) | Q1–Q5 for per-document SharePoint ACLs: how to run the read-only probe, what answers each, what B4/B6 assume until it runs. |
 
 ### Reference
 
@@ -88,12 +89,13 @@ repeating it.
 
 ### Design specs
 
-| Doc                                                                                     | Answers                                                                                                 |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| [Generic object storage](superpowers/specs/2026-12-12-generic-object-storage-design.md) | Provider-neutral storage, the Azure Blob provider, and original files over MCP (inline or signed link). |
-| [Generic object storage plan](superpowers/plans/2026-12-13-generic-object-storage.md)   | The task-by-task implementation plan for the generic object storage design.                             |
-| [Azure deployment plan](superpowers/plans/2026-12-15-azure-deployment.md)               | The task-by-task plan that deploys rag-system on Azure (Container Apps, Flexible Server, Azure OpenAI). |
-| [Per-source generation prompts plan](superpowers/plans/2026-12-18-source-prompts.md)    | The task-by-task implementation plan for per-source (knowledge base) generation prompts.                |
+| Doc                                                                                       | Answers                                                                                                                         |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [Generic object storage](superpowers/specs/2026-12-12-generic-object-storage-design.md)   | Provider-neutral storage, the Azure Blob provider, and original files over MCP (inline or signed link).                         |
+| [Generic object storage plan](superpowers/plans/2026-12-13-generic-object-storage.md)     | The task-by-task implementation plan for the generic object storage design.                                                     |
+| [Azure deployment plan](superpowers/plans/2026-12-15-azure-deployment.md)                 | The task-by-task plan that deploys rag-system on Azure (Container Apps, Flexible Server, Azure OpenAI).                         |
+| [Per-source generation prompts plan](superpowers/plans/2026-12-18-source-prompts.md)      | The task-by-task implementation plan for per-source (knowledge base) generation prompts.                                        |
+| [Architecture gap closure plan](superpowers/plans/2026-12-23-architecture-gap-closure.md) | Per-document SharePoint ACLs, Azure Government, secretless Graph and Postgres, Agents SDK bot, in-VNet CI, filtered HNSW scans. |
 
 ### Elsewhere
 

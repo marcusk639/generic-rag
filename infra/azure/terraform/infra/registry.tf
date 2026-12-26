@@ -7,6 +7,9 @@ resource "azurerm_container_registry" "this" {
   public_network_access_enabled = false
   network_rule_bypass_option    = "AzureServices"
   data_endpoint_enabled         = true
+  # D-44: ACR Tasks run on the agent pool in the VNet (build-pool.tf), never
+  # through the tasks network bypass.
+  network_rule_bypass_for_tasks_enabled = false
 
   network_rule_set {
     default_action = "Deny"

@@ -22,4 +22,9 @@ terraform {
 provider "azurerm" {
   features {}
   storage_use_azuread = true
+  environment         = var.environment
+}
+
+provider "azapi" {
+  environment = var.environment
 }

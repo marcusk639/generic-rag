@@ -15,6 +15,8 @@ function raw(overrides: Record<string, unknown> = {}) {
     core_identity_client_id: out("00000000-0000-0000-0000-00000000000c"),
     edge_identity_id: out("/subscriptions/s/id-edge"),
     edge_identity_client_id: out("00000000-0000-0000-0000-00000000000e"),
+    core_identity_principal_id: out("00000000-0000-0000-0000-0000000000c1"),
+    edge_identity_principal_id: out("00000000-0000-0000-0000-0000000000e1"),
     container_apps_environment_id: out("/subscriptions/s/cae"),
     container_apps_default_domain: out("example.eastus2.azurecontainerapps.io"),
     app_insights_connection_string: out("InstrumentationKey=abc", true),
@@ -44,7 +46,17 @@ describe("parseInfraOutputs", () => {
     expect(o.appInsightsConnectionString).toBe("InstrumentationKey=abc");
     expect(o.postgresAdminUser).toBe("ragadmin");
     expect(o.blobContainer).toBe("originals");
-    expect(Object.keys(o)).toHaveLength(23);
+    expect(Object.keys(o)).toHaveLength(25);
+    expect(o.edgeIdentityPrincipalId).toBe(
+      "00000000-0000-0000-0000-0000000000e1",
+    );
+  });
+
+  it("accepts an empty admin user for a server created Entra-only", () => {
+    expect(
+      parseInfraOutputs(raw({ postgres_admin_user: out("") }))
+        .postgresAdminUser,
+    ).toBe("");
   });
 
   it("accepts an empty bot name when the bot is off", () => {

@@ -1,3 +1,14 @@
+variable "environment" {
+  description = "Azure cloud (AZURE_CLOUD): public or usgovernment. Picks the provider endpoints, private DNS zones and the storage suffix."
+  type        = string
+  default     = "public"
+
+  validation {
+    condition     = contains(["public", "usgovernment"], var.environment)
+    error_message = "environment must be public or usgovernment."
+  }
+}
+
 variable "name" {
   description = "Environment name (2-8 lowercase alphanumerics)."
   type        = string
@@ -68,6 +79,13 @@ variable "openai_sku_name" {
     condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.openai_sku_name)
     error_message = "openai_sku_name must be Standard, DataZoneStandard or GlobalStandard."
   }
+
+  # Azure Government offers Standard and DataZoneStandard (and provisioned
+  # types), never GlobalStandard.
+  validation {
+    condition     = !(var.environment == "usgovernment" && var.openai_sku_name == "GlobalStandard")
+    error_message = "GlobalStandard is not offered in Azure Government."
+  }
 }
 
 variable "generation_sku_name" {
@@ -77,6 +95,11 @@ variable "generation_sku_name" {
   validation {
     condition     = contains(["Standard", "DataZoneStandard", "GlobalStandard"], var.generation_sku_name)
     error_message = "generation_sku_name must be Standard, DataZoneStandard or GlobalStandard."
+  }
+
+  validation {
+    condition     = !(var.environment == "usgovernment" && var.generation_sku_name == "GlobalStandard")
+    error_message = "GlobalStandard is not offered in Azure Government."
   }
 }
 
@@ -131,6 +154,23 @@ variable "postgres_admin_password_version" {
   default     = 1
 }
 
+variable "postgres_entra_auth" {
+  description = "Microsoft Entra authentication on the server (D-41), with the core identity as Entra administrator."
+  type        = bool
+  default     = false
+}
+
+variable "postgres_password_auth" {
+  description = "Password authentication. Stays on for the first Entra apply; turn it off after the apps cut over."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.postgres_password_auth || var.postgres_entra_auth
+    error_message = "turning password auth off needs postgres_entra_auth, or nothing can log in."
+  }
+}
+
 variable "postgres_admin_password" {
   description = "Postgres administrator password; write-only, never stored in state."
   type        = string
@@ -151,4 +191,86 @@ variable "tenant_id" {
 variable "bot_app_id" {
   description = "Client id of the bot's single-tenant app registration; empty when the bot is off."
   type        = string
+}
+
+variable "bot_gov_acceptance" {
+  description = "Settings auth.bot.govAcceptance: the operator acknowledges that the Teams bot is unverified in GCC High and will run the runbook acceptance check (AZURE-DEPLOYMENT.md section 13). Required for the bot in usgovernment."
+  type        = bool
+  default     = false
+}
+
+variable "ci_runner" {
+  description = "Settings ci.runner (D-43): github-hosted, or vnet for the in-VNet GitHub Actions runner job."
+  type        = string
+  default     = "github-hosted"
+
+  validation {
+    condition     = contains(["github-hosted", "vnet"], var.ci_runner)
+    error_message = "ci_runner must be github-hosted or vnet."
+  }
+}
+
+variable "ci_github_repo" {
+  description = "<owner>/<name> of the repository the in-VNet runner serves; empty when settings have no ci block."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ci_github_repo == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$", var.ci_github_repo))
+    error_message = "ci_github_repo must be <owner>/<name>."
+  }
+
+  validation {
+    condition     = var.ci_runner != "vnet" || var.ci_github_repo != ""
+    error_message = "ci_github_repo is required when ci_runner is vnet."
+  }
+}
+
+variable "ci_github_app_id" {
+  description = "GitHub App id the runner and its scaler authenticate as (never a PAT); required for vnet."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ci_runner != "vnet" || can(regex("^[1-9][0-9]{0,19}$", var.ci_github_app_id))
+    error_message = "ci_github_app_id must be a positive integer when ci_runner is vnet."
+  }
+}
+
+variable "ci_github_installation_id" {
+  description = "Installation id of that GitHub App on the repository; required for vnet."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ci_runner != "vnet" || can(regex("^[1-9][0-9]{0,19}$", var.ci_github_installation_id))
+    error_message = "ci_github_installation_id must be a positive integer when ci_runner is vnet."
+  }
+}
+
+variable "ci_runner_image_tag" {
+  description = "Tag of rag-ci-runner (infra/azure/runner/Dockerfile) in this environment's registry; required for vnet."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ci_runner != "vnet" || can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.ci_runner_image_tag))
+    error_message = "ci_runner_image_tag must be an image tag when ci_runner is vnet."
+  }
+}
+
+variable "terraform_state_account_id" {
+  description = "ARM id of the Terraform state account; with ci_runner vnet it gets a blob private endpoint in this VNet."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.terraform_state_account_id == "" || can(regex("^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.Storage/storageAccounts/[a-z0-9]{3,24}$", var.terraform_state_account_id))
+    error_message = "terraform_state_account_id must be a storage account resource id."
+  }
+
+  validation {
+    condition     = var.ci_runner != "vnet" || var.terraform_state_account_id != ""
+    error_message = "terraform_state_account_id is required when ci_runner is vnet (the runner reaches state through a private endpoint)."
+  }
 }

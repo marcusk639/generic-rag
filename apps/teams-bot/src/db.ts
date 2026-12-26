@@ -1,4 +1,4 @@
-import { createDb, pgSslOption, type Db } from "@rag/db";
+import { createDb, databaseAuthFromEnv, pgSslOption, type Db } from "@rag/db";
 
 const globalForBotDb = globalThis as unknown as {
   __ragBotDb?: { db: Db; close: () => Promise<void> };
@@ -32,6 +32,8 @@ export function getBotDb(
       // a handful of narrow lookups per Teams message, never bulk retrieval.
       max: 5,
       ssl: pgSslOption(sslMode),
+      // DATABASE_AUTH=entra: the edge identity's token (D-41).
+      auth: databaseAuthFromEnv(process.env),
     });
     globalForBotDb.__ragBotDb = { db, close };
   }

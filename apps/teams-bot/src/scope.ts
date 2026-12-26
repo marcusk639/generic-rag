@@ -73,6 +73,10 @@ export interface MintScopeResult {
  * edit to this branch that isn't mirrored elsewhere silently reintroduces
  * the asker's personal grants into a channel answer.
  *
+ * The same rule covers per-document ACLs (D-39): a channel token is signed
+ * `shared: true`, so the API serves it only `source`-mode documents, never a
+ * document the asker can read through their own SharePoint permissions.
+ *
  * Fails closed: if either resolver or `sign` throws, this throws too — there
  * is no fallback scope. A DB error must never be swallowed into an
  * unrestricted (or arbitrarily restricted) token.
@@ -81,12 +85,19 @@ export async function mintScope(
   input: MintScopeTokenInput,
   deps: MintScopeTokenDeps,
 ): Promise<MintScopeResult> {
-  const allowedSourceIds =
-    input.conversationKind === "dm"
-      ? await deps.resolveForUser(deps.db, input.askerOid)
-      : await deps.resolveShared(deps.db, input.memberOids);
+  // Anything but a DM (a channel, a group chat, an unknown kind) is shared.
+  const personal = input.conversationKind === "dm";
+  const allowedSourceIds = personal
+    ? await deps.resolveForUser(deps.db, input.askerOid)
+    : await deps.resolveShared(deps.db, input.memberOids);
 
-  const token = await deps.sign({ sub: input.askerOid, allowedSourceIds });
+  // A shared token never gets per-document ACL principals at the API: the
+  // asker's own document grants would leak to every other member (D-39).
+  const token = await deps.sign({
+    sub: input.askerOid,
+    allowedSourceIds,
+    ...(personal ? {} : { shared: true as const }),
+  });
 
   return { token, allowedSourceIds };
 }

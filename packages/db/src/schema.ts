@@ -48,6 +48,9 @@ export const ingestionStatusEnum = pgEnum("ingestion_status", [
   "failed",
 ]);
 
+/** Per-document ACL mode (D-39, migration 0029). */
+export const aclModeEnum = pgEnum("acl_mode", ["source", "document"]);
+
 /** DEPRECATED (migration 0026): superseded by `sources.label_id`. Kept, unread,
  *  so a not-yet-redeployed api keeps working during the worker-first deploy. */
 export const dataClassEnum = pgEnum("data_class", [
@@ -150,15 +153,9 @@ export const documents = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
-    /**
-     * Librarian-facing content-type taxonomy (Phase 2 governance work).
-     * Null = unclassified — no default guess is forced on backfill. Distinct
-     * from the sensitivity labels, which gate what is indexed.
-     *
-     * NOT wired into `upsertDocument`'s INSERT/ON CONFLICT DO UPDATE SET
-     * column list (queries.ts) — that omission is intentional so a re-sync of
-     * an unchanged source file never clobbers a human-set value here.
-     */
+    /** Librarian-facing content type; null = unclassified. Deliberately NOT in
+     *  `upsertDocument`'s column lists (document-upsert.ts), so a re-sync
+     *  never clobbers a human-set value. Distinct from sensitivity labels. */
     contentType: contentTypeEnum("content_type"),
     /** Maintainer's IdP/user id (opaque string — not a DB FK), matching the
      *  `accessGroupMembers.userId` precedent. Same re-sync-safety rule as
@@ -178,6 +175,18 @@ export const documents = pgTable(
     /** Set by the policy-tightening sweep; cleared only by a successful re-ingest. */
     quarantinedAt: timestamp("quarantined_at", { withTimezone: true }),
     quarantineReason: text("quarantine_reason"),
+    /** D-39: 'document' serves the row only to callers matching its
+     *  `document_acl_entries`. Written only by document-acl.ts and the upsert. */
+    aclMode: aclModeEnum("acl_mode").notNull().default("source"),
+    /** Last successful ACL read; null while unread or unreadable. */
+    aclSyncedAt: timestamp("acl_synced_at", { withTimezone: true }),
+    /** Bumped by every write of the access list (0031): a refresh that read
+     *  Graph earlier drops its reading when this moved. */
+    aclRevision: bigint("acl_revision", { mode: "number" })
+      .notNull()
+      .default(0),
+    /** When the access list was last written (0032); see `aclReadMarker`. */
+    aclWrittenAt: timestamp("acl_written_at", { withTimezone: true }),
   },
   (table) => ({
     labelIdx: index("documents_label_idx").on(table.labelId),
@@ -187,14 +196,16 @@ export const documents = pgTable(
     ),
     sourceIdx: index("documents_source_idx").on(table.sourceId),
     contentHashIdx: index("documents_content_hash_idx").on(table.contentHash),
+    // 0030: serves listAclRefreshBatch.
+    aclRefreshIdx: index("documents_acl_refresh_idx")
+      .on(table.sourceId, table.id)
+      .where(sql`acl_mode = 'document'`),
   }),
 );
 
 // ----------------------------------------------------------------------------
-// chunks — one row per embedded slice of a document. The `embedding` column
-// is a pgvector type; dimension is 768 to match Gemini gemini-embedding-001 (outputDimensionality
-// 768; text-embedding-004 is retired).
-//
+// chunks — one row per embedded slice of a document. `embedding` is a
+// pgvector(768) column (see packages/db/AGENTS.md, the 768-dimension chain).
 // IMPORTANT: if you change embedding model dimensions, this column needs to
 // be re-typed and the HNSW index rebuilt. See migration file 0000_init.sql
 // for the manual statements (Drizzle can't yet diff vector dimensions cleanly).
@@ -588,147 +599,6 @@ export const ingestLog = pgTable(
   }),
 );
 
-// ---------------------------------------------------------------------------
-// Identity → scope mapping
-// ---------------------------------------------------------------------------
-// Answers: "which sources may this user access?"
-//
-// access_groups        — named groups (the catalogue)
-// access_group_members — user  ↔ group  (who belongs to which group)
-// access_group_sources — group ↔ source (which sources a group may read)
-//
-// resolveSourceIdsForUser (access-scope.ts) joins members to group grants and
-// unions direct staff_source_assignments. Soft-delete only (revoked_at) — grant
-// history must stay reconstructible for audit; rows are NEVER hard-deleted.
-// Renamed from staff_/source_client_assignments by migration 0025; group ids
-// stay text so the legacy client ids remained valid group ids.
-// ---------------------------------------------------------------------------
-
-export const accessGroups = pgTable(
-  "access_groups",
-  {
-    /** Text, not uuid: backfilled legacy ids are free-form; new ones are uuids. */
-    id: text("id")
-      .primaryKey()
-      .default(sql`(uuid_generate_v4())::text`),
-    name: text("name").notNull(),
-    description: text("description"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    /** Actor who created the group — audit trail. */
-    createdBy: text("created_by").notNull(),
-  },
-  (table) => ({
-    nameUnique: uniqueIndex("access_groups_name_unique").on(table.name),
-  }),
-);
-
-export const accessGroupMembers = pgTable(
-  "access_group_members",
-  {
-    id: uuid("id")
-      .primaryKey()
-      .default(sql`uuid_generate_v4()`),
-    /** IdP userId (opaque string — not a DB FK). */
-    userId: text("user_id").notNull(),
-    groupId: text("group_id")
-      .notNull()
-      .references(() => accessGroups.id),
-    grantedAt: timestamp("granted_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    /** Actor who granted the membership — audit trail. */
-    grantedBy: text("granted_by").notNull(),
-    /** Null = active. Set to now() to revoke. Never DELETE. */
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    /** Actor who revoked it; cleared when the membership is re-granted. */
-    revokedBy: text("revoked_by"),
-  },
-  (table) => ({
-    userIdx: index("agm_user_idx").on(table.userId),
-    groupIdx: index("agm_group_idx").on(table.groupId),
-    userGroupUnique: uniqueIndex("agm_user_group_unique").on(
-      table.userId,
-      table.groupId,
-    ),
-  }),
-);
-
-export const accessGroupSources = pgTable(
-  "access_group_sources",
-  {
-    id: uuid("id")
-      .primaryKey()
-      .default(sql`uuid_generate_v4()`),
-    sourceId: uuid("source_id")
-      .notNull()
-      .references(() => sources.id, { onDelete: "cascade" }),
-    groupId: text("group_id")
-      .notNull()
-      .references(() => accessGroups.id),
-    grantedAt: timestamp("granted_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    /** Actor who granted it. Pre-0025 rows read `unattributed:pre-0025`. */
-    grantedBy: text("granted_by").notNull(),
-    /** Null = active. Set to now() to revoke. Never DELETE. */
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    revokedBy: text("revoked_by"),
-  },
-  (table) => ({
-    sourceIdx: index("ags_source_idx").on(table.sourceId),
-    groupIdx: index("ags_group_idx").on(table.groupId),
-    // One ACTIVE grant per (group, source); a revoke-then-regrant appends a
-    // new row, so the full history is kept.
-    activeUnique: uniqueIndex("ags_group_source_active_unique")
-      .on(table.groupId, table.sourceId)
-      .where(sql`revoked_at IS NULL`),
-  }),
-);
-
-/**
- * Direct per-source access grants — a user ↔ source pairing that bypasses
- * access groups entirely, for one-off access that does not warrant a group.
- * NOT a nullable-groupId sentinel on accessGroupMembers: that would need a
- * special-cased NULL-match join branch that would grant every "direct" user
- * access to every "direct" source, not a specific per-user-per-source pairing.
- * Soft-delete only (revoked_at), same reconstructibility rule as
- * accessGroupMembers.
- */
-export const staffSourceAssignments = pgTable(
-  "staff_source_assignments",
-  {
-    id: uuid("id")
-      .primaryKey()
-      .default(sql`uuid_generate_v4()`),
-    /** PropelAuth/IdP userId (opaque string — not a DB FK). */
-    userId: text("user_id").notNull(),
-    sourceId: uuid("source_id")
-      .notNull()
-      .references(() => sources.id, { onDelete: "cascade" }),
-    grantedAt: timestamp("granted_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    /** userId of the admin who granted access — audit trail. */
-    grantedBy: text("granted_by").notNull(),
-    /** Null = active. Set to now() to revoke. Never DELETE. */
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-  },
-  (table) => ({
-    ssaUserSourceUnique: uniqueIndex("ssa_user_source_unique").on(
-      table.userId,
-      table.sourceId,
-    ),
-    // source_id carries an ON DELETE CASCADE FK, so a standalone index here
-    // avoids a sequential scan on every source deletion (mirrors
-    // ags_source_idx on accessGroupSources). No separate user_id-only index — the
-    // composite unique index above already leads with user_id, so lookups
-    // by user_id alone use it via leftmost-prefix matching.
-    sourceIdx: index("ssa_source_idx").on(table.sourceId),
-  }),
-);
-
 // ----------------------------------------------------------------------------
 // docs_gap_digest_runs — one row per weekly documentation-gap digest tick
 // (apps/worker/src/handlers/docs-gap-digest.ts), persisting the exact
@@ -787,14 +657,6 @@ export const auditLogShipperState = pgTable("audit_log_shipper_state", {
   lastShippedAt: timestamp("last_shipped_at", { withTimezone: true }),
 });
 export type AuditLogShipperState = typeof auditLogShipperState.$inferSelect;
-
-export type AccessGroup = typeof accessGroups.$inferSelect;
-export type AccessGroupMember = typeof accessGroupMembers.$inferSelect;
-export type AccessGroupSourceGrant = typeof accessGroupSources.$inferSelect;
-
-export type StaffSourceAssignment = typeof staffSourceAssignments.$inferSelect;
-export type NewStaffSourceAssignment =
-  typeof staffSourceAssignments.$inferInsert;
 
 export type NewIngestLog = typeof ingestLog.$inferInsert;
 export type NewPendingUpload = typeof pendingUploads.$inferInsert;

@@ -12,7 +12,10 @@ import { buildServer } from "./server.js";
  * change (or fail to render) them. The handlers never run here, so deps can
  * be an empty stub.
  */
-const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
+const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
 
 type JsonSchema = {
   type?: string;

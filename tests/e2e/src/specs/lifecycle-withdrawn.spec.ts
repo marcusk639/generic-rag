@@ -172,6 +172,7 @@ describe("E2E: withdrawn documents are not retrievable (P0 gate #1)", () => {
       embeddingProvider: embedder.name,
       embeddingModel: embedder.model,
       enforcedSourceIds: null,
+      aclPrincipals: null,
       neverAllowLabels: [],
     });
 

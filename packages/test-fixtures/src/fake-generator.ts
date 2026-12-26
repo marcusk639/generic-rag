@@ -21,6 +21,8 @@ export class FakeGenerator implements Generator {
     question: string;
     contextSize: number;
     contextTexts: string[];
+    /** Document id of each context chunk, in order (ACL specs assert on it). */
+    contextDocumentIds: string[];
     systemPrompt: ComposedSystemPrompt;
   }> = [];
 
@@ -41,6 +43,7 @@ export class FakeGenerator implements Generator {
       question,
       contextSize: context.length,
       contextTexts: context.map((c) => c.text),
+      contextDocumentIds: context.map((c) => c.document.id),
       systemPrompt,
     });
 

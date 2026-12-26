@@ -3,7 +3,11 @@ import { SCANNER_APP } from "./app-specs/shared.js";
 import type { InfraOutputs } from "./infra-outputs.js";
 import type { DeploySettings } from "./settings.js";
 
-/** The exporter polls this OneSettings host and has no off switch. */
+/**
+ * The exporter polls this OneSettings host and has no off switch. Its Azure
+ * Government counterpart is UNVERIFIED, so it is left out there; an operator
+ * who confirms it adds it through `extraEgressHosts`.
+ */
 const APP_INSIGHTS_SETTINGS_HOST = "settings.sdk.monitor.azure.com";
 
 function hostOf(url: string): string {
@@ -22,8 +26,10 @@ export function egressHosts(
   if (settings.features.appInsights) {
     hosts.push(
       hostOf(appInsightsIngestionEndpoint(outputs.appInsightsConnectionString)),
-      APP_INSIGHTS_SETTINGS_HOST,
     );
+    if (settings.cloud.azure === "public") {
+      hosts.push(APP_INSIGHTS_SETTINGS_HOST);
+    }
   }
   if (settings.features.contentScanner) {
     // The worker's OllamaScanner asserts this host at boot.

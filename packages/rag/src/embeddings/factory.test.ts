@@ -310,6 +310,17 @@ describe("createEmbeddingProvider azure-openai auth mode", () => {
     ]);
   });
 
+  it("requests the US Government Cognitive Services scope when AZURE_CLOUD=usgovernment", async () => {
+    fetchReturning("text-embedding-3-large");
+    await createEmbeddingProvider(miCfg(), {
+      egressPolicy,
+      azureCloud: "usgovernment",
+    }).embed("a");
+    expect(identity.scopes).toEqual([
+      "https://cognitiveservices.azure.us/.default",
+    ]);
+  });
+
   it("passes AZURE_CLIENT_ID to the credential, and omits it when unset", async () => {
     fetchReturning("text-embedding-3-large");
     await createEmbeddingProvider(miCfg({ managedIdentityClientId: "abc" }), {

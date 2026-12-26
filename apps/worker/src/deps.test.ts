@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
 import { EgressPolicy, loadConfig } from "@rag/core";
 import type { CoreDeps } from "@rag/runtime";
@@ -6,7 +6,15 @@ import type { CoreDeps } from "@rag/runtime";
 const mocks = vi.hoisted(() => ({
   loadPack: vi.fn(() => ({ name: "test-pack" })),
   createContentScanner: vi.fn((_cfg: unknown, _opts: unknown) => undefined),
+  createConnector: vi.fn(
+    (_source: unknown, _env: unknown, _logger: unknown) => ({}),
+  ),
 }));
+
+vi.mock("@rag/connectors", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@rag/connectors")>();
+  return { ...actual, createConnector: mocks.createConnector };
+});
 
 vi.mock("@rag/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rag/core")>();
@@ -20,12 +28,18 @@ vi.mock("@rag/rag", async (importOriginal) => {
 
 const { buildWorkerDeps } = await import("./deps.js");
 
-function core(): CoreDeps {
+beforeEach(() => {
+  mocks.createContentScanner.mockClear();
+  mocks.createConnector.mockClear();
+});
+
+function core(env: Record<string, string> = {}): CoreDeps {
   const config = loadConfig({
     DATABASE_URL: "postgres://u:p@localhost:5432/db",
     EMBEDDING_PROVIDER: "gemini",
     API_TOKENS: "tok1",
     GEMINI_API_KEY: "k",
+    ...env,
   } as NodeJS.ProcessEnv);
   return {
     config,
@@ -40,6 +54,60 @@ function core(): CoreDeps {
     close: async () => {},
   } as unknown as CoreDeps;
 }
+
+describe("buildWorkerDeps — connector cloud profile", () => {
+  it("hands Microsoft connectors the Graph endpoints of M365_CLOUD", () => {
+    const deps = buildWorkerDeps(
+      core({
+        M365_CLOUD: "gcchigh",
+        MS_TENANT_ID: "t",
+        MS_CLIENT_ID: "c",
+        MS_CLIENT_SECRET: "s",
+      }),
+    );
+    deps.makeConnector({
+      id: "s1",
+      kind: "sharepoint",
+      config: {},
+      labelSource: "none",
+    } as never);
+    const env = mocks.createConnector.mock.calls[0]?.[1] as {
+      microsoft: { endpoints: { graphBaseUrl: string } };
+    };
+    expect(env.microsoft.endpoints.graphBaseUrl).toBe(
+      "https://graph.microsoft.us/v1.0",
+    );
+  });
+
+  it("hands managed-identity Graph credentials the Government federation audience", () => {
+    const deps = buildWorkerDeps(
+      core({
+        AZURE_CLOUD: "usgovernment",
+        M365_CLOUD: "gcchigh",
+        MS_TENANT_ID: "t",
+        MS_CLIENT_ID: "c",
+        MS_AUTH: "managed-identity",
+        AZURE_CLIENT_ID: "core-mi",
+      }),
+    );
+    deps.makeConnector({
+      id: "s1",
+      kind: "sharepoint",
+      config: {},
+      labelSource: "none",
+    } as never);
+    const env = mocks.createConnector.mock.calls[0]?.[1] as {
+      microsoft: { auth: unknown; tokenExchangeAudience: string };
+    };
+    expect(env.microsoft.auth).toEqual({
+      kind: "managed-identity",
+      managedIdentityClientId: "core-mi",
+    });
+    expect(env.microsoft.tokenExchangeAudience).toBe(
+      "api://AzureADTokenExchangeUSGov",
+    );
+  });
+});
 
 describe("buildWorkerDeps", () => {
   it("hands the content scanner the graph's own egress policy", () => {

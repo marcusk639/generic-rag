@@ -64,7 +64,7 @@ resource "azapi_resource" "originals" {
   depends_on = [azapi_update_resource.blob_service]
 }
 
-# Chain: account, blob service, container, then the private endpoint, so the
+# Chain: account, blob service, containers (and the bot state lifecycle policy), then the private endpoint, so the
 # endpoint never races other operations on the account.
 module "blob_endpoint" {
   source = "../modules/private-endpoint"
@@ -77,7 +77,7 @@ module "blob_endpoint" {
   subresource_name     = "blob"
   private_dns_zone_ids = [azurerm_private_dns_zone.this["blob"].id]
 
-  depends_on = [azapi_resource.originals]
+  depends_on = [azapi_resource.originals, azapi_resource.teams_bot_state, azapi_resource.blob_lifecycle]
 }
 
 resource "azurerm_role_assignment" "blob_contributor" {

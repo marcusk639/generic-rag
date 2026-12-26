@@ -144,7 +144,7 @@ async function askTool(deps: CoreDeps): Promise<CallToolResult> {
       },
     } as unknown as McpServer,
     deps,
-    { enforcedSourceIds: null },
+    { enforcedSourceIds: null, aclPrincipals: null },
     null,
     { principal: { kind: "admin" }, channel: "mcp" },
   );

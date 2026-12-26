@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import pino from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SharePointConnector, type GraphReader } from "@rag/connectors";
-import type { LabelSource } from "@rag/core";
+import { graphEndpoints, type LabelSource } from "@rag/core";
 import { appendPolicyVersion, createLabel, type Db } from "@rag/db";
 import { createCustomSource, openTestDb, truncateAll } from "../helpers/db.js";
 import { runOneIngestion } from "../helpers/ingestion.js";
@@ -125,7 +125,13 @@ describe("E2E: SharePoint file sensitivity labels (stubbed Graph)", () => {
     const graph = new StubGraph();
     const connector = new SharePointConnector(
       { siteId: "site", driveId: "d1" },
-      { tenantId: TENANT, clientId: "c", clientSecret: "s" },
+      {
+        tenantId: TENANT,
+        clientId: "c",
+        auth: { kind: "secret", clientSecret: "s" },
+        endpoints: graphEndpoints("commercial"),
+        tokenExchangeAudience: "api://AzureADTokenExchange",
+      },
       pino({ level: "silent" }),
       graph,
       {
@@ -223,7 +229,13 @@ describe("E2E: SharePoint file sensitivity labels (stubbed Graph)", () => {
     );
     const connector = new SharePointConnector(
       { siteId: "site", driveId: "d1" },
-      { tenantId: TENANT, clientId: "c", clientSecret: "s" },
+      {
+        tenantId: TENANT,
+        clientId: "c",
+        auth: { kind: "secret", clientSecret: "s" },
+        endpoints: graphEndpoints("commercial"),
+        tokenExchangeAudience: "api://AzureADTokenExchange",
+      },
       pino({ level: "silent" }),
       new StubGraph(),
       { readFileLabels: false },

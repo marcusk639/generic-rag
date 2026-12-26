@@ -140,6 +140,21 @@ async function inspect(
 }
 
 function recipe(o: InfraOutputs, write: Write): void {
+  // A server created with password auth off has no administrator login.
+  if (!o.postgresAdminUser) {
+    write(
+      [
+        "",
+        "Connect with psql (public access is open only for your IP). The server takes Microsoft Entra sign-in only;",
+        "sign in with az as a Postgres Entra administrator, then use an access token as the password:",
+        "  export PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)",
+        `  psql "host=${o.postgresFqdn} port=5432 dbname=${o.postgresDatabase} user=<your Entra admin name> sslmode=verify-full"`,
+        "verify-full needs the CA bundle: set PGSSLROOTCERT=system (libpq 16+) or point it at the Azure CA file.",
+        "",
+      ].join("\n"),
+    );
+    return;
+  }
   write(
     [
       "",

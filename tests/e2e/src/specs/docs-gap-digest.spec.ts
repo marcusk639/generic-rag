@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getWeakResultAuditEvents, logAskEvent } from "@rag/db";
 import type { Db } from "@rag/db";
-import { createQueue, JOB_NAMES } from "@rag/ingestion";
+import { createQueue, enqueueAclRefresh, JOB_NAMES } from "@rag/ingestion";
 import type { PgBoss } from "pg-boss";
 import { env } from "../env.js";
 import { openTestDb } from "../helpers/db.js";
@@ -262,6 +263,8 @@ describe("E2E: pg-boss recurring schedule spike (Phase 4, first use of boss.sche
       docsGapDigestTz: TZ,
       shipAuditLogCron: "0 * * * *",
       shipAuditLogTz: "UTC",
+      aclRefreshCron: "*/30 * * * *",
+      aclRefreshTz: "UTC",
     });
   });
 
@@ -293,6 +296,25 @@ describe("E2E: pg-boss recurring schedule spike (Phase 4, first use of boss.sche
     expect(mine?.cron).toBe(CRON);
   });
 
+  it("registers the ACL refresh tick and keeps one queued refresh per source (stately)", async () => {
+    const schedules = await boss.getSchedules();
+    const tick = schedules.find(
+      (s) => s.name === JOB_NAMES.refreshAclsSchedule,
+    );
+    expect(tick?.cron).toBe("*/30 * * * *");
+
+    const sourceId = randomUUID();
+    const first = await enqueueAclRefresh(boss, { sourceId });
+    const duplicate = await enqueueAclRefresh(boss, { sourceId });
+    const otherSource = await enqueueAclRefresh(boss, {
+      sourceId: randomUUID(),
+    });
+    expect(first).toEqual(expect.any(String));
+    expect(duplicate).toBeNull();
+    expect(otherSource).toEqual(expect.any(String));
+    await boss.deleteJob(JOB_NAMES.refreshAcls, [first!, otherSource!]);
+  });
+
   it("re-calling createQueue upserts (does not duplicate) the schedule row", async () => {
     const secondBoss = await createQueue({
       databaseUrl: env.databaseUrl,
@@ -301,6 +323,8 @@ describe("E2E: pg-boss recurring schedule spike (Phase 4, first use of boss.sche
       docsGapDigestTz: "UTC", // changed tz — proves the upsert updates in place
       shipAuditLogCron: "0 * * * *",
       shipAuditLogTz: "UTC",
+      aclRefreshCron: "*/30 * * * *",
+      aclRefreshTz: "UTC",
     });
     try {
       const res = await db.execute<{ name: string; timezone: string | null }>(

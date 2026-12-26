@@ -1,5 +1,59 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "./client.js";
+import type { IterativeScanMode } from "./hnsw.js";
+
+/** The first pgvector release with `hnsw.iterative_scan`. */
+const ITERATIVE_SCAN_MIN_VERSION = [0, 8, 0] as const;
+
+/** Reads the installed `vector` extension version from a live pool. */
+export function createPgvectorVersionReader(
+  db: Db,
+): () => Promise<string | null> {
+  return async () => {
+    const result = await db.execute<{ extversion: string }>(
+      sql`SELECT extversion FROM pg_extension WHERE extname = 'vector'`,
+    );
+    return result.rows[0]?.extversion ?? null;
+  };
+}
+
+/**
+ * Fail fast at startup when HNSW_ITERATIVE_SCAN is on but pgvector predates
+ * 0.8.0: `SET LOCAL hnsw.iterative_scan` would otherwise error on the first
+ * query rather than at boot. The version is not read when the mode is `off`.
+ */
+export async function assertPgvectorSupportsIterativeScan(
+  readVersion: () => Promise<string | null>,
+  mode: IterativeScanMode,
+): Promise<void> {
+  if (mode === "off") return;
+  const version = await readVersion();
+  const parts = version?.match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!parts) {
+    throw new Error(
+      `pgvector version ${version === null ? "(not installed)" : JSON.stringify(version)} ` +
+        `cannot be checked for hnsw.iterative_scan support (needs >= 0.8.0). ` +
+        `Set HNSW_ITERATIVE_SCAN=off to start without it.`,
+    );
+  }
+  // Versions compare as one number: each component stays far below 1000.
+  const asNumber = (major: number, minor: number, patch: number) =>
+    (major * 1000 + minor) * 1000 + patch;
+  const [minMajor, minMinor, minPatch] = ITERATIVE_SCAN_MIN_VERSION;
+  const have = asNumber(
+    Number(parts[1]),
+    Number(parts[2]),
+    Number(parts[3] ?? 0),
+  );
+  if (have < asNumber(minMajor, minMinor, minPatch)) {
+    throw new Error(
+      `pgvector ${version} has no hnsw.iterative_scan (needs >= 0.8.0, ` +
+        `HNSW_ITERATIVE_SCAN=${mode}). Upgrade the vector extension, or set ` +
+        `HNSW_ITERATIVE_SCAN=off to accept that selective filters can return ` +
+        `fewer than topK dense results.`,
+    );
+  }
+}
 
 /**
  * Single source of truth for the database objects WITHOUT WHICH RETRIEVAL

@@ -1,7 +1,13 @@
 import { sql } from "drizzle-orm";
 import type { RetrievalResult, SourceKind } from "@rag/core";
+import { aclPredicate } from "./acl-enforcement.js";
 import type { Db } from "./client.js";
-import { resolveCandidatePool, resolveEfSearch } from "./hnsw.js";
+import {
+  type IterativeScanMode,
+  iterativeScanStatements,
+  resolveCandidatePool,
+  resolveEfSearch,
+} from "./hnsw.js";
 import {
   exposeSourceUrlExpression,
   resolveNeverAllowLabelIds,
@@ -66,6 +72,14 @@ export interface HybridSearchOptions {
    */
   enforcedSourceIds: string[] | null;
   /**
+   * MANDATORY per-document ACL boundary (D-39), the caller's principal
+   * strings. `null` => admin (no document-level filter); `[]` => only
+   * `source`-mode documents; `[...]` => also the `document`-mode documents
+   * with an entry for one of them. Required so a caller cannot forget it.
+   * Not short-circuited on `[]`: source-mode documents stay visible.
+   */
+  aclPrincipals: readonly string[] | null;
+  /**
    * MANDATORY sensitivity-label boundary: `LABELS_NEVER_ALLOW`. Every query
    * serves only documents whose labels the CURRENT policy allows (read in the
    * same statement, so a tightening applies to the very next query), that are
@@ -82,6 +96,13 @@ export interface HybridSearchOptions {
    * recall, slower. Postgres default is 40; RAG workloads typically want 100+.
    */
   efSearch?: number;
+  /**
+   * pgvector `hnsw.iterative_scan` for the dense arm. Omitted means `off`
+   * (the caller passes the configured `HNSW_ITERATIVE_SCAN`).
+   */
+  iterativeScan?: IterativeScanMode;
+  /** pgvector `hnsw.max_scan_tuples`; only applied with an iterative scan. */
+  maxScanTuples?: number;
 }
 
 /**
@@ -172,10 +193,13 @@ export async function hybridSearch(
   // in the final SELECT.
   //
   // Cost: a filtered ORDER BY on the dense arm can no longer be served purely
-  // by the HNSW index, so the planner may seq-scan. At this corpus size that is
-  // the faster plan anyway. pgvector 0.8 added `hnsw.iterative_scan` for
-  // exactly this tradeoff; adopting it is a follow-up gated on confirming the
-  // pgvector version in production, which is NOT the one used locally.
+  // by the HNSW index, so the planner may seq-scan. When it does use the index,
+  // a selective filter can leave fewer than LIMIT rows after ef_search tuples;
+  // `opts.iterativeScan` (HNSW_ITERATIVE_SCAN, default strict_order) sets
+  // pgvector 0.8's `hnsw.iterative_scan` so the scan keeps walking until the
+  // limit is met. strict_order, not relaxed_order: this CTE ranks rows in the
+  // same query, and RRF needs those ranks in true distance order. Startup
+  // refuses pgvector < 0.8.0 unless the mode is off (required-indexes.ts).
   // The label boundary is the third mandatory filter, run in the same place
   // for the same reason: an unservable chunk must not take a pool slot. Its
   // subqueries are uncorrelated, so each is evaluated once per statement.
@@ -186,6 +210,9 @@ export async function hybridSearch(
     opts.neverAllowLabels,
   );
   const labelFilter = sql`AND ${servableDocumentPredicate(excludedLabelIds)}`;
+  // The per-document ACL is the fourth mandatory filter, in the same place for
+  // the same reason: a chunk the caller cannot read must not take a pool slot.
+  const aclFilter = aclPredicate(opts.aclPrincipals);
   const mandatoryPreFilter = sql`
           AND EXISTS (
             SELECT 1 FROM documents doc
@@ -193,6 +220,7 @@ export async function hybridSearch(
               AND doc.lifecycle_status = 'active'
               ${enforcedSourceFilter}
               ${labelFilter}
+              ${aclFilter}
           )`;
 
   const metadataConditions = Object.entries(opts.metadataFilter ?? {}).map(
@@ -253,6 +281,13 @@ export async function hybridSearch(
       await tx.execute(
         sql`SET LOCAL hnsw.ef_search = ${sql.raw(String(efSearch))}`,
       );
+      // Validated enum + integer (hnsw.ts), so sql.raw is safe.
+      for (const statement of iterativeScanStatements(
+        opts.iterativeScan ?? "off",
+        opts.maxScanTuples,
+      )) {
+        await tx.execute(sql.raw(statement));
+      }
       return tx.execute<{
         chunk_id: string;
         document_id: string;
@@ -376,8 +411,9 @@ export async function hybridSearch(
         FROM dense_hits d
         FULL OUTER JOIN sparse_hits s ON d.chunk_id = s.chunk_id
       )
-      -- Final join, plus the OPTIONAL caller filters. The two mandatory
-      -- filters already ran inside the CTEs; they are repeated below rather
+      -- Final join, plus the OPTIONAL caller filters. The mandatory filters
+      -- (source scope, lifecycle, label, per-document ACL) already ran inside
+      -- the CTEs; they are repeated below rather
       -- than moved, so this SELECT stays correct on its own and a future
       -- change to a CTE cannot quietly widen what is served.
       SELECT
@@ -429,6 +465,7 @@ export async function hybridSearch(
       AND doc.lifecycle_status = 'active'
       ${enforcedSourceFilter}
       ${labelFilter}
+      ${aclFilter}
       ${sourceFilter}
       ${sql.join(metadataConditions, sql` `)}
       ORDER BY f.rrf_score DESC

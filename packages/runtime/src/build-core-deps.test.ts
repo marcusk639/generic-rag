@@ -245,6 +245,46 @@ describe("buildCoreDeps", () => {
     expect(on.signedUrlTtlSeconds).toBe(300);
   });
 
+  it("opens the pool and the queue with Entra auth when DATABASE_AUTH=entra", async () => {
+    await buildCoreDeps(
+      config({
+        DATABASE_AUTH: "entra",
+        AZURE_CLIENT_ID: "core-mi",
+        AZURE_CLOUD: "usgovernment",
+      }),
+      logger,
+    );
+    const entra = {
+      kind: "entra",
+      scope: "https://ossrdbms-aad.database.usgovcloudapi.net/.default",
+      managedIdentityClientId: "core-mi",
+    };
+    expect(db.createDb.mock.calls[0]?.[1]).toMatchObject({ auth: entra });
+    expect(ingestion.createQueue.mock.calls[0]?.[0]).toMatchObject({
+      auth: entra,
+    });
+  });
+
+  it("hands the embedder, object store and generator factories the deployment's Azure cloud", async () => {
+    await buildCoreDeps(
+      config({
+        AZURE_CLOUD: "usgovernment",
+        GENERATION_PROVIDER: "gemini",
+        GENERATION_MODEL: "gemini-2.5-flash",
+      }),
+      logger,
+    );
+    expect(rag.createEmbeddingProvider.mock.calls[0]![1].azureCloud).toBe(
+      "usgovernment",
+    );
+    expect(rag.createObjectStore.mock.calls[0]![1].azureCloud).toBe(
+      "usgovernment",
+    );
+    expect(rag.createGenerator.mock.calls[0]![0].azureCloud).toBe(
+      "usgovernment",
+    );
+  });
+
   it("passes the deployment's sensitivePatternSets to the embedding factory", async () => {
     await buildCoreDeps(
       config({ SENSITIVE_PATTERN_SETS: "us-identifiers,us-tax" }),

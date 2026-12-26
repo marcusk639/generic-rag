@@ -576,6 +576,7 @@ export function createGenerator(
     readApproval,
     now,
     warn,
+    azureCloud,
     ...generatorOpts
   } = opts;
   switch (provider) {
@@ -585,6 +586,7 @@ export function createGenerator(
         readApproval,
         now,
         warn,
+        azureCloud,
       });
     case "gemini":
       // Fail loud. NOT because the Google SDK lacks the knob — it exposes

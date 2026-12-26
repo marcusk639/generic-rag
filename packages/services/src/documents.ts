@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
 import {
+  enforcedAclPrincipals,
   isSourceAllowed,
   NotFoundError,
   ObjectNotFoundError,
@@ -11,7 +12,12 @@ import {
   type DocumentMetadata,
   type ObjectStore,
 } from "@rag/core";
-import { getDocument, getDocumentLabel, isDocumentServable } from "@rag/db";
+import {
+  getDocument,
+  getDocumentLabel,
+  isDocumentReadableBy,
+  isDocumentServable,
+} from "@rag/db";
 import { assertAuditCallerArgument, type AuditCaller } from "./audit.js";
 import type { ServiceDeps } from "./deps.js";
 import {
@@ -40,12 +46,15 @@ export async function getDocumentById(
 ) {
   const row = await readableDocument(deps, id, scope);
   const label = await getDocumentLabel(deps.db, id);
-  // The label's internal columns stay internal; only its NAME is returned.
+  // The label's and the ACL's internal columns stay internal; only the
+  // label's NAME is returned.
   const {
     labelId: _labelId,
     gateLabelIds: _gateLabelIds,
     quarantinedAt: _quarantinedAt,
     quarantineReason: _quarantineReason,
+    aclMode: _aclMode,
+    aclSyncedAt: _aclSyncedAt,
     ...rest
   } = row;
   return {
@@ -56,11 +65,12 @@ export async function getDocumentById(
 }
 
 /**
- * The row, if `scope` may read it AND the current label policy serves it.
- * Out of scope, unservable (label refused, retired, never-allow, or
+ * The row, if `scope` may read it (its source AND, for a `document`-mode row,
+ * its per-document ACL) AND the current label policy serves it. Out of
+ * scope, not granted, unservable (label refused, retired, never-allow, or
  * quarantined) and missing are the same `NotFoundError`, so a caller cannot
- * tell a withheld document from a missing one. Scope is checked first, so an
- * out-of-scope id costs no label query.
+ * tell a withheld document from a missing one. Source scope is checked first,
+ * so an out-of-scope id costs no further query.
  */
 async function readableDocument(
   deps: ServiceDeps,
@@ -71,6 +81,7 @@ async function readableDocument(
   if (
     !row ||
     !isSourceAllowed(scope, row.sourceId) ||
+    !(await isDocumentReadableBy(deps.db, id, enforcedAclPrincipals(scope))) ||
     !(await isDocumentServable(deps.db, id, deps.neverAllowLabels))
   ) {
     throw new NotFoundError(`Document ${id} not found`);
@@ -150,10 +161,18 @@ export async function getDocumentDownload(
 }
 
 /**
+ * Longest signed-URL lifetime for a document under per-document ACL
+ * (`acl_mode = 'document'`). A SAS cannot be revoked per user, so the link
+ * outlives a revoked grant by up to its lifetime; this bounds that window.
+ */
+export const DOCUMENT_ACL_LINK_MAX_SECONDS = 300;
+
+/**
  * Issue a signed, read-only link to a document's original, under the SAME
  * access decision as `getDocumentDownload` (`resolveStoredOriginal`), so the
  * two can never disagree about who may have a file. The link lives for the
- * configured `signedUrlTtlSeconds`; `expiresInSeconds` may only shorten it.
+ * configured `signedUrlTtlSeconds` (at most DOCUMENT_ACL_LINK_MAX_SECONDS under
+ * a per-document ACL); `expiresInSeconds` may only shorten it.
  * Links disabled, or a store that cannot sign, is `SignedUrlUnavailableError`.
  *
  * Every attempt writes one `download_link` row; the URL is never stored.
@@ -179,8 +198,14 @@ export async function getDocumentDownloadLink(
       }
       const filename = sanitizeDownloadFilename(row.title);
       const contentType = row.mimeType || "application/octet-stream";
+      // Under a per-document ACL a revoked reader keeps a link until it
+      // expires, so cap it; the caller may still ask for less.
+      const ceiling =
+        row.aclMode === "document"
+          ? Math.min(configured, DOCUMENT_ACL_LINK_MAX_SECONDS)
+          : configured;
       const signed = await store.createSignedReadUrl(row.storageKey, {
-        expiresInSeconds: linkLifetime(configured, opts.expiresInSeconds),
+        expiresInSeconds: linkLifetime(ceiling, opts.expiresInSeconds),
         downloadFilename: filename,
         contentType,
       });

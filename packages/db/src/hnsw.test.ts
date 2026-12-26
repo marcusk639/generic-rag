@@ -1,5 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { resolveCandidatePool, resolveEfSearch } from "./hnsw.js";
+import {
+  iterativeScanStatements,
+  resolveCandidatePool,
+  resolveEfSearch,
+} from "./hnsw.js";
+
+describe("iterativeScanStatements", () => {
+  it("turns the scan off explicitly when off: pgvector 1.0 defaults to strict_order", () => {
+    const statements = iterativeScanStatements("off");
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toContain(
+      "set_config('hnsw.iterative_scan', 'off', true)",
+    );
+  });
+
+  it("guards the off statement so pgvector < 0.8 (no such setting) still runs", () => {
+    const [statement] = iterativeScanStatements("off");
+    expect(statement).not.toContain("pg_settings");
+    expect(statement).toContain("current_setting('hnsw.iterative_scan', true)");
+  });
+
+  it("never sets max_scan_tuples when off", () =>
+    expect(iterativeScanStatements("off", 40000).join(" ")).not.toContain(
+      "max_scan_tuples",
+    ));
+
+  it("sets strict_order", () =>
+    expect(iterativeScanStatements("strict_order")).toEqual([
+      "SET LOCAL hnsw.iterative_scan = strict_order",
+    ]));
+
+  it("adds max_scan_tuples when given", () =>
+    expect(iterativeScanStatements("relaxed_order", 40000)).toContain(
+      "SET LOCAL hnsw.max_scan_tuples = 40000",
+    ));
+
+  it("rejects a non-integer max_scan_tuples", () =>
+    expect(() => iterativeScanStatements("strict_order", 1.5)).toThrow());
+});
 
 describe("resolveEfSearch", () => {
   it("defaults to 100 when the candidate pool fits", () => {

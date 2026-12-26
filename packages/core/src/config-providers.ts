@@ -1,5 +1,83 @@
+import {
+  AZURE_CLOUDS,
+  azureEndpoints,
+  cloudFamily,
+  type AzureCloud,
+  type M365Cloud,
+} from "./cloud.js";
 import { Config } from "./config-schema.js";
 import { ValidationError } from "./errors.js";
+
+/**
+ * Microsoft Graph credentials for the SharePoint and Outlook connectors and
+ * the web app's Graph calls (D-40/D3 secretless identities). `MS_AUTH` picks
+ * the mode; it defaults to `secret` when `MS_CLIENT_SECRET` is set, and with
+ * neither there are no credentials (the Microsoft connectors refuse to build).
+ * Managed identity signs the app's token request with a federated credential,
+ * which Microsoft does not support across cloud families.
+ */
+export function loadMicrosoftConfig(
+  env: NodeJS.ProcessEnv,
+): Config["microsoft"] {
+  const mode = env.MS_AUTH || (env.MS_CLIENT_SECRET ? "secret" : undefined);
+  if (!mode) return undefined;
+  if (!env.MS_TENANT_ID || !env.MS_CLIENT_ID) {
+    if (!env.MS_AUTH) return undefined;
+    throw new ValidationError(
+      `MS_AUTH=${mode} requires MS_TENANT_ID and MS_CLIENT_ID`,
+    );
+  }
+  const base = { tenantId: env.MS_TENANT_ID, clientId: env.MS_CLIENT_ID };
+  switch (mode) {
+    case "secret":
+      if (!env.MS_CLIENT_SECRET) {
+        throw new ValidationError("MS_AUTH=secret requires MS_CLIENT_SECRET");
+      }
+      return {
+        ...base,
+        auth: { kind: "secret", clientSecret: env.MS_CLIENT_SECRET },
+      };
+    case "certificate":
+      if (!env.MS_CLIENT_CERT_PATH) {
+        throw new ValidationError(
+          "MS_AUTH=certificate requires MS_CLIENT_CERT_PATH (a PEM file with the private key and certificate)",
+        );
+      }
+      return {
+        ...base,
+        auth: {
+          kind: "certificate",
+          certificatePemPath: env.MS_CLIENT_CERT_PATH,
+        },
+      };
+    case "managed-identity": {
+      const managedIdentityClientId =
+        env.MS_MANAGED_IDENTITY_CLIENT_ID || env.AZURE_CLIENT_ID;
+      if (!managedIdentityClientId) {
+        throw new ValidationError(
+          "MS_AUTH=managed-identity requires MS_MANAGED_IDENTITY_CLIENT_ID or AZURE_CLIENT_ID",
+        );
+      }
+      const azure = (env.AZURE_CLOUD || "public") as AzureCloud;
+      const m365 = (env.M365_CLOUD || "commercial") as M365Cloud;
+      if (cloudFamily(azure) !== cloudFamily(m365)) {
+        throw new ValidationError(
+          `MS_AUTH=managed-identity refuses AZURE_CLOUD=${azure} with M365_CLOUD=${m365}: ` +
+            "they are different cloud families, and Microsoft does not support " +
+            "workload identity federation across them. Use MS_AUTH=certificate.",
+        );
+      }
+      return {
+        ...base,
+        auth: { kind: "managed-identity", managedIdentityClientId },
+      };
+    }
+    default:
+      throw new ValidationError(
+        "MS_AUTH must be secret, certificate or managed-identity",
+      );
+  }
+}
 
 /**
  * Provider-specific env parsing for `loadConfig`: the Azure OpenAI settings the
@@ -222,12 +300,42 @@ export function defaultGenerationCeiling(provider: string): number | undefined {
     : undefined;
 }
 
-/** Azure-hosted OpenAI-compatible endpoints (Azure OpenAI, AI Services, Foundry). */
-const AZURE_OPENAI_HOST_SUFFIXES = [
-  ".openai.azure.com",
-  ".cognitiveservices.azure.com",
-  ".services.ai.azure.com",
-];
+/**
+ * Azure-hosted OpenAI-compatible endpoints (Azure OpenAI, AI Services,
+ * Foundry) in EVERY cloud: the refusal below must recognise a Government host
+ * from a public deployment too, or it would fail open.
+ */
+const AZURE_OPENAI_HOST_SUFFIXES: readonly string[] = AZURE_CLOUDS.flatMap(
+  (cloud) => azureEndpoints(cloud).openaiHostSuffixes,
+);
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Under strict mode, an Azure OpenAI endpoint must belong to the configured
+ * Azure cloud: a Government deployment may not send data to a commercial
+ * resource, nor a public one to a Government resource. `variable` names the
+ * setting in the message; the URL itself is never echoed.
+ */
+export function assertAzureOpenAIHostInCloud(
+  endpoint: string,
+  cloud: AzureCloud,
+  variable: string,
+): void {
+  const host = hostnameOf(endpoint);
+  const suffixes = azureEndpoints(cloud).openaiHostSuffixes;
+  if (host && suffixes.some((s) => host.endsWith(s))) return;
+  throw new ValidationError(
+    `COMPLIANCE_MODE=strict requires ${variable} to be an Azure OpenAI host ` +
+      `in AZURE_CLOUD=${cloud} (${suffixes.join(", ")}).`,
+  );
+}
 
 /**
  * Under strict mode, refuse a non-`azure-openai` generator pointed at an Azure

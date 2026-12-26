@@ -37,6 +37,8 @@ export function backendConfigArgs(s: DeploySettings, key: string): string[] {
     `key=${key}`,
     `subscription_id=${s.subscriptionId}`,
     "use_azuread_auth=true",
+    // The state account's cloud, matching the providers' `environment`.
+    `environment=${s.cloud.azure}`,
   ].map((pair) => `-backend-config=${pair}`);
 }
 
@@ -85,7 +87,12 @@ function flagsFor(command: string | undefined): string[] {
 }
 
 export function createTf(
-  opts: { pkgDir: string; subscriptionId: string },
+  opts: {
+    pkgDir: string;
+    subscriptionId: string;
+    /** Overrides the inherited Azure auth variables (the in-VNet runner's managed identity). */
+    authEnv?: Readonly<Record<string, string>>;
+  },
   exec: Exec = execTerraform,
 ): Tf {
   return async (root, args) => {
@@ -101,6 +108,7 @@ export function createTf(
     try {
       return await exec("terraform", full, {
         ...process.env,
+        ...opts.authEnv,
         TF_IN_AUTOMATION: "1",
         ARM_SUBSCRIPTION_ID: opts.subscriptionId,
       });

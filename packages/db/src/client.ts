@@ -1,6 +1,12 @@
 import { sql as sqlRaw } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
+import {
+  resolvePgConnection,
+  type DatabaseAuth,
+  type PgConnectionOptions,
+  type TokenSource,
+} from "./connection.js";
 import * as schema from "./schema.js";
 
 export type Db = NodePgDatabase<typeof schema>;
@@ -34,18 +40,36 @@ export function pgSslOption(mode: string | undefined): pg.PoolConfig["ssl"] {
  * The returned `close()` should be wired into the runtime's shutdown hook so
  * the pool drains cleanly on SIGTERM.
  */
+/** Connection options every pool factory in this package accepts. */
+export interface PoolAuthOptions {
+  /** DATABASE_AUTH; default password (the URL's own password). */
+  auth?: DatabaseAuth;
+  /** Test seam: the Entra token source. */
+  tokenSource?: TokenSource;
+}
+
+function connectionFields(
+  databaseUrl: string,
+  opts: PoolAuthOptions | undefined,
+): PgConnectionOptions {
+  return resolvePgConnection(databaseUrl, opts?.auth ?? { kind: "password" }, {
+    ...(opts?.tokenSource ? { tokenSource: opts.tokenSource } : {}),
+  });
+}
+
 export function createDb(
   databaseUrl: string,
-  opts?: { max?: number; ssl?: pg.PoolConfig["ssl"] },
+  opts?: { max?: number; ssl?: pg.PoolConfig["ssl"] } & PoolAuthOptions,
 ): {
   db: Db;
   pool: pg.Pool;
   close: () => Promise<void>;
 } {
   const pool = new pg.Pool({
-    connectionString: databaseUrl,
-    // TLS for the pool. `undefined` leaves it to `sslmode` in the URL (if any).
+    // TLS for the pool. `undefined` leaves it to `sslmode` in the URL (if any),
+    // which, spread after it, wins as it always has.
     ...(opts?.ssl !== undefined ? { ssl: opts.ssl } : {}),
+    ...connectionFields(databaseUrl, opts),
     max: opts?.max ?? 10,
     idleTimeoutMillis: 30_000,
     // Without this, a saturated pool causes new acquisitions to wait
@@ -114,18 +138,22 @@ export function createReadOnlyDb(
     max?: number;
     ssl?: pg.PoolConfig["ssl"];
     statementTimeoutMs?: number;
-  },
+  } & PoolAuthOptions,
 ): {
   db: Db;
   pool: pg.Pool;
   close: () => Promise<void>;
 } {
+  const fields = connectionFields(databaseUrl, opts);
   const pool = new pg.Pool({
-    connectionString: databaseUrl,
     ...(opts?.ssl !== undefined ? { ssl: opts.ssl } : {}),
+    ...fields,
     // The guard. Applied at connection startup, so it covers implicit
-    // single-statement transactions as well as explicit BEGIN blocks.
-    options: "-c default_transaction_read_only=on",
+    // single-statement transactions as well as explicit BEGIN blocks. Any
+    // `options` from the URL are kept, with the guard last so it wins.
+    options: [fields.options, "-c default_transaction_read_only=on"]
+      .filter(Boolean)
+      .join(" "),
     max: opts?.max ?? 4,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,

@@ -1,25 +1,41 @@
 import type { AppSpec, EnvVar } from "../app-spec.js";
 import type { InfraOutputs } from "../infra-outputs.js";
+import {
+  BOT_APP_PASSWORD_SECRET,
+  DATABASE_URL_EDGE_SECRET,
+} from "../secrets.js";
 import type { DeploySettings } from "../settings.js";
 import {
+  BOT_SETTINGS,
   SCANNER_APP,
+  cloudEnv,
   finalize,
+  graphEnv,
   imageRef,
   plain,
   secret,
   withOperatorEnv,
 } from "./shared.js";
 
+/** The bot's state container; Terraform's `azapi_resource.teams_bot_state`
+ * creates it and grants the edge identity Storage Blob Data Contributor on it. */
+export const BOT_STATE_CONTAINER = "teams-bot-state";
+
 /** Env that web and teams-bot share. */
 function clientEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   const apiUrl = s.apiExternal
     ? `https://rag-api.${o.containerAppsDefaultDomain}`
     : "http://rag-api";
+  const entra = s.postgres.auth === "entra";
   return [
     plain("NODE_ENV", "production"),
+    ...cloudEnv(s),
     plain("RAG_API_URL", apiUrl),
-    secret("DATABASE_URL", "database-url"),
+    // The edge identity, for the Postgres token and managed-identity Graph.
+    plain("AZURE_CLIENT_ID", o.edgeIdentityClientId),
+    secret("DATABASE_URL", entra ? DATABASE_URL_EDGE_SECRET : "database-url"),
     plain("DATABASE_SSL", "require"),
+    ...(entra ? [plain("DATABASE_AUTH", "entra")] : []),
   ];
 }
 
@@ -36,14 +52,7 @@ function webEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
     plain("WEB_AUTH_MODE", "entra"),
   ];
   if (s.features.msGraph) {
-    if (!s.auth.graphClientId) {
-      throw new Error("features.msGraph is on but auth.graphClientId is unset");
-    }
-    env.push(
-      plain("MS_TENANT_ID", s.auth.tenantId),
-      plain("MS_CLIENT_ID", s.auth.graphClientId),
-      secret("MS_CLIENT_SECRET", "ms-client-secret"),
-    );
+    env.push(...graphEnv(s, o.edgeIdentityClientId));
   }
   return env;
 }
@@ -53,14 +62,32 @@ function teamsBotEnv(s: DeploySettings, o: InfraOutputs): EnvVar[] {
   if (!bot) {
     throw new Error("features.teamsBot is on but auth.bot is unset");
   }
+  // The Agents SDK's connection settings (D-42), validated by the bot's
+  // loadBotConfig. Under FederatedCredentials the edge identity signs, so no
+  // app password exists anywhere.
   return [
     ...clientEnv(s, o),
-    plain("MICROSOFT_APP_ID", bot.appId),
-    secret("MICROSOFT_APP_PASSWORD", "microsoft-app-password"),
-    plain("MICROSOFT_APP_TENANT_ID", s.auth.tenantId),
+    plain(`${BOT_SETTINGS}clientId`, bot.appId),
+    plain(`${BOT_SETTINGS}tenantId`, s.auth.tenantId),
+    plain(`${BOT_SETTINGS}authType`, bot.authType),
+    ...(bot.authType === "ClientSecret"
+      ? [secret(`${BOT_SETTINGS}clientSecret`, BOT_APP_PASSWORD_SECRET)]
+      : [plain(`${BOT_SETTINGS}federatedClientId`, o.edgeIdentityClientId)]),
     plain("BOT_ENTRA_SSO_SCOPE", `${bot.appIdUri}/${bot.ssoScope}`),
     plain("BOT_OAUTH_CONNECTION_NAME", bot.oauthConnectionName),
     secret("INTERNAL_SCOPE_JWT_SECRET", "scope-secret-teams-bot"),
+    // Shared state (E2), reached through the blob private endpoint and signed
+    // by AZURE_CLIENT_ID (the edge identity) with the cloud's storage scope.
+    plain(
+      "BOT_STATE_CONTAINER_URL",
+      `${o.blobAccountUrl}/${BOT_STATE_CONTAINER}`,
+    ),
+    // Task E3: the bot refuses to start in usgovernment without the
+    // operator's acknowledgement (settings already required it). Its Bot
+    // Framework endpoints come from AZURE_CLOUD's profile, never from env.
+    ...(s.cloud.azure === "usgovernment" && bot.govAcceptance
+      ? [plain("BOT_GOV_ACCEPTANCE", "true")]
+      : []),
   ];
 }
 
@@ -96,7 +123,9 @@ function buildTeamsBot(
     cpu: "0.5",
     memory: "1Gi",
     minReplicas: 1,
-    maxReplicas: 1, // the bot's MemoryStorage is per replica
+    // State is in Blob with versioned writes, so replicas share sign-ins and
+    // history, and a duplicate token exchange is processed once (E2).
+    maxReplicas: 3,
     ingress: { external: true, targetPort: 3978, allowInsecure: false },
     probePath: "/health",
     env: withOperatorEnv(teamsBotEnv(s, o), s, ["teamsBot"]),

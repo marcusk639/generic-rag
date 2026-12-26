@@ -21,6 +21,36 @@ it("never declares azurerm_storage_account (its keys and connection strings woul
   expect(sources).not.toMatch(/resource\s+"azurerm_storage_account"/);
 });
 
+// An override cannot target one for_each key, so bot.tftest.hcl cannot tell
+// the identities apart: which one the bot state grant names is checked here.
+it("the teams-bot-state grant goes to the edge identity, not core", () => {
+  const src = readFileSync(join(infraDir, "bot.tf"), "utf8");
+  // Up to the block's closing brace at column 0 (terraform fmt layout).
+  const block =
+    /resource\s+"azurerm_role_assignment"\s+"bot_state_contributor"\s*\{[\s\S]*?\n\}/.exec(
+      src,
+    )?.[0];
+  expect(block).toBeDefined();
+  expect(block).toMatch(
+    /principal_id\s*=\s*azurerm_user_assigned_identity\.this\["edge"\]\.principal_id/,
+  );
+});
+
+// `terraform test` cannot see a block that is absent, so "no ingress" is
+// asserted on the source: the runner is a Container Apps job (jobs have no
+// ingress) and the module declares no container app and no ingress block.
+it("the CI runner module declares a job only, with no ingress", () => {
+  const dir = join(import.meta.dirname, "../terraform/modules/ci-runner");
+  const src = readdirSync(dir)
+    .filter((f) => f.endsWith(".tf"))
+    .map((f) => readFileSync(join(dir, f), "utf8"))
+    .join("\n");
+  expect(src).toMatch(/resource\s+"azurerm_container_app_job"\s+"runner"/);
+  expect(src).not.toMatch(/resource\s+"azurerm_container_app"\s/);
+  expect(src).not.toMatch(/\bingress\s*\{/);
+  expect(src).not.toMatch(/Microsoft\.App\/containerApps/);
+});
+
 /** Every bracket-balanced `ignore_changes = [ ... ]` list in a file (may span lines). */
 function ignoreChangesLists(src: string): string[] {
   const lists: string[] = [];

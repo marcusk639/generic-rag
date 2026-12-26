@@ -1,4 +1,4 @@
-import { createDb, pgSslOption, type Db } from "@rag/db";
+import { createDb, databaseAuthFromEnv, pgSslOption, type Db } from "@rag/db";
 
 const globalForWebDb = globalThis as unknown as {
   __ragWebDb?: { db: Db; close: () => Promise<void> };
@@ -29,6 +29,8 @@ export function getWebDb(): Db {
       // Raw env value on purpose: pgSslOption validates it and throws on an
       // invalid DATABASE_SSL instead of silently connecting without TLS.
       ssl: pgSslOption(process.env.DATABASE_SSL),
+      // DATABASE_AUTH=entra: the edge identity's token (D-41).
+      auth: databaseAuthFromEnv(process.env),
     });
     globalForWebDb.__ragWebDb = { db, close };
   }

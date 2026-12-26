@@ -1,7 +1,7 @@
 ---
 title: Azure deployment runbook
 status: current
-last_verified: 2026-12-18
+last_verified: 2026-12-23
 answers: How to deploy rag-system to Azure (Container Apps, Flexible Server, Azure OpenAI, Terraform), reach its private resources, roll out, roll back, rotate secrets, move a corpus in, and what it costs.
 read_when: Standing up, changing, debugging or tearing down an Azure environment, or opening private access to one.
 code:
@@ -39,7 +39,7 @@ bot) and `infra/azure/terraform/apps` (the Container Apps and the migrate job). 
 | `rag-mcp`            | `rag-mcp`            | external (internal if `mcpExternal` is false) | 1        | 1 vCPU / 2 GiB   | MCP server over HTTP                               |
 | `rag-worker`         | `rag-worker`         | none                                          | 1        | 1 vCPU / 2 GiB   | Ingestion jobs (pg-boss)                           |
 | `rag-web`            | `rag-web`            | external                                      | 1 to 3   | 0.5 vCPU / 1 GiB | Next.js UI and BFF                                 |
-| `rag-teams-bot`      | `rag-teams-bot`      | external                                      | 1        | 0.5 vCPU / 1 GiB | Teams bot (`features.teamsBot`)                    |
+| `rag-teams-bot`      | `rag-teams-bot`      | external                                      | 1 to 3   | 0.5 vCPU / 1 GiB | Teams bot (`features.teamsBot`)                    |
 | `rag-ollama-scanner` | `rag-ollama-scanner` | internal                                      | 1        | 4 vCPU / 8 GiB   | Layer 1.5 content scan (`features.contentScanner`) |
 | `rag-migrate` (job)  | `rag-worker`         | none                                          | manual   | 0.5 vCPU / 1 GiB | Runs migrations before the worker rolls out        |
 
@@ -47,8 +47,8 @@ The table mirrors `buildCoreSpecs` and `buildEdgeSpecs` in `infra/azure/src/app-
 
 Around them: Azure Container Registry (Premium), Key Vault (RBAC), Postgres Flexible Server 16 (pgvector), one Azure
 OpenAI account (embedding deployment, plus a generation deployment when `openai.generation` is set), a Blob account
-with an `originals` container, Log Analytics, optional Application Insights, a VNet with private endpoints, and the
-Azure Bot. Images are built on the GitHub runner and pushed to ACR inside a just-in-time lease. The identities,
+with an `originals` container (plus `teams-bot-state` when the bot is on), Log Analytics, optional Application
+Insights, a VNet with private endpoints, and the Azure Bot. Images are built on the GitHub runner and pushed to ACR inside a just-in-time lease. The identities,
 secret catalogue and rollout stages are in `infra/azure/src/secrets.ts` and `infra/azure/src/deploy-apps.ts`
 (`STAGES`).
 
@@ -57,8 +57,9 @@ secret catalogue and rollout stages are in `infra/azure/src/secrets.ts` and `inf
 Create these yourself; the CLI refuses to run without the first two (`preflight` in `infra/azure/src/deploy-infra.ts`).
 
 1. **Resource group** for the environment (`resourceGroup` in the settings file).
-2. **Terraform state account.** One per subscription is enough. It predates the VNet, so it is reached only through
-   leases (`state` target). **Dedicate it to this tool:** the hourly sweep removes every IP rule on it that no live
+2. **Terraform state account.** One per subscription is enough, in the deployment's subscription. It predates the
+   VNet, so it is reached through leases (`state` target), or, with the in-VNet runner (section 5), through its
+   private endpoint. **Dedicate it to this tool:** the hourly sweep removes every IP rule on it that no live
    lease backs and turns its public access off whenever no lease is open, so anything else that relies on its
    firewall breaks.
 
@@ -111,20 +112,79 @@ Create these yourself; the CLI refuses to run without the first two (`preflight`
 5. **Model quota** in the region for the embedding model and the generation model, at the deployment type you chose.
 6. **Tools** locally: Terraform 1.11 or newer, Azure CLI 2.90 or newer, Node 22, pnpm.
 7. **GHCR warm base.** The app Dockerfiles pull a base image from `ghcr.io`; that package must be readable by the
-   workflow's `GITHUB_TOKEN`.
+   workflow's `GITHUB_TOKEN`. With the in-VNet runner (D-44) ACR Tasks pulls it without credentials, so it must be
+   public.
 
 ## 3. Entra app registrations
 
 Create these in the tenant before writing the settings file. Redirect URIs and the bot OAuth connection need
 values that exist only after the first infra run (section 6).
 
-| Registration       | Settings field                                        | Notes                                                                                                                                                                                                                                                    |
-| ------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web sign-in        | `auth.webClientId`, secret `auth-entra-client-secret` | Delegated, authorization code + PKCE. Redirect URI `https://rag-web.<domain>/api/auth/callback/microsoft-entra-id` (`<domain>` is the Container Apps default domain). Manifest `groupMembershipClaims: "SecurityGroup"` so the `groups` claim is filled. |
-| API / MCP audience | `auth.oidcAudience` (optional)                        | The app id the API expects as `aud`. Setting it turns on `OIDC_ISSUER` / `OIDC_AUDIENCE` on api and mcp. Without it only static `API_TOKENS` authenticate. The `OIDC_*` variables are described in `env.example`.                                        |
-| Graph connector    | `auth.graphClientId`, secret `ms-client-secret`       | Application permissions with admin consent, as listed under "Microsoft (SharePoint + Outlook)" in `env.example`. Required when `features.msGraph` is on.                                                                                                 |
-| Bot                | `auth.bot.*`, secret `microsoft-app-password`         | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO. Required when `features.teamsBot` is on.                                                                                     |
-| GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
+| Registration       | Settings field                                                                      | Notes                                                                                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web sign-in        | `auth.webClientId`, secret `auth-entra-client-secret`                               | Delegated, authorization code + PKCE. Redirect URI `https://rag-web.<domain>/api/auth/callback/microsoft-entra-id` (`<domain>` is the Container Apps default domain). Manifest `groupMembershipClaims: "SecurityGroup"` so the `groups` claim is filled. |
+| API / MCP audience | `auth.oidcAudience` (optional)                                                      | The app id the API expects as `aud`. Setting it turns on `OIDC_ISSUER` / `OIDC_AUDIENCE` on api and mcp. Without it only static `API_TOKENS` authenticate. The `OIDC_*` variables are described in `env.example`.                                        |
+| Graph connector    | `auth.graphClientId`, secret `ms-client-secret`                                     | Application permissions with admin consent, as listed under "Microsoft (SharePoint + Outlook)" in `env.example`. Required when `features.msGraph` is on.                                                                                                 |
+| Bot                | `auth.bot.*` (secret `microsoft-app-password` only with `authType: "ClientSecret"`) | Single-tenant app with an Application ID URI and an exposed scope (`auth.bot.appIdUri`, `auth.bot.ssoScope`) for Teams SSO, plus a federated credential for the `edge` identity (below). Required when `features.teamsBot` is on.                        |
+| GitHub OIDC        | Environment variable `AZURE_CLIENT_ID`                                              | A federated credential with subject `repo:<owner>/<repo>:environment:<env>`, one per GitHub Environment. Give it the roles in section 2.                                                                                                                 |
+
+**Graph without a secret (`auth.graphAuth: "managed-identity"`).** The worker signs the Graph app's token request
+with the `core` identity, and the web app with the `edge` identity, through a federated credential; Key Vault then
+holds no `ms-client-secret`. On the Graph app registration, add one federated credential per identity
+(Certificates & secrets → Federated credentials → "Other issuer"):
+
+- Issuer: `https://login.microsoftonline.com/<tenant>/v2.0` (Government: `https://login.microsoftonline.us/<tenant>/v2.0`).
+- Subject identifier: the identity's principal (object) id, from `az identity show -g <rg> -n id-rag-<name>-core
+--query principalId -o tsv` (and the same for `-edge`).
+- Audience: `api://AzureADTokenExchange` (Government: `api://AzureADTokenExchangeUSGov`).
+
+The two clouds must be in one family: an Azure Government identity cannot federate to a commercial Microsoft 365
+tenant (settings and `loadConfig` refuse it). Outside Azure, `MS_AUTH=certificate` with `MS_CLIENT_CERT_PATH` is the
+secretless alternative.
+
+**Teams bot without a secret (`auth.bot.authType`, default `"FederatedCredentials"`, D-42).** The bot runs on the
+Microsoft 365 Agents SDK and signs its Bot Framework token requests with the `edge` identity through a federated
+credential on the **bot** app registration, so Key Vault holds no `microsoft-app-password`. Add it the same way as the
+Graph credentials above, with the `edge` identity's principal id as the subject (issuer and audience as above). The
+deploy gives the bot the SDK's connection settings: `connections__serviceConnection__settings__clientId` (the bot app
+id), `__tenantId`, `__authType=FederatedCredentials` and `__federatedClientId` (the `edge` identity's client id), and
+no client secret; the bot refuses to start if one is set. `authType: "ClientSecret"` instead requires
+`microsoft-app-password`, which the deploy passes as `__clientSecret`. This credential is separate from the OAuth
+connection below, which the Bot Service token store uses for user sign-in (it can also be made secretless with the
+"AAD v2 with Federated Credentials" provider). UNVERIFIED against a live tenant: the first deploy should send the bot a
+DM and confirm an answer. In Azure Government `FederatedCredentials` is refused and the bot needs `"ClientSecret"`
+(section 13, "Teams bot in GCC High").
+
+**Teams bot state and replicas (Task E2).** The bot runs 1 to 3 replicas. They share one Blob container,
+`teams-bot-state`, in the originals account: the Agents SDK's sign-in state (the question waiting for the token
+exchange), conversation history and token-exchange claims. Terraform creates the container and grants the `edge`
+identity Storage Blob Data Contributor on that container only (never the account, so the edge apps cannot read
+`originals`); the deploy sets `BOT_STATE_CONTAINER_URL` to it, and the bot signs with `AZURE_CLIENT_ID` and the cloud
+profile's storage scope through the blob private endpoint. History writes carry the blob ETag as the expected version
+and retry up to 3 times on a conflict; a `signin/tokenExchange` that Teams delivers twice is claimed with a create-only
+write, so only one replica answers it. A lifecycle rule deletes superseded blob versions after a day and state left
+untouched for 30 days. UNVERIFIED live: that the SDK's start-up `createIfNotExists` on the container succeeds under a
+container-scoped grant, and how real Teams duplicates of a token exchange arrive across replicas.
+
+**Per-document ACLs (`ACL_ENFORCEMENT=true`, D-39).** The api and mcp apps then read each caller's groups from
+Graph, so the Graph app also needs the Application permissions `GroupMember.Read.All` and `User.Read.All`, with
+admin consent. Set `features.aclEnforcement: true` (it requires `features.msGraph`): the deploy then gives api and
+mcp `ACL_ENFORCEMENT=true` and the same `MS_*` variables as the worker (`MS_TENANT_ID` must be the tenant GUID).
+Under `graphAuth: "managed-identity"` they sign with the `core` identity, which the worker's federated credential
+already covers; under `secret` they read `ms-client-secret` from Key Vault. When Graph cannot be read, requests from
+callers with a directory identity fail with 503 `GROUP_RESOLUTION_FAILED` rather than run without their groups.
+
+The setting only lets the API read callers' groups. Each SharePoint source is switched on separately by an admin
+with `POST /sources/:id/permission-enforcement` (`{"enabled": true}`, [API.md](../reference/API.md)). That hides the
+source's documents from every scoped caller until the full resync it enqueues has written each document's access
+list, so expect the source to be unavailable to users for the length of one full sync.
+
+**Do not enforce with `graphAuth: "secret"`.** The connector reads SharePoint site-group members through
+SharePoint's app-only REST API, which is expected to refuse client-secret tokens. Every item shared through a site
+group would then be stored with an unreadable access list and hidden from everyone (fail closed). Outside Azure use
+`MS_AUTH=certificate`. On Azure the only other option is `managed-identity`, and whether SharePoint REST accepts a
+managed-identity token is spike question Q2(b), still unanswered: run the probe
+(`docs/architecture/spikes/2026-12-sharepoint-acl.md`) from inside the workload before enabling a source.
 
 `RAG_ADMINS_GROUP_ID` comes from `auth.adminsGroupId`. The web app's admin check reads the token's `groups` claim.
 Only when a user is in too many groups for the token to carry them (Entra's groups overage, about 200) does it call
@@ -179,6 +239,8 @@ One JSON file per environment. `infra/azure/environments/example.json` is the co
   an empty origin list does.
 - `features` switches Application Insights, the Teams bot, Graph, the content scanner and signed download URLs.
 - `deployerPrincipalId` and `operatorPrincipalIds` name who gets Key Vault Secrets Officer and AcrPush (section 2).
+- `ci` (optional) is `{ runner, repo, githubAppId, githubInstallationId, imageTag }`. `runner` defaults to
+  `"github-hosted"`; `"vnet"` creates the in-VNet runner (section 5) and requires the other four.
 - `env` and `secretEnv`, per service (`shared`, `api`, `mcp`, `worker`, `web`, `teamsBot`), add variables. `env`
   refuses secret-bearing names and any name the deployment already sets; `secretEnv` maps a variable to a Key Vault
   secret name that you set yourself. That name must be valid in both Key Vault and Container Apps: 1 to 127 lowercase
@@ -194,7 +256,8 @@ secret values).
 Private, each with a private endpoint and public network access off: Key Vault, ACR, Postgres, Blob, Azure OpenAI
 and Application Insights ingestion (through an Azure Monitor private link scope). That is six private endpoints
 (five without Application Insights), in `infra/azure/terraform/infra`. The Terraform state account is the exception:
-it predates the VNet, so it is closed and reached by lease only.
+it predates the VNet, so it is closed and reached by lease, plus a seventh private endpoint
+(`pe-rag-<name>-tfstate`) when `ci.runner` is `"vnet"`.
 
 Public, because it has to be:
 
@@ -243,6 +306,12 @@ The deploy CLI opens its own leases and closes them in a `finally`: 120 minutes 
 apps phase (`INFRA_LEASE_MINUTES`, `APPS_LEASE_MINUTES`). The workflow's job timeouts (infra 150, apps 300 minutes)
 are longer, so a slow run ends in the CLI's `finally`, not in the runner stopping it.
 
+On the in-VNet runner (`RAG_RUNNER_IN_VNET=1`, below) both CLIs open no lease at all: the deploy phases reach every
+data plane through its private endpoint (`leaseTargetsFor` in `infra/azure/src/access/targets.ts` returns nothing),
+`status` and `close-expired` read the infra outputs without a `state` lease, and `open` refuses every target
+(`InVnetLeaseError`), because a lease there would open the resource to the Container Apps environment's shared
+outbound address. Any other value than `1` or unset makes the CLIs refuse to start.
+
 On SIGINT or SIGTERM (Ctrl-C, a cancelled or timed-out job) both CLIs stop opening access, close every lease the
 process still holds, print `close --lease <id>` for any they could not close, and exit 130 or 143
 (`infra/azure/src/access/open-leases.ts`). The `state` lease is the exception: Terraform gets the same Ctrl-C and may
@@ -266,7 +335,16 @@ Open only what you need and close it afterwards. Find names with `az keyvault li
   line. The portal's secret blade needs a lease for the browser's IP too.
 - **Push an image by hand.** `open acr`, `az acr login --name <acr>`, `docker push <acr>.azurecr.io/<image>:<sha>`,
   `close acr`. The images must be `linux/amd64`.
-- **`psql`.** `open keyvault postgres` (the password is in Key Vault). `open postgres` prints the command:
+- **`psql`.** `open postgres` prints the command. With `postgres.auth: "entra"`, sign in as a member of the server's
+  Entra administrators (or as a role the migrate job created) and use a token as the password:
+
+  ```bash
+  export PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)
+  psql "host=<fqdn> port=5432 dbname=rag user=<your Entra principal name> sslmode=verify-full"
+  ```
+
+  The token lasts about an hour; fetch a new one for a long `pg_dump`. While password login is still on
+  (`postgres.passwordAuth: true`), the `ragadmin` password is in Key Vault (`open keyvault postgres`):
 
   ```bash
   psql "host=<fqdn> port=5432 dbname=rag user=ragadmin sslmode=verify-full"
@@ -297,10 +375,149 @@ Open only what you need and close it afterwards. Find names with `az keyvault li
 The `privatelink.*` zones resolve only inside the VNet. From outside, the resource's public name resolves to its
 public address, and that address answers only while a lease is open and only to the leased IP.
 
+### In-VNet CI runner (D-43)
+
+With `ci.runner: "vnet"` the infra phase creates the Container Apps job `rag-ci-runner` (event-triggered, no
+ingress), the identity `id-rag-<name>-ci` and the state account's private endpoint
+(`infra/azure/terraform/modules/ci-runner/`). The KEDA `github-runner` scaler watches the repository's queue and
+starts one ephemeral runner, labelled `self-hosted, rag-vnet-<name>` (the settings `name`), per queued job. The scaler and the runner's
+registration both sign in as a GitHub App; there is no PAT. The runner sets `RAG_RUNNER_IN_VNET=1` and
+`AZURE_CLIENT_ID` (the `ci` identity). The image is `infra/azure/runner/Dockerfile`.
+
+The `ci` identity holds what the deployer holds (section 2), narrowed:
+
+- Contributor on the resource group, and Role Based Access Control Administrator there with a condition that allows
+  adding and removing only the roles Terraform assigns (AcrPull, AcrPush, Key Vault Secrets User and Officer,
+  Cognitive Services OpenAI User, Storage Blob Data Contributor, Storage Blob Delegator). It cannot grant Owner,
+  User Access Administrator, Role Based Access Control Administrator or Contributor, so it cannot change its own
+  roles; that takes the bootstrap deployer.
+- Key Vault Secrets Officer, AcrPull and AcrPush, each on its resource (the registry, not the group). The in-VNet
+  build (below) queues ACR Tasks runs, which its Contributor already allows; AcrPush is its explicit push grant.
+- On the state account, only Reader on the account and Storage Blob Data Contributor on the state container
+  (step 5). Reader serves the CLI's preflight (`az storage account show`) and `status`; Storage Account Contributor
+  and Tag Contributor serve leases, which an in-VNet run does not open.
+
+Setting it up, in order:
+
+1. **GitHub App.** Create one owned by the repository's owner, with repository permissions Actions: read,
+   Administration: read and write (runner registration) and Metadata: read, and no webhook. Install it on this
+   repository only. Note the App ID and the installation id (the number at the end of the installation's settings
+   URL), and generate a private key (`.pem`).
+2. **Key Vault.** Inside a `keyvault` lease, set the key, then delete the local file. The job reads it with its own
+   identity, and the apps phase lists it as a missing operator secret until it is set.
+
+   ```bash
+   az keyvault secret set --vault-name <kv> --name github-app-key --file <app>.pem
+   ```
+
+3. **Image.** Inside an `acr` lease:
+   `docker build --platform linux/amd64 -t <acr>.azurecr.io/rag-ci-runner:<tag> infra/azure/runner`,
+   `az acr login --name <acr>`, `docker push <acr>.azurecr.io/rag-ci-runner:<tag>`.
+4. **Settings and infra phase.** Set
+   `"ci": { "runner": "vnet", "repo": "<owner>/<name>", "githubAppId": <id>, "githubInstallationId": <id>, "imageTag": "<tag>" }`
+   and run `--phase infra` from outside the VNet (leases), as the deployer or an operator. That first run needs the
+   deployer's Storage Account Contributor on the state account, which approves the private endpoint.
+5. **State roles.** Grant the `ci` identity Reader on the state account and the state container (`tfstate`, or the
+   name in `terraformState.container`):
+
+   ```bash
+   CI=$(az identity show -g <rg> -n id-rag-<name>-ci --query principalId -o tsv)
+   SA=$(az storage account show -n <sa> -g <state rg> --query id -o tsv)
+   az role assignment create --assignee-object-id "$CI" --assignee-principal-type ServicePrincipal \
+     --role "Reader" --scope "$SA"
+   az role assignment create --assignee-object-id "$CI" --assignee-principal-type ServicePrincipal \
+     --role "Storage Blob Data Contributor" --scope "$SA/blobServices/default/containers/tfstate"
+   ```
+
+6. **Switch the workflows.** In the GitHub Environment, set the variable `AZURE_CI_CLIENT_ID` to the infra output
+   `ci_identity_client_id` (the `ci` identity's client id). The Environment's name must be the settings `name`: the jobs
+   request the label `rag-vnet-<Environment name>`, and a job whose label no runner carries waits in the queue. Then set
+   the repository variable `RAG_RUNNER` to `vnet` (repository Settings, Secrets and
+   variables, Actions, Variables). Leave it unset until steps 1 to 5 are done: the first infra run, which creates the
+   runner and the build agent pool, must run GitHub-hosted with leases. Then dispatch **Azure deploy** once and check
+   that the `infra`, `build` and `apps` jobs ran on a `rag-vnet-<name>` runner, that each build row's log shows an `az acr build`
+   run on the `ragbuild` pool, and that `status` reports no lease. To go back, delete the variable; the
+   jobs return to `ubuntu-latest` with leases.
+
+With `RAG_RUNNER` = `vnet` (Task F2):
+
+- The `infra` and `apps` jobs of `.github/workflows/azure-deploy.yml` run on
+  `runs-on: ${{ vars.RAG_RUNNER == 'vnet' && fromJSON(format('["self-hosted","rag-vnet-{0}"]', inputs.environment)) || 'ubuntu-latest' }}`
+  (one label per deployment, so a staging job never lands on production's runner; `inputs.environment` because
+  the Environment's own variables are not reliably available when `runs-on` is evaluated) and pass `runner: vnet` and
+  `ci-client-id: ${{ vars.AZURE_CI_CLIENT_ID }}` to `.github/actions/azure-cli-setup`. The action first checks that the mode matches the machine
+  (`RAG_RUNNER_IN_VNET=1` on the runner, unset elsewhere) and fails otherwise, fails unless the runner's
+  `AZURE_CLIENT_ID` equals `AZURE_CI_CLIENT_ID`, then signs in with
+  `az login --identity --client-id "$AZURE_CLIENT_ID"` (the `ci` identity) and checks the tenant against
+  `AZURE_TENANT_ID`, instead of the GitHub OIDC login. The deploy CLI points Terraform at the same identity
+  (`ARM_USE_MSI`, `ARM_CLIENT_ID`, `ARM_MSI_ENDPOINT=$IDENTITY_ENDPOINT`, `ARM_MSI_API_VERSION=2019-08-01`,
+  `ARM_USE_OIDC=false`; `infra/azure/src/runner.ts`) for the providers and the state backend.
+- The `build` job runs there too (D-44, Task F3). The runner has no Docker, so each matrix row runs
+  `az acr build --agent-pool ragbuild` as the `ci` identity: ACR Tasks builds the image on the registry's agent
+  pool, which Terraform creates with `ci.runner: "vnet"` in its own subnet `snet-acr-tasks`
+  (`infra/azure/terraform/infra/build-pool.tf`, tier S2, one instance). The pool reaches the registry over its
+  private endpoint and pulls public base images through the subnet's NAT gateway. The image names and tags are the
+  GitHub-hosted path's (`<acr>/<image>:<sha>`), so the apps phase finds them. The Docker steps and the `acr` lease
+  are skipped.
+- No lease is opened by those jobs, so the deploy creates no `rag-jit-*` tag.
+- Still GitHub-hosted with leases: the hourly sweep (it closes operators' leases, which takes the deployer's Tag
+  Contributor and Storage Account Contributor) and every operator lease from a laptop. Without `RAG_RUNNER` the
+  `build` job is unchanged: Docker on `ubuntu-latest` inside an `acr` lease.
+
+The agent pool (one S2 instance) and the NAT gateway are billed while they exist, between deploys too: a pool with
+zero instances cannot run a task. To pause them, `az acr agentpool update --registry <acr> --name ragbuild --count 0`,
+and set it back to 1 before the next deploy; the next infra run also sets it back to 1. Agent pools are a preview
+feature, Linux only, available in the regions the
+[agent pool page](https://learn.microsoft.com/azure/container-registry/tasks-agent-pools) lists (it includes USGov
+Arizona, Texas and Virginia), with a default quota of 16 vCPU per registry.
+
+The pool's builds pull `node`, `python` and `ollama/ollama` from Docker Hub (anonymous, so its rate limits apply to
+the NAT IP), the warm base from GHCR and the scan model from the Ollama registry. `az acr build` passes no
+base-image credentials, so the GHCR warm-base package must be public for the in-VNet build (section 2, step 7).
+
+`snet-acr-tasks` carries a network security group (`nsg-rag-<name>-acr-tasks`): inside the VNet the pool may reach
+only Azure DNS (168.63.129.16, port 53) and the private-endpoint subnet on 443 (the registry); the rest of the VNet,
+including the Container Apps subnet and Postgres on 5432, is denied. Internet egress stays open on purpose, because
+builds fetch from public sources (Docker Hub, GHCR, npm, OS mirrors, model hosts) on 80 and 443 that no service tag
+lists; the residual risk is a build step reaching any public host. If a build needs another private path, add an
+allow rule ahead of `deny-rest-of-vnet`. First apply after upgrading adds the NSG to the existing subnet; the pool is
+not replaced. Unverified until a sandbox deploy: that agent-pool builds still run with these rules.
+
+The `ci` identity can read `github-app-key`: it holds Key Vault Secrets Officer on the vault, is the job's secret
+identity, and, through resource-group Contributor, can read the job's secrets and grant itself Secrets User. Scoping
+the vault role away from that one secret would not be a boundary, so it is not done; the job-started hook below and
+the one-label-per-environment rule are the controls, and the key only registers runners for this repository.
+
+Any job that runs on this runner can read the `ci` identity's token from the job's identity endpoint, whichever
+workflow, branch or GitHub Environment it comes from: Environment protection rules gate the OIDC deployer, not this
+identity. So the image carries a job-started hook, `/opt/rag-runner/job-started.sh`
+(`infra/azure/runner/job-started.sh`), and Terraform sets `ACTIONS_RUNNER_HOOK_JOB_STARTED` to that path in the
+job's environment; no workflow sets it, and the entrypoint refuses to start a runner without it. The runner runs the
+hook after a job is assigned and before any step, with the job's default variables, and a non-zero exit fails the
+job without running it ([GitHub: Running scripts before or after a job](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)).
+The hook refuses every job unless `GITHUB_EVENT_NAME` is `workflow_dispatch` (the deploy workflow's only trigger) and
+`GITHUB_WORKFLOW_REF` is `<owner>/<name>/.github/workflows/azure-deploy.yml@refs/heads/main`. Do not set `RAG_RUNNER`
+to `vnet` with a runner image built before this hook. Pushing to `main` remains the trust boundary: keep it behind
+branch protection and CODEOWNERS on `.github/workflows/`, and for a public repository require approval before
+workflows from forks run. Stronger still, on an organization: register the runner in a runner group restricted to
+selected workflows (`azure-deploy.yml@refs/heads/main`), so GitHub never assigns another job to it; this repository
+registers a repository-scoped runner, which cannot use runner groups.
+
+Unverified until a sandbox deploy: that the scaler accepts a secret that is a Key Vault reference, that the
+platform's KEDA version reads these metadata keys (`owner`, `repos`, `runnerScope`, `labels`,
+`targetWorkflowQueueLength`, `applicationID`, `installationID`, from the KEDA 2.22 docs), and both in Azure
+Government (section 13). Also unverified: the job-started hook refusing a job on a live runner (tested offline
+only), `az login --identity` inside a Container Apps job, and Terraform's
+managed-identity sign-in through `IDENTITY_ENDPOINT` with API version `2019-08-01` (the azurerm guide's Container Apps
+value) for the azurerm backend as well as the providers. For the build (D-44): an agent-pool `az acr build` end to
+end with the registry's public access off (the runner uploads the context to, and streams the log from,
+Microsoft-managed storage), the Dockerfiles under ACR Tasks' `docker build`, a warm base pulled without
+credentials, and agent pools and NAT gateways in the target Government subscription.
+
 ### Not adopted
 
-A point-to-site VPN, Azure Bastion and self-hosted VNet runners. The owner chose leases. Revisit if the minutes of
-public exposure during a lease are unacceptable.
+A point-to-site VPN and Azure Bastion. The owner chose leases. Revisit if the minutes of public exposure during a
+lease are unacceptable.
 
 ## 6. First deploy
 
@@ -328,7 +545,7 @@ public exposure during a lease are unacceptable.
    `az containerapp env show -n cae-rag-<name> -g <rg> --query properties.defaultDomain -o tsv`. Register the web
    redirect URI from section 3 and create the bot OAuth connection.
 4. Set the operator secrets inside a `keyvault` lease: `auth-entra-client-secret` always, `ms-client-secret`
-   with `features.msGraph`, `microsoft-app-password` with `features.teamsBot`, the two compliance files under strict
+   with `features.msGraph`, `microsoft-app-password` with `features.teamsBot` and `auth.bot.authType: "ClientSecret"`, the two compliance files under strict
    mode, and every Key Vault name you referenced in `settings.secretEnv`. The apps phase stops before changing
    anything, naming every secret an app references that is missing (`MissingSecretsError`): operator secrets with the
    command to set each, and generated or derived ones (`database-url`, `parser-secret`, `api-tokens`, the scope
@@ -436,6 +653,10 @@ tag exists (`--tag` must be a 7 to 40 character hex SHA).
 does not move traffic in that mode (not verified on this deployment). Migrations are forward-only, so rolling back
 across one means a point-in-time restore of Postgres (35-day retention), not an older image.
 
+**Migrations that lock.** Drizzle runs each migration in a transaction, so an index is built without `CONCURRENTLY`
+and blocks writes to its table for the build. `0030_document_acl_refresh_index` (a partial index on `documents`) reads
+only the table's main pages, so it takes seconds even for a large corpus; ingestion writes wait for it, reads do not.
+
 **Terraform state.** One state file per root and per rollout stage under `<name>/` in the `tfstate` container
 (`<name>/infra.tfstate`, `<name>/apps-<stage>.tfstate`). Blob versioning is the state backup. After an interrupted run,
 a stale lock shows as `Error acquiring the state lock`. Unlock inside a `state` lease:
@@ -488,8 +709,9 @@ az containerapp revision restart -n <app> -g <rg> --revision <revision>
   still re-sent, but the tag stays absent and a later rotation to an equal version would not be. The password must meet
   Postgres complexity rules.
 
-**Revision overlap.** During a revision switch the single-replica Teams bot and MCP server briefly run as two
-instances. In-flight MCP sessions and pending bot SSO exchanges are dropped on every deploy.
+**Revision overlap.** During a revision switch the single-replica MCP server briefly runs as two instances, and
+in-flight MCP sessions are dropped on every deploy. The Teams bot's sign-ins and history survive a deploy: they are in
+the shared `teams-bot-state` container, not in a replica's memory.
 
 **Tearing down and recreating.** Delete the resource group: `az group delete -n <rg>`. This is the supported path.
 `terraform destroy` per root would need the var files the CLI builds in a temporary directory (including the ephemeral
@@ -541,6 +763,13 @@ password file) and deletes afterwards, so it cannot be repeated by hand. Then:
   The table, category and column names are _proven at the first sandbox deploy_; if empty, run `AzureDiagnostics | take 20` and adjust.
   Also list executions: `az containerapp job execution list -n rag-migrate -g <rg> -o table`.
 
+- **The migrate job refuses to grant roles** (Entra auth). It checks before granting and names the fix:
+  - _Tables owned by another role_ (typically the first migration ran as the password admin): connect as that owner
+    and run `REASSIGN OWNED BY "<owner>" TO "<entra admin role>"`, then re-run the migration.
+  - _A role maps to a different Entra object id_ (the managed identity was recreated): in the `postgres` database run
+    `DROP OWNED BY "<role>"` and `DROP ROLE "<role>"`, then re-run; the migration creates it again.
+  - _A role is not a Microsoft Entra principal_: drop it or rename the identity, then re-run.
+
 - **Egress refused at boot.** A service names the host it refused. `EGRESS_ALLOWED_HOSTS` is built in
   `infra/azure/src/egress.ts` (OpenAI, Blob, the Application Insights hosts, and `rag-ollama-scanner` when the content
   scanner is on); add others with `extraEgressHosts`.
@@ -589,17 +818,30 @@ Deliberately not adopted, each with its reason (D-38 and the notes in the plan):
 - **Azure AI Content Safety as the Layer 1.5 scan.** It is a hosted API, which `content-safety.ts` refuses by design.
 - **Service Bus.** D-07 keeps pg-boss.
 - **Cohere Rerank on Foundry.** D-29 keeps the reranker off, and strict refuses hosted rerankers.
-- **Entra authentication to Postgres.** It touches seven connection sites, including libpq tools.
 - **Front Door, WAF, custom domains and IP restrictions on external apps.** The owner kept Container Apps public
   ingress for web, the bot and MCP.
-- **Self-hosted VNet runners, a VPN or Bastion.** See section 5.
+- **A VPN or Bastion.** See section 5. (Self-hosted VNet runners were on this list; D-43 reverses that, and with
+  `RAG_RUNNER` = `vnet` the `infra`, `build` and `apps` jobs run there without leases, the build on an ACR Tasks
+  agent pool in the VNet (D-44), section 5. The sweep stays GitHub-hosted.)
 - **Per-app identities.** Two shared identities (`core`: api, mcp, worker, migrate; `edge`: parser, web, bot, scanner)
   keep role assignments few. Split them if a compromise of one app must not reach the others' roles.
 
 Follow-up for the operator before go-live:
 
-- **A non-admin Postgres role.** Every app connects as `ragadmin`, a member of `azure_pg_admin` (not a superuser).
-  Creating least-privilege roles per app is an explicit go-live decision.
+- **Switch Postgres to Entra auth** ([D-41](../architecture/DECISIONS.md)). Until then every app, the edge ones
+  included, connects as the password administrator; the least-privilege `rag_edge` role exists only under Entra. Set `postgres.auth: "entra"` and run
+  `--phase infra` then `--phase apps`: the core identity becomes the server's Entra administrator, the migrate job
+  creates the edge identity's role as a member of `rag_edge`, and `database-url` / `database-url-edge` carry no
+  password. `rag_edge` can read the nine tables web and the bot use and insert or update only
+  `access_group_members` and `staff_source_assignments` (the access admin's writes); it cannot touch documents, ACL
+  entries or the audit log, reads only the id, kind, name and label columns of `sources` (never `config` or `cursor`,
+  so a tool connecting as the edge login must name columns rather than `SELECT *`), and gets nothing on tables added
+  later (`EDGE_READ_TABLES` and
+  `EDGE_WRITE_TABLES` in `packages/db/src/entra-roles.ts`). A deployment whose edge role is already in `rag_app` is
+  moved to `rag_edge` by the next migrate run. Once every app is healthy, set `postgres.passwordAuth: false` and run
+  `--phase infra` again to turn password login off. A server created with password auth already off has no
+  administrator login; the `postgres_admin_user` output is then empty, and `postgres.auth: "password"` is refused. The core apps still connect as the Entra administrator, so a
+  least-privilege role for api, mcp and worker remains a go-live decision.
 
 A first sandbox deploy ran on 2026-12-18 (eastus2, `complianceMode: "none"`, scanner, Teams bot and Graph off) and was
 then deleted. It confirmed:
@@ -633,7 +875,114 @@ Assumptions still _to prove at a sandbox deploy_:
   firewall IP rules do not apply to requests from Azure services in the same region as the account, and
   GitHub-hosted runners run in Azure. If a runner shares the state account's region, its leased IP rule never matches
   and CI fails closed at the `state` probe (`AccessNotReadyError`). Test it with the first CI run. The fallbacks are a
-  self-hosted runner outside Azure, or a state account in a region the runners do not use.
+  self-hosted runner outside Azure, or a state account in a region the runners do not use. With `RAG_RUNNER` =
+  `vnet` only the `build` job (its `acr` lease reads the outputs inside a `state` lease) and the sweep still depend
+  on this.
 - That a cancelled or timed-out job's signal reaches the CLI through `pnpm` and `tsx`, and that the runner's grace
   period before SIGKILL is long enough to close the open leases. Anything left is closed by the hourly sweep.
 - That the exporter tolerates a blocked OneSettings host (not verified).
+
+## 13. Deploying to Azure Government
+
+Set `cloud` in the settings file ([D-40](../architecture/DECISIONS.md)):
+
+```json
+"location": "usgovvirginia",
+"cloud": { "azure": "usgovernment", "m365": "gcchigh" }
+```
+
+- `cloud.azure` becomes the Terraform `environment` (both providers and the state backend) and every app's
+  `AZURE_CLOUD`; `cloud.m365` becomes `M365_CLOUD` (Graph and sign-in: `gcc` stays on commercial Graph, `gcchigh`
+  and `dod` are sovereign).
+- Settings refuse a Government `location` outside `usgovvirginia` and `usgovarizona`, and refuse
+  `openai.deploymentType` (or the generation override) `global`: Azure Government offers `Standard`,
+  `DataZoneStandard` and the provisioned types only. `text-embedding-3-large` is `DataZoneStandard` there.
+- The nine private DNS zones switch to their Government names (`infra/azure/terraform/infra/network.tf`), and the Blob
+  URL uses `core.usgovcloudapi.net`. The Blob token scope stays `https://storage.azure.com/.default`, which is the
+  storage resource ID in every cloud.
+- Under strict mode, `AZURE_OPENAI_ENDPOINT` must be a host of the configured cloud, so a Government deployment cannot
+  send data to a commercial resource.
+- Run `az cloud set --name AzureUSGovernment` before `az login`, and log in to the Government tenant.
+- In CI the setup action reads `cloud.azure` from `AZURE_DEPLOY_SETTINGS`: the runner's managed-identity login runs
+  `az cloud set` first, and `azure/login` gets `environment: AzureUSGovernment` and the OIDC audience
+  `api://AzureADTokenExchangeUSGov`. Give the deploy identity's GitHub federated credential that audience.
+
+Unverified until a Government sandbox deploy, with what to do if wrong:
+
+- **Terraform's GitHub OIDC on GitHub-hosted runners.** The jobs set `ARM_USE_OIDC`, and the azurerm provider and
+  backend request the GitHub token themselves through go-azure-sdk, which asks for `api://AzureADTokenExchange` unless
+  the request URL already names an audience. In Government the setup action therefore exports `ARM_OIDC_REQUEST_URL`
+  with `audience=api://AzureADTokenExchangeUSGov` appended. This relies on that SDK behaviour; if `terraform init`
+  fails to sign in after a provider upgrade, check it first.
+
+- **The Azure OpenAI private DNS zone.** Microsoft lists no `privatelink.openai.azure.us`; the endpoint uses
+  `privatelink.cognitiveservices.azure.us`. If the private endpoint does not resolve, add the zone Azure reports for
+  the endpoint's DNS configuration.
+- **The Application Insights settings host.** It is left out of `EGRESS_ALLOWED_HOSTS` in Government. Once confirmed,
+  add it through `extraEgressHosts`.
+- **The Teams bot.** Refused unless acknowledged; see "Teams bot in GCC High" below.
+- **Container Apps jobs and the KEDA `github-runner` scaler in Government** (needed only for the in-VNet CI runner,
+  D-43, section 5). If either is missing there, keep `ci.runner: "github-hosted"` and the leases.
+
+### Teams bot in GCC High (Task E3)
+
+The bot has never run in GCC High. The Microsoft 365 Agents SDK's support there and the Government token service
+host are unverified, so the settings, Terraform and the bot itself refuse a Government bot until you acknowledge
+that and commit to the acceptance check below.
+
+**Settings.** A Government bot needs all of:
+
+```json
+"cloud": { "azure": "usgovernment", "m365": "gcchigh" },
+"features": { "teamsBot": true },
+"auth": { "bot": { "authType": "ClientSecret", "govAcceptance": true, "...": "..." } }
+```
+
+- `cloud.m365` must be `gcchigh`. Teams in GCC High reaches only an Azure Government bot, and DoD is not wired: its
+  token service (`apiDoD.botframework.azure.us` in Microsoft's Bot Framework docs) is not in the cloud profile. A
+  commercial deployment (`cloud.azure: "public"`) refuses `gcchigh` and `dod` for the same reason.
+- `authType` must be `"ClientSecret"`, so Key Vault needs `microsoft-app-password` (section 3). Agents SDK 1.10.2
+  requests the managed-identity assertion for `api://AzureADTokenExchange` in every cloud, and an Entra US
+  Government app registration trusts only `api://AzureADTokenExchangeUSGov`, so `FederatedCredentials` cannot sign
+  in there ([D-42](../architecture/DECISIONS.md)).
+- `govAcceptance: true` is the acknowledgement. It becomes the Terraform variable `bot_gov_acceptance` (the Azure Bot
+  has a precondition on it) and the bot's `BOT_GOV_ACCEPTANCE=true` (the bot refuses to start without it and logs a
+  warning when it starts with it). It is refused outside `usgovernment`.
+
+**What the deploy wires.** `AZURE_CLOUD=usgovernment` gives the bot, from the cloud profile
+(`packages/core/src/cloud.ts`): the authority `https://login.microsoftonline.us/<tenant>`, the Bot Framework scope
+`https://api.botframework.us` for its own replies, and the token service `https://tokengcch.botframework.azure.us`
+for user sign-in. Inbound requests are verified against the Government issuers (`https://api.botframework.us`,
+keys from `login.botframework.azure.us`). `TOKEN_SERVICE_ENDPOINT` is not read; the bot refuses a value that
+differs from the profile.
+
+**Registrations, in the Government clouds.** Create the bot app registration in the GCC High tenant (Entra admin
+center for US Government), and the Azure Bot in the Azure Government portal (`portal.azure.us`); the deploy creates
+the Azure Bot. On the bot's OAuth connection, use the GCC High redirect URL
+`https://tokengcch.botframework.azure.us/.auth/web/redirect` on the app registration, and log in with
+`az cloud set --name AzureUSGovernment` before `az bot authsetting create` (section 3).
+
+**Acceptance check (manual, before anyone relies on the bot).** In the GCC High tenant, with the app package
+uploaded to Teams (`gov.teams.microsoft.us`):
+
+1. Open a 1:1 chat with the bot and ask a question about a document the test user may read. The bot should sign
+   the user in without a prompt (Teams SSO) and answer with citations.
+2. If a sign-in card appears instead, complete it; the bot should then answer the original question.
+3. Ask the same question as a second user with no access to that source. The answer must not use or cite it.
+4. Check the `rag-teams-bot` logs: the startup warning names `usgovernment`/`gcchigh`; there are no 401s on
+   `/api/messages`, no `AADSTS` errors and no token-service errors.
+
+Record the date, tenant, result and the token-service host the Azure Bot's OAuth connection actually uses (the host
+in the sign-in card's URL) here, under "Recorded acceptance runs". If the host is not
+`tokengcch.botframework.azure.us`, correct `botFramework.tokenService` for `usgovernment` in
+`packages/core/src/cloud.ts` and its test, and redeploy.
+
+What to look at when a step fails:
+
+| Symptom                                   | Likely cause                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| `/api/messages` answers 401               | Issuer or audience: the bot app id or tenant, or Teams is not sending Government tokens |
+| Replies fail with `AADSTS500011`/`700016` | The app registration is in the commercial tenant, or `microsoft-app-password` is wrong  |
+| Sign-in card loops or token errors        | The OAuth connection, its redirect URL, or the token service host                       |
+
+**Recorded acceptance runs.** None yet. Until one passes, treat a Government bot as a test deployment.

@@ -197,6 +197,34 @@
       "when": 1805000000000,
       "tag": "0028_source_prompts",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1806000000000,
+      "tag": "0029_document_acl",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1807000000000,
+      "tag": "0030_document_acl_refresh_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1808000000000,
+      "tag": "0031_document_acl_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1809000000000,
+      "tag": "0032_document_acl_written_at",
+      "breakpoints": true
     }
   ]
 }

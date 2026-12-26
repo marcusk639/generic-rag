@@ -73,7 +73,10 @@ const SECRETS = ["ECONNREFUSED", "10.0.0.5", "5432", "rag_admin", "hunter2"];
 
 const SRC = "11111111-1111-1111-1111-111111111111";
 const DOC = "22222222-2222-2222-2222-222222222222";
-const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
+const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
 
 function fakeServer() {
   const handlers = new Map<string, (args: unknown) => Promise<unknown>>();

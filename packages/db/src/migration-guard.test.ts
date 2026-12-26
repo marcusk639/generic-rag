@@ -363,7 +363,7 @@ describe("drizzle migration guard — 0028 source prompts", () => {
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
+    expect(i).toBe(27);
     expect(journal.entries[i]!.idx).toBe(27);
     expect(journal.entries[i]!.when).toBe(1805000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0027_protected_terms");
@@ -390,5 +390,111 @@ describe("drizzle migration guard — 0028 source prompts", () => {
       ].map((m) => `${m[1]}.${m[2]}`),
     ).toEqual(["audit_log.source_prompt_id"]);
     expect(text).not.toMatch(/source_prompt_id" uuid REFERENCES/i);
+  });
+});
+
+describe("drizzle migration guard — 0029 document ACL", () => {
+  const TAG = "0029_document_acl";
+
+  it("is journaled as idx 28 at when 1806000000000, after 0028", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(28);
+    expect(journal.entries[i]!.idx).toBe(28);
+    expect(journal.entries[i]!.when).toBe(1806000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0028_source_prompts");
+  });
+
+  it("is additive: one enum, two document columns, one table, no drops", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ");
+    expect(text).not.toMatch(/\b(DROP|RENAME|TRUNCATE|UPDATE)\b/i);
+    expect(text).toMatch(
+      /CREATE TYPE acl_mode AS ENUM \('source', 'document'\)/,
+    );
+    // Existing rows default to today's per-source behaviour.
+    expect(text).toMatch(/acl_mode acl_mode NOT NULL DEFAULT 'source'/);
+    expect([...text.matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1])).toEqual([
+      "document_acl_entries",
+    ]);
+    expect(text).toMatch(/REFERENCES documents\(id\) ON DELETE CASCADE/);
+  });
+});
+
+describe("drizzle migration guard — 0030 ACL refresh index", () => {
+  const TAG = "0030_document_acl_refresh_index";
+
+  it("is journaled as idx 29 at when 1807000000000, after 0029", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(29);
+    expect(journal.entries[i]!.idx).toBe(29);
+    expect(journal.entries[i]!.when).toBe(1807000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0029_document_acl");
+  });
+
+  it("is one partial index on documents and nothing else", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      "CREATE INDEX documents_acl_refresh_idx ON documents (source_id, id) WHERE acl_mode = 'document';",
+    );
+  });
+});
+
+describe("drizzle migration guard — 0031 ACL revision", () => {
+  const TAG = "0031_document_acl_revision";
+
+  it("is journaled as idx 30 at when 1808000000000, after 0030", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(30);
+    expect(journal.entries[i]!.idx).toBe(30);
+    expect(journal.entries[i]!.when).toBe(1808000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0030_document_acl_refresh_index");
+  });
+
+  it("only adds one NOT NULL column with a default", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      "ALTER TABLE documents ADD COLUMN acl_revision bigint NOT NULL DEFAULT 0;",
+    );
+  });
+});
+
+describe("drizzle migration guard — 0032 ACL written-at", () => {
+  const TAG = "0032_document_acl_written_at";
+
+  it("is journaled as idx 31 at when 1809000000000, last, after 0031", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(31);
+    expect(journal.entries[i]!.when).toBe(1809000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0031_document_acl_revision");
+  });
+
+  it("only adds one nullable timestamptz column", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      "ALTER TABLE documents ADD COLUMN acl_written_at timestamptz;",
+    );
   });
 });

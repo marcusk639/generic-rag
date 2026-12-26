@@ -95,7 +95,11 @@ export function servableDocumentPredicate(
   )`;
 }
 
-/** Whether one document may be served right now. */
+/**
+ * Whether one document may be served right now under the LABEL policy. This
+ * is the label half only: the per-document ACL is `isDocumentReadableBy`
+ * (acl-enforcement.ts), and a fetch-by-id path needs both, plus source scope.
+ */
 export async function isDocumentServable(
   db: Db,
   documentId: string,

@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "fs";
 import { join } from "path";
 import { z } from "zod";
 import { parsePrincipalsConfig } from "./access-control.js";
+import { aclFromEnv, assertAclConfig } from "./acl-env.js";
 import {
   parseClaimList,
   parseInternalScopeSigners,
@@ -15,7 +16,9 @@ import {
   contentScreenFromEnv,
 } from "./config-screen.js";
 import {
+  assertAzureOpenAIHostInCloud,
   assertGenerationHostGated,
+  loadMicrosoftConfig,
   azureGenerationApiKey,
   defaultGenerationCeiling,
   generationModel,
@@ -365,14 +368,7 @@ export function loadConfig(
           : undefined;
   const azure = provider === "azure-openai" ? loadAzureConfig(env) : undefined;
 
-  const microsoft =
-    env.MS_TENANT_ID && env.MS_CLIENT_ID && env.MS_CLIENT_SECRET
-      ? {
-          tenantId: env.MS_TENANT_ID,
-          clientId: env.MS_CLIENT_ID,
-          clientSecret: env.MS_CLIENT_SECRET,
-        }
-      : undefined;
+  const microsoft = loadMicrosoftConfig(env);
 
   const google =
     env.GOOGLE_SERVICE_ACCOUNT_JSON ||
@@ -437,6 +433,9 @@ export function loadConfig(
           ? "test"
           : "development",
     databaseSsl: env.DATABASE_SSL || undefined,
+    azureClientId: env.AZURE_CLIENT_ID || undefined,
+    databaseAuth: (env.DATABASE_AUTH || undefined) as
+      "password" | "entra" | undefined,
     embedding: {
       provider,
       // Provider-aware, and `||` not `??`.
@@ -515,6 +514,12 @@ export function loadConfig(
       minDenseSimilarity: env.RETRIEVAL_MIN_DENSE_SIMILARITY
         ? Number(env.RETRIEVAL_MIN_DENSE_SIMILARITY)
         : undefined,
+      hnswIterativeScan: env.HNSW_ITERATIVE_SCAN as
+        "off" | "strict_order" | "relaxed_order" | undefined,
+      hnswMaxScanTuples:
+        env.HNSW_MAX_SCAN_TUPLES !== undefined
+          ? Number(env.HNSW_MAX_SCAN_TUPLES)
+          : undefined,
     },
     rerank: {
       provider: (env.RERANK_PROVIDER ?? "none") as
@@ -541,6 +546,14 @@ export function loadConfig(
     },
 
     contentScreen: contentScreenFromEnv(env),
+
+    cloud: {
+      azure: env.AZURE_CLOUD as "public" | "usgovernment" | undefined,
+      m365: env.M365_CLOUD as
+        "commercial" | "gcc" | "gcchigh" | "dod" | undefined,
+    },
+
+    acl: aclFromEnv(env),
 
     labels: { neverAllow: parseNeverAllowLabels(env.LABELS_NEVER_ALLOW) },
 
@@ -639,10 +652,26 @@ export function loadConfig(
       );
     }
     assertGenerationHostGated(cfg.generation);
+    // Both share AZURE_OPENAI_ENDPOINT; each is checked when it is in use.
+    if (cfg.embedding.azure) {
+      assertAzureOpenAIHostInCloud(
+        cfg.embedding.azure.endpoint,
+        cfg.cloud.azure,
+        "AZURE_OPENAI_ENDPOINT",
+      );
+    }
+    if (cfg.generation?.azure) {
+      assertAzureOpenAIHostInCloud(
+        cfg.generation.azure.endpoint,
+        cfg.cloud.azure,
+        "AZURE_OPENAI_ENDPOINT",
+      );
+    }
   }
 
   assertContentScreenConfig(cfg.contentScreen, cfg.complianceMode);
   assertObjectStoreConfig(cfg.objectStore, cfg.environment);
+  assertAclConfig(cfg);
 
   return cfg;
 }

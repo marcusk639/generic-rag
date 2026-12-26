@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Production image for @rag/teams-bot (Express + botbuilder CloudAdapter).
+# Production image for @rag/teams-bot (Express + Microsoft 365 Agents SDK).
 # Build from the REPO ROOT context (pnpm workspace with internal @rag/* deps):
 #   docker build -f apps/teams-bot/Dockerfile -t rag-teams-bot .
 
@@ -38,7 +38,7 @@ COPY --from=pruner --chown=node:node /deploy .
 USER node
 ENV NODE_ENV=production
 
-# Bot Framework CloudAdapter listens here for POST /api/messages; the
+# The Agents SDK CloudAdapter listens here for POST /api/messages; the
 # platform/compose healthcheck hits GET /health on the same port.
 EXPOSE 3978
 

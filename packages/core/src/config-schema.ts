@@ -6,6 +6,7 @@ import {
   ObjectStoreConfigSchema,
 } from "./object-store-config.js";
 import { OidcConfig } from "./oidc-auth.js";
+import { isIanaTimeZone } from "./acl-env.js";
 
 const MAX_ORIGINAL_BYTES_MESSAGE =
   "MCP_MAX_ORIGINAL_BYTES must be a positive whole number of bytes";
@@ -56,6 +57,15 @@ export const Config = z
      * connection instead of encrypting it.
      */
     databaseSsl: z.enum(["disable", "require", "no-verify"]).optional(),
+    /**
+     * DATABASE_AUTH (D-41): `password` uses DATABASE_URL's password; `entra`
+     * sends a Microsoft Entra token from the workload's managed identity
+     * (AZURE_CLIENT_ID) for the cloud's Postgres scope, and DATABASE_URL
+     * names the Entra role with no password.
+     */
+    databaseAuth: z.enum(["password", "entra"]).default("password"),
+    /** AZURE_CLIENT_ID: the workload's user-assigned managed identity, if any. */
+    azureClientId: z.string().min(1).optional(),
 
     embedding: z.object({
       provider: z.enum(["gemini", "openai", "local", "azure-openai"]),
@@ -254,6 +264,17 @@ export const Config = z
         .prefault({}),
       /** /ask relevance floor (RETRIEVAL_MIN_DENSE_SIMILARITY). Unset = off. */
       minDenseSimilarity: z.number().min(-1).max(1).optional(),
+      /**
+       * pgvector `hnsw.iterative_scan` for the dense arm (HNSW_ITERATIVE_SCAN).
+       * A selective filter otherwise leaves fewer than topK rows after
+       * ef_search tuples. strict_order keeps the dense ranks in distance
+       * order, which RRF relies on. Needs pgvector >= 0.8.0 unless `off`.
+       */
+      hnswIterativeScan: z
+        .enum(["off", "strict_order", "relaxed_order"])
+        .default("strict_order"),
+      /** pgvector `hnsw.max_scan_tuples` (HNSW_MAX_SCAN_TUPLES). Unset = pgvector default. */
+      hnswMaxScanTuples: z.number().int().positive().optional(),
     }),
 
     /**
@@ -405,6 +426,46 @@ export const Config = z
       .optional(),
 
     /**
+     * Cloud profile (D-40, cloud.ts). `azure` (AZURE_CLOUD) picks the Azure
+     * data-plane endpoints; `m365` (M365_CLOUD) picks Graph and SharePoint.
+     */
+    cloud: z
+      .object({
+        azure: z.enum(["public", "usgovernment"]).default("public"),
+        m365: z
+          .enum(["commercial", "gcc", "gcchigh", "dod"])
+          .default("commercial"),
+      })
+      .prefault({}),
+
+    /**
+     * Per-document ACLs (D-39; `acl-env.ts`). `enabled` (ACL_ENFORCEMENT)
+     * resolves callers' groups from Graph; `groupCacheSeconds`
+     * (ACL_GROUP_CACHE_SECONDS) bounds how long a resolved set is reused.
+     * `refreshCron`/`refreshTz` (ACL_REFRESH_CRON/_TZ) schedule the worker's
+     * re-read of every enforcing source's document ACLs: a grant revoked in
+     * SharePoint stays served for at most one interval.
+     */
+    acl: z
+      .object({
+        enabled: z.boolean().default(false),
+        groupCacheSeconds: z.number().int().min(30).max(900).default(300),
+        refreshCron: z
+          .string()
+          .regex(
+            /^\S+( \S+){4}$/,
+            "must be a 5-field crontab expression (minute hour day month weekday)",
+          )
+          .default("*/30 * * * *"),
+        refreshTz: z
+          .string()
+          .min(1)
+          .refine(isIanaTimeZone, "must be an IANA time zone, e.g. UTC")
+          .default("UTC"),
+      })
+      .prefault({}),
+
+    /**
      * Sensitivity-label settings that are infrastructure, not company data.
      * The catalogue and the allow-list policy live in the database and are
      * managed through the admin API (see labels.ts).
@@ -542,11 +603,22 @@ export const Config = z
       })
       .optional(),
 
+    /** Microsoft Graph app credentials (MS_*); see `loadMicrosoftConfig`. */
     microsoft: z
       .object({
         tenantId: z.string(),
         clientId: z.string(),
-        clientSecret: z.string(),
+        auth: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("secret"), clientSecret: z.string() }),
+          z.object({
+            kind: z.literal("certificate"),
+            certificatePemPath: z.string(),
+          }),
+          z.object({
+            kind: z.literal("managed-identity"),
+            managedIdentityClientId: z.string(),
+          }),
+        ]),
       })
       .optional(),
 

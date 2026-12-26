@@ -1,3 +1,14 @@
+variable "environment" {
+  type        = string
+  description = "Azure cloud (AZURE_CLOUD): public or usgovernment."
+  default     = "public"
+
+  validation {
+    condition     = contains(["public", "usgovernment"], var.environment)
+    error_message = "environment must be public or usgovernment."
+  }
+}
+
 variable "location" {
   type        = string
   description = "Azure region; the jobs need it explicitly."

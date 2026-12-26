@@ -1,8 +1,14 @@
 export { type ServiceDeps, type Queue } from "./deps.js";
 export {
+  resolveAuthorizationScope,
+  resolveAuthorizationScopeWithAge,
+} from "./authz.js";
+export {
   AccessGroupForbiddenError,
   GenerationNotConfiguredError,
   LabelAdminForbiddenError,
+  PermissionEnforcementForbiddenError,
+  PermissionEnforcementUnavailableError,
   ProtectedTermsForbiddenError,
 } from "./errors.js";
 export { searchDocuments, type SearchInput } from "./search.js";
@@ -51,8 +57,11 @@ export {
   triggerSync,
   listPublicSources,
   purgeSource,
+  setPermissionEnforcement,
   stageUpload,
   type CreateSourceInput,
+  type SetPermissionEnforcementInput,
+  type SetPermissionEnforcementResult,
   type StagedFile,
   type StageUploadResult,
   type TriggerSyncInput,

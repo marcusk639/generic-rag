@@ -30,6 +30,8 @@ vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getDocument: getDocumentMock,
   isDocumentServable: isDocumentServableMock,
+  // The per-document ACL is pinned in `documents.acl.test.ts`.
+  isDocumentReadableBy: vi.fn(async () => true),
 }));
 
 const DOC_ID = "doc-1";
@@ -44,7 +46,10 @@ const ROW = {
   originalSizeBytes: 10,
   metadata: {},
 };
-const RESTRICTED: AuthorizationScope = { enforcedSourceIds: ["other-src"] };
+const RESTRICTED: AuthorizationScope = {
+  enforcedSourceIds: ["other-src"],
+  aclPrincipals: [],
+};
 const NOT_FOUND = `Document ${DOC_ID} not found`;
 const NOT_STORED = `Original file for document ${DOC_ID} is not available for download`;
 /** Provider text: names an account and a request id. Must never leave. */
@@ -294,7 +299,7 @@ describe("getDocumentDownload", () => {
     await getDocumentDownload(
       deps,
       DOC_ID,
-      { enforcedSourceIds: [SOURCE_ID] },
+      { enforcedSourceIds: [SOURCE_ID], aclPrincipals: [] },
       caller,
     );
     await settle();
@@ -472,6 +477,53 @@ describe("getDocumentDownloadLink", () => {
       expiresInSeconds: requested,
     });
     expect(sign.mock.calls[0]![1].expiresInSeconds).toBe(expected);
+  });
+
+  it.each([
+    [
+      "a document under per-document ACL is clamped",
+      "document",
+      3600,
+      undefined,
+      300,
+    ],
+    [
+      "a per-document ACL link may still be shortened",
+      "document",
+      3600,
+      60,
+      60,
+    ],
+    [
+      "a per-document ACL request above the cap is clamped",
+      "document",
+      3600,
+      9999,
+      300,
+    ],
+    [
+      "a source-mode document keeps the configured TTL",
+      "source",
+      3600,
+      undefined,
+      3600,
+    ],
+  ])("%s", async (_case, aclMode, ttl, requested, expected) => {
+    getDocumentMock.mockResolvedValue({ ...ROW, aclMode });
+    const { deps, store } = setup({ ttl });
+    const sign = vi.spyOn(store as FakeObjectStore, "createSignedReadUrl");
+    const link = await getDocumentDownloadLink(
+      deps,
+      DOC_ID,
+      ADMIN_SCOPE,
+      ADMIN_CALLER,
+      requested === undefined ? {} : { expiresInSeconds: requested },
+    );
+    expect(sign.mock.calls[0]![1].expiresInSeconds).toBe(expected);
+    // The reported expiry is the signed one, i.e. the clamped one.
+    expect(link.expiresAt).toEqual(
+      (await sign.mock.results[0]!.value).expiresAt,
+    );
   });
 
   it.each([0, -5, 1.5, Number.NaN])(

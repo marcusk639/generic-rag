@@ -83,7 +83,7 @@ Each cross-cutting concern has exactly one owner. Apps are thin input/output ada
 | `apps/mcp`           | Agent-facing MCP server: seven tools plus a `documents://{id}` resource, over stdio or Streamable HTTP.                                                    | `CoreDeps`                                                                                             |
 | `apps/worker`        | pg-boss consumer for `rag.sync_source`, plus two scheduled jobs: `rag.docs_gap_digest` and `rag.ship_audit_log`.                                           | `CoreDeps` plus parser, chunker, connectors, scanner pack                                              |
 | `apps/web` (Next.js) | Chat UI with a server-side BFF. It signs a 60-second per-user scope-assertion JWT and calls the API. See [`apps/web/AGENTS.md`](../../apps/web/AGENTS.md). | API over HTTP; reads `@rag/db` only to resolve grants (`resolveSourceIdsForUser`) and for the admin UI |
-| `apps/teams-bot`     | Teams bot with Entra SSO and Adaptive Cards. Single instance only (`MemoryStorage`).                                                                       | API over HTTP; reads `@rag/db` only to resolve grants                                                  |
+| `apps/teams-bot`     | Teams bot with Entra SSO and Adaptive Cards. Replicas share state in Blob (`BlobsStorageV2`, versioned writes).                                            | API over HTTP; reads `@rag/db` only to resolve grants                                                  |
 | `services/parser-py` | FastAPI sidecar that converts any format to markdown plus tables. The only Python in the system.                                                           | Called by the worker (`HttpParserClient`)                                                              |
 | Postgres + pgvector  | All state, including the `pgboss` schema, which pg-boss creates on first connect.                                                                          | —                                                                                                      |
 
@@ -491,8 +491,9 @@ once by `buildAuthProvider(config, logger)` in `@rag/runtime` and selected by `A
 
 `Principal` (`packages/core/src/access-control.ts`) is either `{ kind: "admin" }` or
 `{ kind: "scoped", allowedSourceIds, subject? }`. `subject` is the verified Entra `oid`, taken from
-the internal-scope JWT's `sub`. It exists only to attribute `audit_log` rows; it never affects
-access. `principalToScope` turns a principal into an `AuthorizationScope`:
+the internal-scope JWT's `sub` or the OIDC `oid` claim. It attributes `audit_log` rows and is the
+caller's identity for per-document access lists (below). `principalToScope` turns a principal into
+an `AuthorizationScope`:
 
 | `enforcedSourceIds` | Meaning                                                             |
 | ------------------- | ------------------------------------------------------------------- |
@@ -531,6 +532,45 @@ access. `principalToScope` turns a principal into an `AuthorizationScope`:
 - `GET /documents/:id/download`
 - the MCP `get_document` tool
 - the MCP `documents://{id}` resource
+
+### Per-document access lists (D-39)
+
+Source scope decides which sources a caller may read. A SharePoint source with
+`enforcePermissions` also copies each item's SharePoint permissions, so a caller reads only the
+documents SharePoint lets them read. The decision is
+[D-39](./DECISIONS.md#d-39-per-document-access-lists-with-a-fail-closed-acl-mode).
+
+- **Two modes per document** (`documents.acl_mode`). `source` documents are served to anyone with
+  the source in scope, as before. `document` documents are served only when the caller's principals
+  intersect the document's rows in `document_acl_entries`.
+- **Principals** are `user:<oid>`, `group:<oid>` and `tenant:<tenantId>` (everyone in the tenant
+  except guests). They are written at ingestion by the SharePoint connector
+  (`packages/connectors/src/sharepoint/permissions.ts`). Entra groups are stored as groups;
+  SharePoint site groups are expanded into their members through SharePoint REST and never stored.
+  `anonymous` and `organization` sharing links are ignored, so they never widen access.
+- **Fail closed.** A permission read that fails, or a grant that cannot be mapped, stores the
+  document in `document` mode with zero entries. Nobody scoped reads it until a later read
+  succeeds.
+- **Caller principals** are resolved per request (per session for MCP over HTTP) from Microsoft
+  Graph `transitiveMemberOf`, every page, never from the token's `groups` claim. The answer is
+  cached for `ACL_GROUP_CACHE_SECONDS` (`packages/connectors/src/microsoft/group-resolver.ts`). If
+  Graph cannot answer, the request fails with HTTP 503 (`GroupResolutionError`); it is never served
+  with a guessed set. Without a subject, with enforcement off, or on a shared (Teams channel) token,
+  the caller gets no principals and reads `source` documents only.
+- **Enforced in SQL** on every read path: `aclPredicate` runs inside both candidate CTEs of
+  `hybridSearch`, so `/search`, `/ask` and MCP `search_documents` never see a hidden chunk, and
+  `isDocumentReadableBy` guards `GET /documents/:id`, the download routes and MCP `get_document`
+  with the identical not-found above (`packages/db/src/acl-enforcement.ts`).
+- **Staleness is bounded.** A grant revoked in SharePoint stops being served after the next
+  `rag.refresh_acls` run (every `ACL_REFRESH_CRON`, `apps/worker/src/handlers/refresh-acls.ts`). A
+  removed group membership stops being served after `ACL_GROUP_CACHE_SECONDS`; an MCP session
+  holding directory principals is retired `ACL_GROUP_CACHE_SECONDS` after its directory read
+  (`CallerDirectoryFacts.resolvedAt`), when the cache entry it came from also expires.
+- **Fidelity suite.** `tests/e2e/src/specs/document-acl.spec.ts` drives the real connector and the
+  real group resolver against an in-memory tenant with six permission patterns and asserts every
+  read path for every identity. It can be pointed at a live site with `E2E_ACL_TARGET=live`
+  (`tests/e2e/src/helpers/acl-fidelity-live.ts`); that live run is the Phase 2 gate and has not
+  run yet.
 
 ## Startup gates
 
@@ -633,9 +673,11 @@ These were hard-won and are easy to break by accident. Each is enforced in the p
 
 - **Not a chat platform.** It offers search and grounded Q&A. `/ask` accepts bounded client-held
   `history`, used only to rewrite the retrieval query. There are no server-side sessions.
-- **Not a document-level ACL system.** Scope is per source. There is no per-document SharePoint
-  permission enforcement; that gap is tracked in [`../KNOWN-ISSUES.md`](../KNOWN-ISSUES.md). For
-  finer-grained authorization, wrap retrieval in your own layer.
+- **Not a general permission system.** Per-document access lists exist only for SharePoint sources
+  with `enforcePermissions` (see
+  [Per-document access lists](#per-document-access-lists-d-39)); every other connector is scoped
+  per source. Permissions are copied and refreshed on a schedule, not checked live in SharePoint at
+  query time.
 - **Not an agent or generation framework.** `/ask` is single-shot. Query decomposition, multi-hop
   reasoning and tool use belong in the consuming app, built on `/search`.
 - **Not a reranking system by default.** Reranking is built and configured off.

@@ -25,6 +25,18 @@ describe("egressHosts", () => {
     expect(hosts).toContain("settings.sdk.monitor.azure.com");
   });
 
+  it("leaves the unverified App Insights settings host out in Azure Government", () => {
+    const hosts = egressHosts(
+      exampleSettings({
+        cloud: { azure: "usgovernment", m365: "gcchigh" },
+        location: "usgovvirginia",
+        features: { appInsights: true, teamsBot: false },
+      }),
+      exampleOutputs(),
+    );
+    expect(hosts).not.toContain("settings.sdk.monitor.azure.com");
+  });
+
   it("adds the content scanner app host when the scanner is on", () => {
     const on = egressHosts(
       exampleSettings({ features: { contentScanner: true } }),

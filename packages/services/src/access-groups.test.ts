@@ -33,7 +33,10 @@ const { AccessGroupForbiddenError } = await import("./errors.js");
 
 const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
 const deps = { db: {}, logger } as unknown as ServiceDeps;
-const SCOPED: AuthorizationScope = { enforcedSourceIds: ["s1"] };
+const SCOPED: AuthorizationScope = {
+  enforcedSourceIds: ["s1"],
+  aclPrincipals: [],
+};
 const GROUP = { id: "g1", name: "Finance" };
 const ACTOR = "ops-admin";
 

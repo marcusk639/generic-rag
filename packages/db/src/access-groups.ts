@@ -1,14 +1,14 @@
 import { and, asc, desc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
 import type { Db } from "./client.js";
+import { sources } from "./schema.js";
 import {
   accessGroupMembers,
   accessGroupSources,
   accessGroups,
-  sources,
   type AccessGroup,
   type AccessGroupMember,
   type AccessGroupSourceGrant,
-} from "./schema.js";
+} from "./schema-access.js";
 
 // ---------------------------------------------------------------------------
 // Access groups: the catalogue, memberships (user ↔ group) and group grants

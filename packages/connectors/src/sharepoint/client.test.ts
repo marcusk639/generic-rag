@@ -1,11 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConnectorAuthError, ConnectorTransientError } from "@rag/core";
+import {
+  ConnectorAuthError,
+  ConnectorTransientError,
+  graphEndpoints,
+} from "@rag/core";
 import { createRetryPolicy } from "../util/retry.js";
 import { GraphClient } from "./client.js";
+import { resetTokenProviders } from "../microsoft/token-provider.js";
+
+const msal = vi.hoisted(() => ({
+  configs: [] as { auth: { authority: string } }[],
+  scopes: [] as string[][],
+}));
 
 vi.mock("@azure/msal-node", () => ({
   ConfidentialClientApplication: class {
-    async acquireTokenByClientCredential() {
+    constructor(config: { auth: { authority: string } }) {
+      msal.configs.push(config);
+    }
+    async acquireTokenByClientCredential(req: { scopes: string[] }) {
+      msal.scopes.push(req.scopes);
       return {
         accessToken: "tok",
         expiresOn: new Date(Date.now() + 3_600_000),
@@ -14,7 +28,59 @@ vi.mock("@azure/msal-node", () => ({
   },
 }));
 
-const CREDS = { tenantId: "t", clientId: "c", clientSecret: "s" };
+const CREDS = {
+  tenantId: "t",
+  clientId: "c",
+  auth: { kind: "secret" as const, clientSecret: "s" },
+  endpoints: graphEndpoints("commercial"),
+  tokenExchangeAudience: "api://AzureADTokenExchange",
+};
+
+afterEach(() => {
+  resetTokenProviders();
+});
+
+describe("GraphClient cloud profile", () => {
+  it("GraphClient requests https://graph.microsoft.us/.default against login.microsoftonline.us when m365 is gcchigh", async () => {
+    msal.configs.length = 0;
+    msal.scopes.length = 0;
+    const fetchImpl = vi.fn(async (_url: string) => Response.json({}));
+    const graph = new GraphClient(
+      { ...CREDS, endpoints: graphEndpoints("gcchigh") },
+      { fetch: fetchImpl as unknown as typeof fetch, retry: noWait() },
+    );
+    await graph.getJson("/sites/root");
+    expect(msal.configs[0]?.auth.authority).toBe(
+      "https://login.microsoftonline.us/t",
+    );
+    expect(msal.scopes[0]).toEqual(["https://graph.microsoft.us/.default"]);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(
+      "https://graph.microsoft.us/v1.0/sites/root",
+    );
+  });
+
+  it("follows a DoD Graph nextLink when m365 is dod", async () => {
+    const fetchImpl = vi.fn(async (_url: string) => Response.json({}));
+    const graph = new GraphClient(
+      { ...CREDS, endpoints: graphEndpoints("dod") },
+      { fetch: fetchImpl as unknown as typeof fetch, retry: noWait() },
+    );
+    const next =
+      "https://dod-graph.microsoft.us/v1.0/drives/d/root/delta?token=x";
+    await graph.getJson(next);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(next);
+  });
+
+  it("still refuses a link off every Graph host", async () => {
+    const graph = new GraphClient(
+      { ...CREDS, endpoints: graphEndpoints("dod") },
+      { fetch: vi.fn() as unknown as typeof fetch, retry: noWait() },
+    );
+    await expect(
+      graph.getJson("https://evil.example/v1.0/drives"),
+    ).rejects.toThrow(ConnectorAuthError);
+  });
+});
 const noWait = () => createRetryPolicy({ sleep: async () => {} });
 
 function client(...responses: Response[]) {
@@ -161,5 +227,33 @@ describe("GraphClient.postAction", () => {
     await expect(
       graph.postAction("https://evil.example/x", { timeoutMs: 1000 }),
     ).rejects.toBeInstanceOf(ConnectorAuthError);
+  });
+});
+
+describe("GraphClient.getJson options", () => {
+  it("sends extra headers without letting them replace Authorization or Accept", async () => {
+    const { graph, fetchImpl } = client(Response.json({ ok: true }));
+    await graph.getJson("/x", {
+      headers: {
+        Prefer: "a",
+        Authorization: "Bearer stolen",
+        Accept: "text/html",
+      },
+    });
+    const headers = fetchImpl.mock.calls[0]?.[1]?.headers as Record<
+      string,
+      string
+    >;
+    expect(headers.Prefer).toBe("a");
+    expect(headers.Authorization).toBe("Bearer tok");
+    expect(headers.Accept).toBe("application/json");
+  });
+
+  it("applies timeoutMs as an abort signal on each attempt, and none without it", async () => {
+    const { graph, fetchImpl } = client(Response.json({}), Response.json({}));
+    await graph.getJson("/x", { timeoutMs: 30_000 });
+    await graph.getJson("/x");
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(fetchImpl.mock.calls[1]?.[1]?.signal).toBeUndefined();
   });
 });

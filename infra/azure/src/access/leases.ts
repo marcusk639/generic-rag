@@ -24,6 +24,8 @@ export interface AccessDeps {
   sleep: (ms: number) => Promise<void>;
   now: () => Date;
   publicIp: () => Promise<string>;
+  /** On the in-VNet runner (RAG_RUNNER_IN_VNET=1): no lease is ever opened. */
+  inVnet: boolean;
 }
 
 export const LEASE_TAG_PREFIX = "rag-jit-";

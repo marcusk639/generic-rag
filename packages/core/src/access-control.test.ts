@@ -4,6 +4,7 @@ import {
   computeEnforcedSourceIds,
   DENY_ALL_SCOPE,
   effectiveSourceFilter,
+  enforcedAclPrincipals,
   isSourceAllowed,
   parsePrincipalsConfig,
   principalToScope,
@@ -145,8 +146,14 @@ describe("resolvePrincipal", () => {
     ];
     const pA = resolvePrincipal("tokenA", [], principals);
     const pB = resolvePrincipal("tokenB", [], principals);
-    expect(pA && principalToScope(pA)).toEqual({ enforcedSourceIds: ["s1"] });
-    expect(pB && principalToScope(pB)).toEqual({ enforcedSourceIds: ["s2"] });
+    expect(pA && principalToScope(pA)).toEqual({
+      enforcedSourceIds: ["s1"],
+      aclPrincipals: [],
+    });
+    expect(pB && principalToScope(pB)).toEqual({
+      enforcedSourceIds: ["s2"],
+      aclPrincipals: [],
+    });
     // Distinct tokens must never collapse to the same scope.
     expect(principalToScope(pA!)).not.toEqual(principalToScope(pB!));
   });
@@ -157,23 +164,72 @@ describe("computeEnforcedSourceIds / principalToScope", () => {
     expect(computeEnforcedSourceIds({ kind: "admin" })).toBeNull();
     expect(principalToScope({ kind: "admin" })).toEqual({
       enforcedSourceIds: null,
+      aclPrincipals: null,
     });
   });
 
   it("scoped principal => its source ids", () => {
     const p: Principal = { kind: "scoped", allowedSourceIds: ["s1", "s2"] };
     expect(computeEnforcedSourceIds(p)).toEqual(["s1", "s2"]);
-    expect(principalToScope(p)).toEqual({ enforcedSourceIds: ["s1", "s2"] });
+    expect(principalToScope(p)).toEqual({
+      enforcedSourceIds: ["s1", "s2"],
+      aclPrincipals: [],
+    });
   });
 
   it("empty scoped principal => empty array (fail closed, NOT null)", () => {
     const p: Principal = { kind: "scoped", allowedSourceIds: [] };
     expect(computeEnforcedSourceIds(p)).toEqual([]);
-    expect(principalToScope(p)).toEqual({ enforcedSourceIds: [] });
+    expect(principalToScope(p)).toEqual({
+      enforcedSourceIds: [],
+      aclPrincipals: [],
+    });
   });
 
   it("ADMIN_SCOPE is the unrestricted scope", () => {
-    expect(ADMIN_SCOPE).toEqual({ enforcedSourceIds: null });
+    expect(ADMIN_SCOPE).toEqual({
+      enforcedSourceIds: null,
+      aclPrincipals: null,
+    });
+  });
+});
+
+describe("aclPrincipals in the scope (D-39)", () => {
+  it("a scoped principal WITH a subject still gets aclPrincipals [] (B3 fills it)", () => {
+    const p: Principal = {
+      kind: "scoped",
+      allowedSourceIds: ["s1"],
+      subject: "11111111-1111-1111-1111-111111111111",
+    };
+    expect(principalToScope(p).aclPrincipals).toEqual([]);
+  });
+
+  it("DENY_ALL_SCOPE denies documents too", () => {
+    expect(DENY_ALL_SCOPE).toEqual({
+      enforcedSourceIds: [],
+      aclPrincipals: [],
+    });
+  });
+
+  it("enforcedAclPrincipals: admin scope => null; scoped => its principals", () => {
+    expect(enforcedAclPrincipals(ADMIN_SCOPE)).toBeNull();
+    expect(
+      enforcedAclPrincipals({
+        enforcedSourceIds: ["s1"],
+        aclPrincipals: ["user:a"],
+      }),
+    ).toEqual(["user:a"]);
+  });
+
+  it("enforcedAclPrincipals fails closed on a source-scoped scope with a null ACL", () => {
+    // Incoherent (never built by principalToScope): a scoped caller must never
+    // inherit the admin's "no document filter".
+    expect(
+      enforcedAclPrincipals({ enforcedSourceIds: ["s1"], aclPrincipals: null }),
+    ).toEqual([]);
+    expect(
+      enforcedAclPrincipals({ enforcedSourceIds: [], aclPrincipals: null }),
+    ).toEqual([]);
   });
 });
 
@@ -219,18 +275,26 @@ describe("isSourceAllowed", () => {
   });
 
   it("scoped allows a source within the enforced set", () => {
-    const scope: AuthorizationScope = { enforcedSourceIds: ["s1", "s2"] };
+    const scope: AuthorizationScope = {
+      enforcedSourceIds: ["s1", "s2"],
+      aclPrincipals: [],
+    };
     expect(isSourceAllowed(scope, "s1")).toBe(true);
     expect(isSourceAllowed(scope, "s2")).toBe(true);
   });
 
   it("scoped denies a source outside the enforced set", () => {
-    const scope: AuthorizationScope = { enforcedSourceIds: ["s1", "s2"] };
+    const scope: AuthorizationScope = {
+      enforcedSourceIds: ["s1", "s2"],
+      aclPrincipals: [],
+    };
     expect(isSourceAllowed(scope, "s3")).toBe(false);
   });
 
   it("empty enforced set (deny-all / fail closed) denies everything", () => {
     expect(isSourceAllowed(DENY_ALL_SCOPE, "s1")).toBe(false);
-    expect(isSourceAllowed({ enforcedSourceIds: [] }, "anything")).toBe(false);
+    expect(
+      isSourceAllowed({ enforcedSourceIds: [], aclPrincipals: [] }, "anything"),
+    ).toBe(false);
   });
 });

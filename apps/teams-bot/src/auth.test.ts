@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import { AgentApplication } from "@microsoft/agents-hosting";
 import {
-  createSignInCardFactory,
-  createSsoTokenExchanger,
-  createSsoTokenGetter,
-  resolveUserOid,
+  SSO_HANDLER_ID,
   SsoRequiredError,
+  botAuthorization,
+  createSsoTokenGetter,
+  decodeOidFromJwt,
+  resolveUserOid,
 } from "./auth.js";
+import { fakeJwt } from "./test-support.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TurnContext not exercised directly; deps are injected
 const ctx = {} as any;
@@ -31,113 +34,65 @@ describe("resolveUserOid", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Production wiring against a fake UserTokenClient in turnState — the same
-// lookup path (adapter.UserTokenClientKey → turnState) the real CloudAdapter
-// uses, without a live Bot Framework token service.
+// Production wiring against a fake SDK `Authorization` in turnState — the slot
+// `AgentApplication` fills for every routed turn (UserAuthorizationKey).
 // ---------------------------------------------------------------------------
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural fake of the turn context
-function contextWithClient(client: unknown): any {
-  const key = Symbol("UserTokenClientKey");
+function contextWithAuthorization(authorization: unknown): any {
   return {
-    activity: {
-      channelId: "msteams",
-      from: { id: "user-1" },
-      value: undefined,
-    },
-    adapter: { UserTokenClientKey: key },
-    turnState: new Map([[key, client]]),
-  };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural fake of a turn context whose adapter has no UserTokenClientKey (e.g. TestAdapter)
-function contextWithoutClient(): any {
-  return {
-    activity: { channelId: "msteams", from: { id: "u" } },
-    adapter: {},
-    turnState: new Map(),
+    turnState: new Map([
+      [AgentApplication.UserAuthorizationKey, authorization],
+    ]),
   };
 }
 
 describe("createSsoTokenGetter", () => {
-  it("returns the token from getUserToken(userId, connectionName, channelId, '')", async () => {
-    const getUserToken = vi.fn(async () => ({ token: "aad-jwt" }));
-    const context = contextWithClient({ getUserToken });
-    expect(await createSsoTokenGetter("conn")(context)).toBe("aad-jwt");
-    expect(getUserToken).toHaveBeenCalledWith("user-1", "conn", "msteams", "");
+  it("reads the user's token from the SDK's SSO handler", async () => {
+    const getToken = vi.fn(async () => ({ token: "aad-jwt" }));
+    const context = contextWithAuthorization({ getToken });
+    expect(await createSsoTokenGetter()(context)).toBe("aad-jwt");
+    expect(getToken).toHaveBeenCalledWith(context, SSO_HANDLER_ID);
   });
   it("returns null (fail closed) when the token service throws", async () => {
-    const context = contextWithClient({
-      getUserToken: vi.fn(async () => {
+    const context = contextWithAuthorization({
+      getToken: vi.fn(async () => {
         throw new Error("no token for user");
       }),
     });
-    expect(await createSsoTokenGetter("conn")(context)).toBeNull();
+    expect(await createSsoTokenGetter()(context)).toBeNull();
   });
-  it("returns null when no UserTokenClient is available (e.g. TestAdapter)", async () => {
+  it("returns null when the user has no token", async () => {
+    const context = contextWithAuthorization({
+      getToken: vi.fn(async () => ({ token: undefined })),
+    });
+    expect(await createSsoTokenGetter()(context)).toBeNull();
+  });
+  it("returns null when the turn carries no user authorization", async () => {
     expect(
-      await createSsoTokenGetter("conn")(contextWithoutClient()),
+      await createSsoTokenGetter()({ turnState: new Map() } as never),
     ).toBeNull();
   });
 });
 
-describe("createSsoTokenExchanger", () => {
-  it("exchanges the invoke's SSO token via exchangeToken(userId, connectionName, channelId, { token })", async () => {
-    const exchangeToken = vi.fn(async () => ({ token: "exchanged-jwt" }));
-    const context = contextWithClient({ exchangeToken });
-    expect(await createSsoTokenExchanger("conn")(context, "sso-tok")).toBe(
-      "exchanged-jwt",
-    );
-    expect(exchangeToken).toHaveBeenCalledWith("user-1", "conn", "msteams", {
-      token: "sso-tok",
-    });
+describe("decodeOidFromJwt", () => {
+  it("reads the oid claim", () => {
+    expect(decodeOidFromJwt(fakeJwt({ oid: "oid-9" }))).toBe("oid-9");
   });
-  it("falls back to getUserToken when the exchange was already redeemed (middleware)", async () => {
-    const context = contextWithClient({
-      exchangeToken: vi.fn(async () => {
-        throw new Error("token already redeemed");
-      }),
-      getUserToken: vi.fn(async () => ({ token: "cached-jwt" })),
-    });
-    expect(await createSsoTokenExchanger("conn")(context, "sso-tok")).toBe(
-      "cached-jwt",
-    );
-  });
-  it("returns null (fail closed) when both exchange and lookup fail", async () => {
-    const context = contextWithClient({
-      exchangeToken: vi.fn(async () => {
-        throw new Error("consent required");
-      }),
-      getUserToken: vi.fn(async () => undefined),
-    });
-    expect(
-      await createSsoTokenExchanger("conn")(context, "sso-tok"),
-    ).toBeNull();
+  it("returns null without an oid or for garbage", () => {
+    expect(decodeOidFromJwt(fakeJwt({ upn: "a@b.c" }))).toBeNull();
+    expect(decodeOidFromJwt(fakeJwt({ oid: "" }))).toBeNull();
+    expect(decodeOidFromJwt("not-a-jwt")).toBeNull();
   });
 });
 
-describe("createSignInCardFactory", () => {
-  it("builds an OAuthCard from getSignInResource(connectionName, activity, '')", async () => {
-    const getSignInResource = vi.fn(async () => ({
-      signInLink: "https://token.botframework.com/signin",
-      tokenExchangeResource: { id: "res-1", uri: "api://botid-x/scope" },
-    }));
-    const context = contextWithClient({ getSignInResource });
-    const card = await createSignInCardFactory("conn")(context);
-    expect(getSignInResource).toHaveBeenCalledWith(
-      "conn",
-      context.activity,
-      "",
-    );
-    expect(card.contentType).toContain("card.oauth");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- OAuthCard content shape
-    const content = card.content as any;
-    expect(content.connectionName).toBe("conn");
-    expect(content.tokenExchangeResource?.id).toBe("res-1");
-  });
-  it("throws (fail closed) when no UserTokenClient is available", async () => {
-    await expect(
-      createSignInCardFactory("conn")(contextWithoutClient()),
-    ).rejects.toThrow();
+describe("botAuthorization", () => {
+  it("is one Azure Bot SSO handler on the OAuth connection setting, with SSO on", () => {
+    expect(botAuthorization("kb-bot-sso")).toEqual({
+      [SSO_HANDLER_ID]: expect.objectContaining({
+        azureBotOAuthConnectionName: "kb-bot-sso",
+        enableSso: true,
+      }),
+    });
   });
 });

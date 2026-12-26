@@ -24,6 +24,7 @@ import {
   ObjectNotFoundError,
   ObjectStoreError,
   ValidationError,
+  azureEndpoints,
   isLoopbackHost,
 } from "@rag/core";
 import { attachmentDisposition, storeFailure } from "./provider-shared.js";
@@ -47,6 +48,11 @@ export interface AzureBlobObjectStoreOptions {
   auth: "managed-identity" | "connection-string";
   /** User-assigned identity; unset = system-assigned or the default chain. */
   managedIdentityClientId?: string;
+  /**
+   * Entra token scope for managed identity (`azureEndpoints(AZURE_CLOUD)
+   * .storageScope`). Unset = the public cloud's.
+   */
+  storageScope?: string;
   /** Only with `auth: "connection-string"` (Azurite in dev and tests). */
   connectionString?: string;
   /** Prepended to every logical key. */
@@ -301,7 +307,10 @@ function buildServiceClient(
   const credential = opts.managedIdentityClientId
     ? new ManagedIdentityCredential({ clientId: opts.managedIdentityClientId })
     : new DefaultAzureCredential();
-  return new BlobServiceClient(opts.accountUrl, credential);
+  // The SDK defaults the token audience to the public cloud's storage scope.
+  return new BlobServiceClient(opts.accountUrl, credential, {
+    audience: opts.storageScope ?? azureEndpoints("public").storageScope,
+  });
 }
 
 /** The slice of the SDK's core request pipeline the egress policy needs. */

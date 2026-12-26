@@ -33,6 +33,15 @@ describe("getScopeAssertionToken", () => {
     expect(payload.allowedSourceIds).toEqual(["src-1", "src-2"]);
   });
 
+  it("a web session is one person: the token carries the subject and no shared claim", async () => {
+    process.env.INTERNAL_SCOPE_JWT_SECRET = SECRET;
+    const token = await getScopeAssertionToken("oid-with-access");
+    const { decodeJwt } = await import("jose");
+    const payload = decodeJwt(token);
+    expect(payload.sub).toBe("oid-with-access");
+    expect(payload).not.toHaveProperty("shared");
+  });
+
   it("mints a deny-all token when the user has no assignments", async () => {
     process.env.INTERNAL_SCOPE_JWT_SECRET = SECRET;
     const token = await getScopeAssertionToken("oid-with-no-access");

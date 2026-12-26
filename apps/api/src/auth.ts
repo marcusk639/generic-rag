@@ -1,4 +1,4 @@
-import type { AuthProvider, Principal } from "@rag/core";
+import type { AuthProvider, GroupResolver, Principal } from "@rag/core";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 /**
@@ -16,6 +16,13 @@ const PUBLIC_PATHS = new Set<string>(["/health", "/ready"]);
 declare module "fastify" {
   interface FastifyRequest {
     principal?: Principal;
+  }
+  interface FastifyInstance {
+    /**
+     * Caller-group resolver for per-document ACLs (`CoreDeps.groupResolver`),
+     * undefined while ACL_ENFORCEMENT is off. Read by `scopeFromRequest`.
+     */
+    groupResolver: GroupResolver | undefined;
   }
 }
 

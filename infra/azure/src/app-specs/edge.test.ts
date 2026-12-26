@@ -4,6 +4,8 @@ import { exampleOutputs, exampleSettings } from "../test-fixtures.js";
 import { buildAppSpecs } from "./index.js";
 import { SECRET_ENV_KEYS } from "./shared.js";
 
+const BOT_SETTINGS = "connections__serviceConnection__settings__";
+
 const TAG = "abc1234";
 const DOMAIN = "example.eastus2.azurecontainerapps.io";
 
@@ -79,6 +81,37 @@ describe("edge app specs", () => {
     expect(off.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
   });
 
+  it("web uses the edge identity for Graph when graphAuth is managed-identity, with no secret", () => {
+    const web = get(
+      specs({ auth: { graphAuth: "managed-identity" } }),
+      "rag-web",
+    );
+    expect(envOf(web).MS_AUTH).toBe("managed-identity");
+    expect(envOf(web).MS_MANAGED_IDENTITY_CLIENT_ID).toBe(
+      exampleOutputs().edgeIdentityClientId,
+    );
+    expect(web.env.map((e) => e.name)).not.toContain("MS_CLIENT_SECRET");
+    expect(web.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
+  });
+
+  it("edge apps carry AZURE_CLIENT_ID", () => {
+    for (const app of ["rag-web", "rag-teams-bot"]) {
+      expect(envOf(get(specs(), app)).AZURE_CLIENT_ID, app).toBe(
+        exampleOutputs().edgeIdentityClientId,
+      );
+    }
+  });
+
+  it("with postgres.auth entra, web and teams-bot connect as the edge role with a token", () => {
+    const list = specs({ postgres: { auth: "entra" } });
+    for (const app of ["rag-web", "rag-teams-bot"]) {
+      const spec = get(list, app);
+      expect(envOf(spec).DATABASE_AUTH, app).toBe("entra");
+      expect(refOf(spec, "DATABASE_URL"), app).toBe("database-url-edge");
+    }
+    expect(refOf(get(specs(), "rag-web"), "DATABASE_URL")).toBe("database-url");
+  });
+
   it("web and teams-bot reach the api by internal name unless the api is external", () => {
     for (const app of ["rag-web", "rag-teams-bot"]) {
       expect(envOf(get(specs(), app)).RAG_API_URL).toBe("http://rag-api");
@@ -88,7 +121,7 @@ describe("edge app specs", () => {
     }
   });
 
-  it("teams-bot is external on 3978 with exactly one replica", () => {
+  it("teams-bot is external on 3978", () => {
     const bot = get(specs(), "rag-teams-bot");
     expect(bot.ingress).toEqual({
       external: true,
@@ -96,23 +129,98 @@ describe("edge app specs", () => {
       allowInsecure: false,
     });
     expect(bot.probePath).toBe("/health");
-    expect([bot.cpu, bot.memory, bot.minReplicas, bot.maxReplicas]).toEqual([
-      "0.5",
-      "1Gi",
-      1,
-      1,
-    ]);
+    expect([bot.cpu, bot.memory]).toEqual(["0.5", "1Gi"]);
     const env = envOf(bot);
-    expect(env.MICROSOFT_APP_ID).toBe("00000000-0000-0000-0000-000000000006");
-    expect(env.MICROSOFT_APP_TENANT_ID).toBe(
+    expect(env[`${BOT_SETTINGS}clientId`]).toBe(
+      "00000000-0000-0000-0000-000000000006",
+    );
+    expect(env[`${BOT_SETTINGS}tenantId`]).toBe(
       "00000000-0000-0000-0000-000000000002",
     );
     expect(env.BOT_ENTRA_SSO_SCOPE).toBe(
       "api://example.invalid/00000000-0000-0000-0000-000000000006/access_as_user",
     );
     expect(env.BOT_OAUTH_CONNECTION_NAME).toBe("sso");
-    expect(refOf(bot, "MICROSOFT_APP_PASSWORD")).toBe("microsoft-app-password");
     expect(env.DATABASE_SSL).toBe("require");
+    expect(env.MICROSOFT_APP_ID).toBeUndefined();
+    expect(env.MICROSOFT_APP_TENANT_ID).toBeUndefined();
+  });
+
+  it("teams bot runs minReplicas 1, maxReplicas 3", () => {
+    const bot = get(specs(), "rag-teams-bot");
+    expect([bot.minReplicas, bot.maxReplicas]).toEqual([1, 3]);
+  });
+
+  it("teams-bot keeps its state in the teams-bot-state container, signed by the edge identity", () => {
+    const bot = get(specs(), "rag-teams-bot");
+    const env = envOf(bot);
+    expect(env.BOT_STATE_CONTAINER_URL).toBe(
+      `${exampleOutputs().blobAccountUrl}/teams-bot-state`,
+    );
+    expect(env.AZURE_CLIENT_ID).toBe(exampleOutputs().edgeIdentityClientId);
+    expect(bot.identity).toBe("edge");
+    expect(envOf(get(specs(), "rag-web")).BOT_STATE_CONTAINER_URL).toBe(
+      undefined,
+    );
+  });
+
+  it("teams-bot signs to Bot Framework with FederatedCredentials through the edge identity by default", () => {
+    const bot = get(specs(), "rag-teams-bot");
+    const env = envOf(bot);
+    expect(env[`${BOT_SETTINGS}authType`]).toBe("FederatedCredentials");
+    expect(env[`${BOT_SETTINGS}federatedClientId`]).toBe(
+      exampleOutputs().edgeIdentityClientId,
+    );
+    expect(env.AZURE_CLIENT_ID).toBe(exampleOutputs().edgeIdentityClientId);
+    expect(bot.identity).toBe("edge");
+  });
+
+  it("no microsoft-app-password secret under FederatedCredentials", () => {
+    const list = specs();
+    const bot = get(list, "rag-teams-bot");
+    expect(bot.env.map((e) => e.name)).not.toContain(
+      `${BOT_SETTINGS}clientSecret`,
+    );
+    expect(bot.env.map((e) => e.name)).not.toContain("MICROSOFT_APP_PASSWORD");
+    expect(list.flatMap((s) => s.secrets.map((x) => x.name))).not.toContain(
+      "microsoft-app-password",
+    );
+  });
+
+  it("a GCC High bot gets the Government cloud and BOT_GOV_ACCEPTANCE=true; a commercial bot gets no acknowledgement", () => {
+    const gov = envOf(
+      get(
+        specs({
+          location: "usgovvirginia",
+          cloud: { azure: "usgovernment", m365: "gcchigh" },
+          auth: { bot: { authType: "ClientSecret", govAcceptance: true } },
+        }),
+        "rag-teams-bot",
+      ),
+    );
+    expect(gov).toMatchObject({
+      AZURE_CLOUD: "usgovernment",
+      M365_CLOUD: "gcchigh",
+      BOT_GOV_ACCEPTANCE: "true",
+      [`${BOT_SETTINGS}authType`]: "ClientSecret",
+    });
+    expect(gov.TOKEN_SERVICE_ENDPOINT).toBeUndefined();
+    const pub = envOf(get(specs(), "rag-teams-bot"));
+    expect(pub.BOT_GOV_ACCEPTANCE).toBeUndefined();
+    expect(pub.AZURE_CLOUD).toBe("public");
+  });
+
+  it("ClientSecret puts the app password on the bot from Key Vault, and no federated id", () => {
+    const bot = get(
+      specs({ auth: { bot: { authType: "ClientSecret" } } }),
+      "rag-teams-bot",
+    );
+    const env = envOf(bot);
+    expect(env[`${BOT_SETTINGS}authType`]).toBe("ClientSecret");
+    expect(refOf(bot, `${BOT_SETTINGS}clientSecret`)).toBe(
+      "microsoft-app-password",
+    );
+    expect(env[`${BOT_SETTINGS}federatedClientId`]).toBeUndefined();
   });
 
   it("teams-bot is absent when features.teamsBot is off", () => {

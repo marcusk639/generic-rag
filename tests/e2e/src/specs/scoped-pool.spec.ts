@@ -79,6 +79,7 @@ describe("E2E: scoped retrieval is not starved by out-of-scope candidates", () =
       embeddingProvider: embedder.name,
       embeddingModel: embedder.model,
       enforcedSourceIds: [smallSource],
+      aclPrincipals: [],
       neverAllowLabels: [],
     });
     expect(results.map((r) => r.document.sourceId)).toEqual([smallSource]);
@@ -93,6 +94,7 @@ describe("E2E: scoped retrieval is not starved by out-of-scope candidates", () =
       embeddingProvider: embedder.name,
       embeddingModel: embedder.model,
       enforcedSourceIds: null,
+      aclPrincipals: null,
       neverAllowLabels: [],
     });
     expect(results).toHaveLength(3);

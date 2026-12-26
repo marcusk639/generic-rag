@@ -126,6 +126,23 @@ describe("deployInfra", () => {
     );
   });
 
+  it("database-url secret contains no password when postgres.auth is entra", async () => {
+    const entra = exampleSettings({ postgres: { auth: "entra" } });
+    const h = deployHarness();
+    await deployInfra(entra, h.deps, { planOnly: false });
+    const fqdn = h.outputs.postgresFqdn;
+    expect(h.secrets.get("database-url")).toBe(
+      `postgresql://id-rag-example-core@${fqdn}:5432/rag`,
+    );
+    expect(h.secrets.get("database-url-edge")).toBe(
+      `postgresql://id-rag-example-edge@${fqdn}:5432/rag`,
+    );
+    const password = h.secrets.get("postgres-admin-password") ?? "";
+    expect(password).not.toBe("");
+    expect(h.secrets.get("database-url")).not.toContain(password);
+    expect(h.secrets.get("database-url-edge")).not.toContain(password);
+  });
+
   it("keeps an existing generated secret and only writes missing ones", async () => {
     const h = deployHarness();
     seededVault(h);

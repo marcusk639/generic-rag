@@ -127,7 +127,7 @@ describe("pumpAskStream over the real service", () => {
       deps,
       { question: "the question" },
       4,
-      { enforcedSourceIds: null },
+      { enforcedSourceIds: null, aclPrincipals: null },
       null,
       { principal: { kind: "admin" }, channel: "web" },
     );

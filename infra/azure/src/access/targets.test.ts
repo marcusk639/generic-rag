@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { exampleOutputs, exampleSettings } from "../test-fixtures.js";
-import { targetResource } from "./targets.js";
+import { leaseTargetsFor, targetResource } from "./targets.js";
 
 const settings = exampleSettings();
 const outputs = exampleOutputs();
@@ -34,6 +34,20 @@ describe("targetResource", () => {
     expect(state.resourceId).toBe(
       `/subscriptions/${sub}/resourceGroups/${settings.terraformState.resourceGroup}/providers/Microsoft.Storage/storageAccounts/${settings.terraformState.storageAccount}`,
     );
+  });
+
+  it("github-hosted phases lease state and keyvault, and apps also acr", () => {
+    expect(leaseTargetsFor("infra", false)).toEqual(["state", "keyvault"]);
+    expect(leaseTargetsFor("apps", false)).toEqual([
+      "state",
+      "keyvault",
+      "acr",
+    ]);
+  });
+
+  it("in-VNet phases lease nothing", () => {
+    expect(leaseTargetsFor("infra", true)).toEqual([]);
+    expect(leaseTargetsFor("apps", true)).toEqual([]);
   });
 
   it("refuses a data-plane target without outputs", () => {

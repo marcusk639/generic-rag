@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "pino";
+import { graphEndpoints } from "@rag/core";
 
 // Route every Graph GET through a per-test function; records requested URLs.
 const graph = vi.hoisted(() => ({
@@ -83,7 +84,13 @@ function serve(pages: Record<string, unknown>) {
 function makeConnector() {
   return new OutlookConnector(
     { userId: "u1" },
-    { tenantId: "t", clientId: "c", clientSecret: "s" },
+    {
+      tenantId: "t",
+      clientId: "c",
+      auth: { kind: "secret", clientSecret: "s" },
+      endpoints: graphEndpoints("commercial"),
+      tokenExchangeAudience: "api://AzureADTokenExchange",
+    },
     LOGGER,
   );
 }

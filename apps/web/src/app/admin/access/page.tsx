@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin-check";
 import { getWebDb } from "@/lib/db";
-import { listAccessGroups, listSources } from "@rag/db";
+import { listAccessGroups, listSourceSummaries } from "@rag/db";
 import {
   grantAccessAction,
   revokeAccessAction,
@@ -27,7 +27,7 @@ export default async function AdminAccessPage() {
   }
 
   const [sources, groups] = await Promise.all([
-    listSources(getWebDb()),
+    listSourceSummaries(getWebDb()),
     listAccessGroups(getWebDb()),
   ]);
   const groupOptions = groups.map((group) => ({

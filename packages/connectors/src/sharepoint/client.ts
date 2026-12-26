@@ -1,28 +1,35 @@
-import {
-  ConfidentialClientApplication,
-  type AuthenticationResult,
-} from "@azure/msal-node";
 import { ConnectorAuthError } from "@rag/core";
+import {
+  createTokenProvider,
+  type TokenProviderLog,
+  type GraphCredentials,
+  type TokenProvider,
+} from "../microsoft/token-provider.js";
 import { mapApiError } from "../util/errors.js";
 import { createRetryPolicy, type RetryPolicy } from "../util/retry.js";
 
 /**
- * Microsoft Graph credentials (app registration). Identical shape between the
- * SharePoint and Outlook connectors — they share a tenant.
+ * Microsoft Graph credentials (app registration), shared by the SharePoint
+ * and Outlook connectors — they share a tenant. Defined with the token
+ * provider (secret, certificate or managed identity).
  */
-export interface GraphCredentials {
-  tenantId: string;
-  clientId: string;
-  clientSecret: string;
-}
+export type { GraphCredentials };
 
 /**
  * The read surface the SharePoint connector depends on. Declared as an
  * interface (which `GraphClient` implements) so the connector can be unit
  * tested with a fake Graph reader instead of hitting live Microsoft Graph.
  */
+/** Per-call options for `GraphReader.getJson`. */
+export interface GraphGetOptions {
+  /** Extra request headers; they never replace Authorization or Accept. */
+  headers?: Record<string, string>;
+  /** Abort each attempt after this many ms (a timeout throws `TimeoutError`). */
+  timeoutMs?: number;
+}
+
 export interface GraphReader {
-  getJson<T>(urlOrPath: string): Promise<T>;
+  getJson<T>(urlOrPath: string, opts?: GraphGetOptions): Promise<T>;
   getBytes(urlOrPath: string): Promise<{ bytes: Buffer; contentType: string }>;
   /**
    * POST an OData action with no body (e.g. `extractSensitivityLabels`).
@@ -46,12 +53,10 @@ export interface GraphReader {
  * import.
  */
 export class GraphClient implements GraphReader {
-  private static readonly DEFAULT_SCOPE =
-    "https://graph.microsoft.com/.default";
-  private static readonly BASE_URL = "https://graph.microsoft.com/v1.0";
-
-  private readonly msal: ConfidentialClientApplication;
-  private cachedToken: { value: string; expiresOnMs: number } | null = null;
+  private readonly scope: string;
+  private readonly baseUrl: string;
+  private readonly allowedHosts: ReadonlySet<string>;
+  private readonly tokens: TokenProvider;
   private readonly fetchImpl: typeof fetch;
   // One policy per client, and the worker builds a client per sync job, so
   // its wait budget bounds a job's total throttling sleep.
@@ -59,46 +64,34 @@ export class GraphClient implements GraphReader {
 
   constructor(
     credentials: GraphCredentials,
-    deps: { fetch?: typeof fetch; retry?: RetryPolicy } = {},
+    deps: {
+      fetch?: typeof fetch;
+      retry?: RetryPolicy;
+      log?: TokenProviderLog;
+    } = {},
   ) {
     this.fetchImpl = deps.fetch ?? fetch;
     this.retry = deps.retry ?? createRetryPolicy();
-    this.msal = new ConfidentialClientApplication({
-      auth: {
-        clientId: credentials.clientId,
-        clientSecret: credentials.clientSecret,
-        authority: `https://login.microsoftonline.com/${credentials.tenantId}`,
-      },
-    });
+    const { endpoints } = credentials;
+    this.scope = endpoints.graphScope;
+    this.baseUrl = endpoints.graphBaseUrl;
+    // The configured cloud's host joins the fixed list, so a DoD deployment
+    // can follow dod-graph.microsoft.us links.
+    this.allowedHosts = new Set([
+      ...GraphClient.ALLOWED_HOSTS,
+      new URL(endpoints.graphBaseUrl).hostname,
+    ]);
+    // Shared across clients with the same credentials: cached tokens survive
+    // the per-sync-job client.
+    this.tokens = createTokenProvider(
+      credentials,
+      deps.log ? { log: deps.log } : {},
+    );
   }
 
-  /** Get a usable bearer token, refreshing if the cached one is near expiry. */
+  /** A usable Graph bearer token (cached by the shared provider). */
   async getToken(): Promise<string> {
-    const now = Date.now();
-    if (this.cachedToken && this.cachedToken.expiresOnMs - now > 60_000) {
-      return this.cachedToken.value;
-    }
-    let result: AuthenticationResult | null;
-    try {
-      result = await this.msal.acquireTokenByClientCredential({
-        scopes: [GraphClient.DEFAULT_SCOPE],
-      });
-    } catch (err) {
-      throw new ConnectorAuthError(
-        "microsoft graph: failed to acquire token",
-        err,
-      );
-    }
-    if (!result?.accessToken) {
-      throw new ConnectorAuthError(
-        "microsoft graph: empty token response from MSAL",
-      );
-    }
-    this.cachedToken = {
-      value: result.accessToken,
-      expiresOnMs: result.expiresOn?.getTime() ?? now + 30 * 60 * 1000,
-    };
-    return result.accessToken;
+    return this.tokens(this.scope);
   }
 
   /**
@@ -107,7 +100,7 @@ export class GraphClient implements GraphReader {
    * Pass an absolute URL (https://graph.microsoft.com/...) for things like
    * `@odata.nextLink` and `@odata.deltaLink` — those must be honored verbatim.
    */
-  async getJson<T>(urlOrPath: string): Promise<T> {
+  async getJson<T>(urlOrPath: string, opts: GraphGetOptions = {}): Promise<T> {
     const url = this.toAbsolute(urlOrPath);
     let res: Response;
     try {
@@ -116,9 +109,13 @@ export class GraphClient implements GraphReader {
       res = await this.retry.send(async () =>
         this.fetchImpl(url, {
           headers: {
+            ...opts.headers,
             Authorization: `Bearer ${await this.getToken()}`,
             Accept: "application/json",
           },
+          ...(opts.timeoutMs !== undefined
+            ? { signal: AbortSignal.timeout(opts.timeoutMs) }
+            : {}),
         }),
       );
     } catch (err) {
@@ -215,7 +212,7 @@ export class GraphClient implements GraphReader {
           `sharepoint: refusing to follow non-https link: ${parsed.protocol}`,
         );
       }
-      if (!GraphClient.ALLOWED_HOSTS.has(parsed.hostname)) {
+      if (!this.allowedHosts.has(parsed.hostname)) {
         throw new ConnectorAuthError(
           `sharepoint: refusing to follow off-domain redirect: ${parsed.hostname}`,
         );
@@ -223,7 +220,7 @@ export class GraphClient implements GraphReader {
       return urlOrPath;
     }
     const trimmed = urlOrPath.startsWith("/") ? urlOrPath : `/${urlOrPath}`;
-    return `${GraphClient.BASE_URL}${trimmed}`;
+    return `${this.baseUrl}${trimmed}`;
   }
 
   /** Translate a non-2xx Graph response into a typed connector error. */

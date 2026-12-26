@@ -40,13 +40,17 @@ import { parseConfiguredConsumerId } from "./consumer-id.js";
  *   - `scoped` — enforced to exactly `allowedSourceIds`. An empty list means
  *     "may read NOTHING" (fail closed), never "everything".
  *
- * `subject` (scoped only) is the verified per-user identity (the AAD oid from
- * a BFF-asserted scope-assertion JWT's `sub` claim) — populated ONLY by
- * `InternalScopeAuthProvider`. Static-token/OIDC-derived scoped principals
- * omit it; it exists purely to carry per-user attribution into `audit_log`
- * (retrieval logs need a plain per-user identity for anomaly detection),
- * not to affect authorization — the enforced source-id set is
- * unchanged by its presence or absence.
+ * `subject` (scoped only) is the verified per-user directory object id: the
+ * AAD oid from a BFF-asserted scope-assertion JWT's `sub` claim
+ * (`InternalScopeAuthProvider`) or an OIDC token's `oid` claim. Static scoped
+ * tokens omit it. It carries per-user attribution into `audit_log`, and it is
+ * the identity per-document ACLs (D-39) resolve groups for
+ * (`resolveAuthorizationScope` in `@rag/services`); the enforced source-id
+ * set is unchanged by its presence or absence.
+ *
+ * `sharedScope` (scoped only) marks a credential that stands for several
+ * people at once (a Teams channel). Such a caller never gets document-level
+ * principals: it sees only `source`-mode documents.
  */
 export type Principal =
   | ({
@@ -78,6 +82,7 @@ export type Principal =
       kind: "scoped";
       allowedSourceIds: string[];
       subject?: string;
+      sharedScope?: true;
     } & PrincipalIdentity);
 
 /**
@@ -164,21 +169,52 @@ export function tokenFingerprint(token: string): string {
  *   - `enforcedSourceIds: null`   => admin / unrestricted (no WHERE restriction).
  *   - `enforcedSourceIds: []`     => fail closed (zero rows).
  *   - `enforcedSourceIds: [...]`  => results MUST be within this set.
+ *
+ * `aclPrincipals` is the per-document boundary (D-39), applied on top:
+ *   - `null`  => admin: no document-level filter.
+ *   - `[]`    => only `source`-mode documents (a caller with no resolved
+ *                identity, such as a static scoped token).
+ *   - `[...]` => also `document`-mode documents granted to one of these
+ *                `user:` / `group:` / `tenant:` principals.
+ * Read it through `enforcedAclPrincipals`, which refuses `null` on a
+ * source-scoped scope.
  */
 export interface AuthorizationScope {
   /** `null` === admin/unrestricted. `[]` === fail closed (no results). */
   enforcedSourceIds: string[] | null;
+  /** `null` === admin (no document filter). `[]` === source-mode documents only. */
+  aclPrincipals: string[] | null;
 }
 
 /** The unrestricted (admin) scope — explicit, for stdio/local/trusted callers. */
-export const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
+export const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
 
 /**
  * The deny-all / fail-closed scope — distinct from ADMIN_SCOPE (null). An empty
  * `enforcedSourceIds` means "may read NOTHING" (zero rows), the safe failure for
  * a confidentiality boundary when no principal resolves.
  */
-export const DENY_ALL_SCOPE: AuthorizationScope = { enforcedSourceIds: [] };
+export const DENY_ALL_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: [],
+  aclPrincipals: [],
+};
+
+/**
+ * The principal set every read path hands to the per-document ACL filter.
+ * `null` (no document filter) only for a scope that is admin at the source
+ * level too: a source-scoped scope carrying `aclPrincipals: null` is
+ * incoherent (`principalToScope` never builds one), and fails closed to `[]`
+ * rather than inheriting the admin's bypass.
+ */
+export function enforcedAclPrincipals(
+  scope: AuthorizationScope,
+): string[] | null {
+  if (scope.enforcedSourceIds === null) return scope.aclPrincipals;
+  return scope.aclPrincipals ?? [];
+}
 
 /** A single scoped-principal entry from the `API_PRINCIPALS` config. */
 export interface ScopedPrincipalConfig {
@@ -443,9 +479,18 @@ export function computeEnforcedSourceIds(
   return principal.kind === "admin" ? null : principal.allowedSourceIds;
 }
 
-/** Convert a principal into the `AuthorizationScope` threaded into retrieval. */
+/**
+ * Convert a principal into the `AuthorizationScope` threaded into retrieval.
+ * Synchronous, so it cannot resolve directory groups: every scoped principal
+ * gets `aclPrincipals: []` (source-mode documents only), subject or not.
+ * An async resolver (B3, `@rag/services` `resolveAuthorizationScope`) fills
+ * the principal set in.
+ */
 export function principalToScope(principal: Principal): AuthorizationScope {
-  return { enforcedSourceIds: computeEnforcedSourceIds(principal) };
+  return {
+    enforcedSourceIds: computeEnforcedSourceIds(principal),
+    aclPrincipals: principal.kind === "admin" ? null : [],
+  };
 }
 
 /**

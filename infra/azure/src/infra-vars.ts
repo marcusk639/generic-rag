@@ -25,6 +25,16 @@ export function postgresSkuName(p: DeploySettings["postgres"]): string {
   return `${POSTGRES_TIER_PREFIX[p.tier]}_${p.skuName}`;
 }
 
+/**
+ * ARM id of the Terraform state account (runbook section 2). It is assumed to
+ * live in the deployment's subscription; the in-VNet runner (D-43) gets a
+ * private endpoint to it.
+ */
+export function terraformStateAccountId(s: DeploySettings): string {
+  const t = s.terraformState;
+  return `/subscriptions/${s.subscriptionId}/resourceGroups/${t.resourceGroup}/providers/Microsoft.Storage/storageAccounts/${t.storageAccount}`;
+}
+
 /** The non-secret `infra` variables, written as one JSON var file. */
 export function buildInfraVars(
   s: DeploySettings,
@@ -32,6 +42,7 @@ export function buildInfraVars(
 ): Record<string, unknown> {
   const g = s.openai.generation;
   return {
+    environment: s.cloud.azure,
     name: s.name,
     name_salt: s.nameSalt,
     location: s.location,
@@ -43,6 +54,8 @@ export function buildInfraVars(
     teams_bot_enabled: s.features.teamsBot,
     tenant_id: s.auth.tenantId,
     bot_app_id: s.features.teamsBot ? (s.auth.bot?.appId ?? "") : "",
+    // Task E3: Terraform refuses the bot in usgovernment without it.
+    bot_gov_acceptance: s.auth.bot?.govAcceptance ?? false,
     openai_sku_name: openaiSkuName(s.openai.deploymentType),
     embedding_capacity_k: s.openai.embeddingCapacityK,
     generation_enabled: g !== null,
@@ -56,7 +69,16 @@ export function buildInfraVars(
     postgres_storage_mb: s.postgres.storageGb * 1024,
     postgres_high_availability: s.postgres.highAvailability,
     postgres_geo_redundant_backup: s.postgres.geoRedundantBackup,
+    postgres_entra_auth: s.postgres.auth === "entra",
+    postgres_password_auth: s.postgres.passwordAuth,
     postgres_admin_password_version: passwordVersion,
+    // D-43: the in-VNet runner job and the state account's private endpoint.
+    ci_runner: s.ci?.runner ?? "github-hosted",
+    ci_github_repo: s.ci?.repo ?? "",
+    ci_github_app_id: s.ci?.githubAppId ?? "",
+    ci_github_installation_id: s.ci?.githubInstallationId ?? "",
+    ci_runner_image_tag: s.ci?.imageTag ?? "",
+    terraform_state_account_id: terraformStateAccountId(s),
   };
 }
 

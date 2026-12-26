@@ -16,12 +16,17 @@ import {
   getSource as getSourceRow,
   listSources,
   purgeSource as purgeSourceQuery,
+  setSourcePermissionEnforcement,
   toPublicSource,
   updateIngestionJob,
   type Source,
 } from "@rag/db";
 import { enqueueSync, SyncAlreadyRunningError } from "@rag/ingestion";
 import type { ServiceDeps } from "./deps.js";
+import {
+  PermissionEnforcementForbiddenError,
+  PermissionEnforcementUnavailableError,
+} from "./errors.js";
 
 export interface TriggerSyncInput {
   sourceId: string;
@@ -216,12 +221,91 @@ export async function createSource(
   if (scope.enforcedSourceIds !== null) {
     throw new SourceCreationForbiddenError();
   }
+  // D-39: the key has one writer (setPermissionEnforcement), which also moves
+  // the documents' ACL mode in the same transaction.
+  if (Object.hasOwn(input.config, "enforcePermissions")) {
+    throw new ValidationError(
+      "enforcePermissions cannot be set in a source's config; use POST /sources/:id/permission-enforcement",
+    );
+  }
   const row = await insertSource(deps.db, {
     kind: input.kind,
     name: input.name,
     config: input.config,
   });
   return toPublicSource(row);
+}
+
+export interface SetPermissionEnforcementInput {
+  sourceId: string;
+  enabled: boolean;
+  /** The acting admin's label, for the log line only. */
+  actor: string;
+}
+
+export interface SetPermissionEnforcementResult {
+  sourceId: string;
+  enforcePermissions: boolean;
+  /** The full resync enabling enqueued; `null` when disabling. */
+  sync: TriggerSyncResult | null;
+}
+
+/**
+ * Turn per-document permission enforcement (D-39) on or off for a source.
+ * Transport-agnostic core of POST /sources/:id/permission-enforcement.
+ *
+ * Admin-only (refused before any DB read). Enabling is SharePoint-only: it
+ * hides every existing document of the source (`setSourcePermissionEnforcement`)
+ * and, only once that has committed, enqueues a FULL sync that writes each
+ * document's ACL. Until that sync reaches a document it stays hidden from
+ * every scoped caller (fail closed).
+ *
+ * A sync already in flight cannot cancel the resync: the sync queue is
+ * `singleton` per source, so the full job queues behind it instead of being
+ * dropped, and a `full` first job starts from a null cursor whatever cursor
+ * the in-flight sync writes when it finishes. Enabling a source that already
+ * enforces does not hide it again; it only enqueues the full resync again
+ * (the recovery when an earlier enqueue failed). Disabling returns the
+ * documents to `source` mode and enqueues nothing.
+ */
+export async function setPermissionEnforcement(
+  deps: ServiceDeps,
+  scope: AuthorizationScope,
+  input: SetPermissionEnforcementInput,
+): Promise<SetPermissionEnforcementResult> {
+  if (scope.enforcedSourceIds !== null) {
+    throw new PermissionEnforcementForbiddenError();
+  }
+  const { sourceId, enabled } = input;
+  // Disabling needs no resolver; enabling without one would hide everything.
+  if (enabled && !deps.groupResolver) {
+    throw new PermissionEnforcementUnavailableError();
+  }
+  const row = await getSourceRow(deps.db, sourceId);
+  if (!row) throw sourceNotFound(sourceId);
+  if (enabled && row.kind !== "sharepoint") {
+    throw new ValidationError(
+      "permission enforcement is supported only for sharepoint sources",
+    );
+  }
+  const alreadyEnforcing = row.config["enforcePermissions"] === true;
+  if (!(enabled && alreadyEnforcing)) {
+    await setSourcePermissionEnforcement(deps.db, sourceId, enabled);
+  }
+  const sync = enabled
+    ? await triggerSync(deps, scope, { sourceId, mode: "full" })
+    : null;
+  deps.logger.info(
+    {
+      sourceId,
+      enforcePermissions: enabled,
+      actor: input.actor,
+      ...(sync ? { ingestionId: sync.ingestionId } : {}),
+      marker: "source.permission_enforcement_set",
+    },
+    "source permission enforcement set",
+  );
+  return { sourceId, enforcePermissions: enabled, sync };
 }
 
 /**

@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PgBoss } from "pg-boss";
 import {
+  enqueueAclRefresh,
   enqueueContinuation,
   enqueueSync,
+  JOB_NAMES,
+  REFRESH_ACLS_EXPIRE_SECONDS,
   SYNC_EXPIRE_SECONDS,
 } from "./queue.js";
 import { SyncAlreadyRunningError } from "./errors.js";
@@ -92,5 +95,26 @@ describe("sync send options", () => {
       retryBackoff: true,
       expireInSeconds: SYNC_EXPIRE_SECONDS,
     });
+  });
+});
+
+describe("enqueueAclRefresh", () => {
+  it("sends one refresh per source under a per-source singletonKey with a bounded expiry", async () => {
+    const { boss, send } = fakeBoss("job-9");
+    await expect(enqueueAclRefresh(boss, { sourceId: "s1" })).resolves.toBe(
+      "job-9",
+    );
+    const [name, data, opts] = send.mock.calls[0]!;
+    expect(name).toBe(JOB_NAMES.refreshAcls);
+    expect(data).toEqual({ sourceId: "s1" });
+    expect(opts.singletonKey).toBe("acl:s1");
+    expect(opts.expireInSeconds).toBe(REFRESH_ACLS_EXPIRE_SECONDS);
+  });
+
+  it("returns null when a refresh of that source is already queued (stately dedupe)", async () => {
+    const { boss } = fakeBoss(null);
+    await expect(
+      enqueueAclRefresh(boss, { sourceId: "s1" }),
+    ).resolves.toBeNull();
   });
 });

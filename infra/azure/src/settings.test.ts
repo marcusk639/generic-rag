@@ -18,8 +18,211 @@ type RawSettings = {
   deployerPrincipalId?: unknown;
   operatorPrincipalIds?: unknown;
   secretEnv?: Record<string, Record<string, string>>;
+  cloud?: Record<string, string>;
+  ci?: Record<string, unknown>;
 };
 const example: RawSettings = JSON.parse(readFileSync(examplePath, "utf8"));
+
+describe("loadSettings — Azure Government", () => {
+  const gov = (s: RawSettings) => {
+    s.cloud = { azure: "usgovernment", m365: "gcchigh" };
+    s.location = "usgovvirginia";
+    s.features.teamsBot = false;
+  };
+  /** A GCC High bot the operator has acknowledged (E3). */
+  const govBot = (s: RawSettings) => {
+    gov(s);
+    s.features.teamsBot = true;
+    s.auth.bot = {
+      ...(s.auth.bot as Record<string, unknown>),
+      authType: "ClientSecret",
+      govAcceptance: true,
+    };
+  };
+  const bot = (s: RawSettings) => s.auth.bot as Record<string, unknown>;
+
+  it("accepts an acknowledged GCC High bot under ClientSecret", () => {
+    expect(load(govBot).auth.bot?.govAcceptance).toBe(true);
+  });
+
+  it("usgovernment refuses features.teamsBot unless auth.bot.govAcceptance is true", () => {
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        delete bot(s).govAcceptance;
+      }),
+    ).toThrow(/auth\.bot\.govAcceptance.*unverified in GCC High/);
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        bot(s).govAcceptance = false;
+      }),
+    ).toThrow(/auth\.bot\.govAcceptance/);
+  });
+
+  it("usgovernment refuses the bot under FederatedCredentials", () => {
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        bot(s).authType = "FederatedCredentials";
+      }),
+    ).toThrow(/auth\.bot\.authType.*FederatedCredentials/);
+  });
+
+  it("usgovernment runs the bot only for a GCC High tenant", () => {
+    expect(() =>
+      load((s) => {
+        govBot(s);
+        s.cloud = { azure: "usgovernment", m365: "dod" };
+      }),
+    ).toThrow(/cloud\.m365.*gcchigh/);
+  });
+
+  it("a commercial bot refuses a GCC High or DoD tenant", () => {
+    for (const m365 of ["gcchigh", "dod"]) {
+      expect(() =>
+        load((s) => {
+          s.cloud = { azure: "public", m365 };
+        }),
+      ).toThrow(/cloud\.m365.*usgovernment/);
+    }
+  });
+
+  it("govAcceptance is refused outside usgovernment and defaults to false", () => {
+    expect(loadSettings(examplePath).auth.bot?.govAcceptance).toBe(false);
+    expect(() =>
+      load((s) => {
+        bot(s).govAcceptance = true;
+      }),
+    ).toThrow(/auth\.bot\.govAcceptance.*usgovernment/);
+  });
+
+  it("defaults the cloud to public/commercial", () => {
+    expect(loadSettings(examplePath).cloud).toEqual({
+      azure: "public",
+      m365: "commercial",
+    });
+  });
+
+  it("accepts a Government environment", () => {
+    expect(load(gov).cloud).toEqual({ azure: "usgovernment", m365: "gcchigh" });
+  });
+
+  it("usgovernment refuses openai.deploymentType global", () => {
+    expect(() =>
+      load((s) => {
+        gov(s);
+        s.openai.deploymentType = "global";
+      }),
+    ).toThrow(/openai\.deploymentType.*Azure Government/);
+  });
+
+  it("usgovernment refuses a global generation override", () => {
+    expect(() =>
+      load((s) => {
+        gov(s);
+        s.openai.generation = {
+          ...(s.openai.generation ?? {}),
+          deploymentType: "global",
+        };
+      }),
+    ).toThrow(/openai\.generation\.deploymentType.*Azure Government/);
+  });
+
+  it("usgovernment requires location in US_GOV_AZURE_REGIONS", () => {
+    expect(() =>
+      load((s) => {
+        gov(s);
+        s.location = "eastus2";
+      }),
+    ).toThrow(/location.*Azure Government/);
+  });
+
+  it("strict accepts a Government region in the Government cloud", () => {
+    const s = load((raw) => {
+      gov(raw);
+      raw.complianceMode = "strict";
+      raw.features.contentScanner = true;
+    });
+    expect(s.location).toBe("usgovvirginia");
+  });
+});
+
+describe("loadSettings — CI runner (D-43)", () => {
+  const vnet = (s: RawSettings) => {
+    s.ci = {
+      runner: "vnet",
+      repo: "example-org/rag-system",
+      githubAppId: 123456,
+      githubInstallationId: "7890123",
+      imageTag: "2026-12-23",
+    };
+  };
+
+  it("the example keeps the GitHub-hosted runner", () => {
+    expect(loadSettings(examplePath).ci).toEqual({
+      runner: "github-hosted",
+      repo: "example-org/rag-system",
+    });
+  });
+
+  it("ci is optional and runner defaults to github-hosted", () => {
+    expect(load((s) => delete s.ci).ci).toBeUndefined();
+    expect(load((s) => (s.ci = { repo: "o/r" })).ci?.runner).toBe(
+      "github-hosted",
+    );
+  });
+
+  it("accepts a vnet runner and normalises the GitHub App ids to strings", () => {
+    expect(load(vnet).ci).toEqual({
+      runner: "vnet",
+      repo: "example-org/rag-system",
+      githubAppId: "123456",
+      githubInstallationId: "7890123",
+      imageTag: "2026-12-23",
+    });
+  });
+
+  it("vnet runner requires githubAppId and githubInstallationId", () => {
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        delete s.ci?.githubAppId;
+      }),
+    ).toThrow(/ci\.githubAppId: is required when ci\.runner is vnet/);
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        delete s.ci?.githubInstallationId;
+      }),
+    ).toThrow(/ci\.githubInstallationId: is required when ci\.runner is vnet/);
+  });
+
+  it("vnet runner requires the runner image tag", () => {
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        delete s.ci?.imageTag;
+      }),
+    ).toThrow(/ci\.imageTag: is required when ci\.runner is vnet/);
+  });
+
+  it.each(["rag-system", "o/r/x", "-o/r", "o/", "o r/x"])(
+    "rejects the repo %j (must be <owner>/<name>)",
+    (repo) => {
+      expect(() => load((s) => (s.ci = { repo }))).toThrow(/ci/);
+    },
+  );
+
+  it.each([0, -1, 1.5, "12a", ""])("rejects the GitHub App id %j", (id) => {
+    expect(() =>
+      load((s) => {
+        vnet(s);
+        s.ci = { ...s.ci, githubAppId: id };
+      }),
+    ).toThrow(/githubAppId/);
+  });
+});
 
 /** Writes `mutate(example)` to a temp file and loads it. */
 function load(mutate: (s: RawSettings) => void): DeploySettings {
@@ -83,6 +286,20 @@ describe("loadSettings", () => {
         delete s.auth.bot;
       }),
     ).toThrow(/auth\.bot/);
+  });
+
+  it("bot auth defaults to FederatedCredentials and accepts only the two bot auth types", () => {
+    expect(load(() => {}).auth.bot?.authType).toBe("FederatedCredentials");
+    expect(
+      load((s) => {
+        (s.auth.bot as Record<string, unknown>).authType = "ClientSecret";
+      }).auth.bot?.authType,
+    ).toBe("ClientSecret");
+    expect(() =>
+      load((s) => {
+        (s.auth.bot as Record<string, unknown>).authType = "Certificate";
+      }),
+    ).toThrow(/authType/);
   });
 
   it("requires graphClientId when msGraph is on", () => {

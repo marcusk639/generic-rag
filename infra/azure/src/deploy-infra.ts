@@ -1,7 +1,9 @@
 import { withAccess, type AccessDeps } from "./access/jit.js";
+import { leaseTargetsFor, type AccessTarget } from "./access/targets.js";
 import { buildInfraSecretVars, buildInfraVars } from "./infra-vars.js";
 import { parseInfraOutputs, type InfraOutputs } from "./infra-outputs.js";
 import {
+  DATABASE_URL_EDGE_SECRET,
   DATABASE_URL_SECRET,
   GENERATED_SECRETS,
   POSTGRES_PASSWORD_SECRET,
@@ -9,7 +11,9 @@ import {
   SCOPE_SECRETS_SECRET,
   SCOPE_WEB_SECRET,
   databaseUrl,
+  entraDatabaseUrl,
   generateSecret,
+  identityName,
 } from "./secrets.js";
 import type { DeploySettings } from "./settings.js";
 import { backendConfigArgs, type Tf } from "./tf.js";
@@ -35,6 +39,15 @@ export { backendConfigArgs } from "./tf.js";
 
 export const infraStateKey = (s: DeploySettings): string =>
   `${s.name}/infra.tfstate`;
+
+/** The subset of `wanted` the infra phase leases: all of it, or none on the in-VNet runner. */
+const infraLeases = (
+  deps: AccessDeps,
+  wanted: readonly AccessTarget[],
+): AccessTarget[] => {
+  const allowed = leaseTargetsFor("infra", deps.inVnet);
+  return wanted.filter((t) => allowed.includes(t));
+};
 
 const lines = (out: string): string[] =>
   out
@@ -236,6 +249,7 @@ async function runInfraRoot(
  * never replaced.
  */
 async function seedSecrets(
+  s: DeploySettings,
   o: InfraOutputs,
   password: string,
   version: number,
@@ -280,10 +294,23 @@ async function seedSecrets(
   }
 
   const derived: [string, string][] = [
-    [
-      DATABASE_URL_SECRET,
-      databaseUrl(o.postgresAdminUser, password, o.postgresFqdn),
-    ],
+    ...(s.postgres.auth === "entra"
+      ? ([
+          [
+            DATABASE_URL_SECRET,
+            entraDatabaseUrl(identityName(s, "core"), o.postgresFqdn),
+          ],
+          [
+            DATABASE_URL_EDGE_SECRET,
+            entraDatabaseUrl(identityName(s, "edge"), o.postgresFqdn),
+          ],
+        ] as [string, string][])
+      : ([
+          [
+            DATABASE_URL_SECRET,
+            databaseUrl(passwordLogin(o), password, o.postgresFqdn),
+          ],
+        ] as [string, string][])),
     [
       SCOPE_SECRETS_SECRET,
       `${scope.get(SCOPE_WEB_SECRET) ?? ""},${scope.get(SCOPE_BOT_SECRET) ?? ""}`,
@@ -328,10 +355,10 @@ async function rollout(
       `Key Vault ${vault} was opened, but the infra outputs name ${outputs.keyVaultName}`,
     );
   }
-  const seed = () => seedSecrets(outputs, password, version, stored, deps);
+  const seed = () => seedSecrets(s, outputs, password, version, stored, deps);
   if (keyVaultOpen) await seed();
   else {
-    await withAccess(["keyvault"], s, outputs, deps, seed, {
+    await withAccess(infraLeases(deps, ["keyvault"]), s, outputs, deps, seed, {
       minutes: INFRA_LEASE_MINUTES,
     });
   }
@@ -384,7 +411,7 @@ export async function deployInfra(
   try {
     await preflight(s, tracked);
     return await withAccess(
-      ["state"],
+      infraLeases(tracked, ["state"]),
       s,
       null,
       tracked,
@@ -392,7 +419,7 @@ export async function deployInfra(
         const vault = await findVault(s, tracked);
         if (!vault) return rollout(s, tracked, opts, null, false, secrets);
         return withAccess(
-          ["keyvault"],
+          infraLeases(tracked, ["keyvault"]),
           s,
           vaultOnlyOutputs(vault),
           tracked,
@@ -407,13 +434,27 @@ export async function deployInfra(
   }
 }
 
-/** Reads `terraform output` for the infra root inside a state lease that is closed afterwards. */
+/**
+ * Reads `terraform output` for the infra root inside a state lease that is
+ * closed afterwards (no lease on the in-VNet runner).
+ */
 export async function readInfraOutputs(
   s: DeploySettings,
   deps: DeployDeps,
 ): Promise<InfraOutputs> {
-  return withAccess(["state"], s, null, deps, async () => {
+  return withAccess(infraLeases(deps, ["state"]), s, null, deps, async () => {
     await deps.tf("infra", ["init", ...backendConfigArgs(s, infraStateKey(s))]);
     return readOutputs(deps);
   });
+}
+
+/** The admin login for password auth; a server created Entra-only has none. */
+function passwordLogin(o: InfraOutputs): string {
+  if (!o.postgresAdminUser) {
+    throw new Error(
+      'postgres.auth is "password", but the Postgres server has no administrator login ' +
+        '(it was created with password auth off). Set postgres.auth to "entra".',
+    );
+  }
+  return o.postgresAdminUser;
 }

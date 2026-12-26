@@ -65,6 +65,7 @@
  */
 
 import { createDb, pgSslOption } from "./client.js";
+import { databaseAuthFromEnv } from "./connection.js";
 import {
   grantSourceAccess,
   groupRoutedGrantsForSource,
@@ -236,6 +237,7 @@ async function main() {
   const { db, close } = createDb(url, {
     max: 2,
     ssl: sslOptionForCli(process.env.DATABASE_SSL),
+    auth: databaseAuthFromEnv(process.env),
   });
   try {
     switch (cmd) {

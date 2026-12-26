@@ -17,6 +17,12 @@ export interface NeighborChunk {
  *
  * No authorization happens here: callers must only pass a document id that a
  * scope-enforced retrieval already returned to the same principal.
+ *
+ * Keep this reachable ONLY from `hybridSearch` output (today: neighbour
+ * expansion in `@rag/services` ask.ts). It applies none of the mandatory
+ * filters — source scope, lifecycle, label policy or the per-document ACL
+ * (D-39) — so an id from any other origin would serve chunks of a document
+ * the caller cannot read.
  */
 export async function getChunksByOrdinals(
   db: Db,

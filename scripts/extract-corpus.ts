@@ -56,6 +56,7 @@ import {
   assertReadOnly,
   countDocuments,
   createReadOnlyDb,
+  databaseAuthFromEnv,
   iterateDocuments,
   pgSslOption,
   type DocumentSummary,
@@ -237,6 +238,7 @@ async function main(): Promise<void> {
   // pgSslOption validates the raw value and throws on an invalid DATABASE_SSL.
   const { db, close } = createReadOnlyDb(databaseUrl, {
     ssl: pgSslOption(process.env.DATABASE_SSL),
+    auth: databaseAuthFromEnv(process.env),
   });
 
   try {

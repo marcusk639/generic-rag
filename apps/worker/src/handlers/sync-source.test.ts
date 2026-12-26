@@ -50,10 +50,17 @@ function installIncrementFake() {
 }
 
 vi.mock("@rag/db", () => ({
+  aclReadMarker: aclReadMarkerMock,
   getSource: getSourceMock,
   updateIngestionJob: updateIngestionJobMock,
   incrementIngestionJobCounters: incrementMock,
   markSourceSynced: markSyncedMock,
+}));
+
+const { aclReadMarkerMock } = vi.hoisted(() => ({
+  aclReadMarkerMock: vi.fn(() =>
+    Promise.resolve("2026-12-26T00:00:00.000000Z"),
+  ),
 }));
 
 const { runIngestionMock, enqueueContinuationMock, createDbLabelGateMock } =
@@ -524,6 +531,23 @@ describe("handleSyncSource per-page continuation", () => {
     // would compile and silently turn the screen off at ingest.
     expect(pipelineDeps.contentScreen).toBe(CLIENT_SCREEN_SENTINEL);
     expect(pipelineDeps.contentScreenMode).toBe("report");
+  });
+
+  it("wires the ACL read marker to the job's database", async () => {
+    // Without it the pipeline cannot tell a sync's permission reading from a
+    // newer scheduled refresh, and an older reading restores a revoked grant.
+    const { deps } = makeDeps();
+
+    await handleSyncSource(job({}), deps);
+
+    const pipelineDeps = runIngestionMock.mock.calls[0]![4] as {
+      aclReadMarker?: () => Promise<string>;
+    };
+    expect(typeof pipelineDeps.aclReadMarker).toBe("function");
+    await expect(pipelineDeps.aclReadMarker!()).resolves.toBe(
+      "2026-12-26T00:00:00.000000Z",
+    );
+    expect(aclReadMarkerMock).toHaveBeenCalledWith(deps.db);
   });
 
   it("still completes when some documents were quarantined but others indexed", async () => {

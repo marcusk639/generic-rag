@@ -35,6 +35,121 @@ const strict = {
   features: { contentScanner: true },
 } as const;
 
+describe("cloud profile env", () => {
+  const BOT = {
+    appId: "00000000-0000-0000-0000-000000000009",
+    appIdUri: "api://bot",
+    ssoScope: "access_as_user",
+    oauthConnectionName: "sso",
+  };
+
+  it("app specs set AZURE_CLOUD and M365_CLOUD on every core and edge app", () => {
+    const list = specs({
+      cloud: { azure: "usgovernment", m365: "gcchigh" },
+      location: "usgovvirginia",
+      features: { teamsBot: true },
+      auth: { bot: { ...BOT, authType: "ClientSecret", govAcceptance: true } },
+    });
+    for (const name of [
+      "rag-api",
+      "rag-mcp",
+      "rag-worker",
+      "rag-migrate",
+      "rag-web",
+      "rag-teams-bot",
+    ]) {
+      const env = envOf(get(list, name));
+      expect(env.AZURE_CLOUD, name).toBe("usgovernment");
+      expect(env.M365_CLOUD, name).toBe("gcchigh");
+    }
+  });
+
+  it("OIDC_ISSUER follows the Microsoft 365 cloud's sign-in authority", () => {
+    const issuerFor = (m365: "commercial" | "gcc" | "gcchigh" | "dod") => {
+      const government = m365 === "gcchigh" || m365 === "dod";
+      return envOf(
+        get(
+          specs({
+            cloud: { azure: government ? "usgovernment" : "public", m365 },
+            ...(government ? { location: "usgovvirginia" } : {}),
+            features: { teamsBot: false },
+            auth: { oidcAudience: "api://rag" },
+          }),
+          "rag-api",
+        ),
+      ).OIDC_ISSUER;
+    };
+    const tenant = exampleSettings().auth.tenantId;
+    expect(issuerFor("commercial")).toBe(
+      `https://login.microsoftonline.com/${tenant}/v2.0`,
+    );
+    expect(issuerFor("gcc")).toBe(
+      `https://login.microsoftonline.com/${tenant}/v2.0`,
+    );
+    expect(issuerFor("gcchigh")).toBe(
+      `https://login.microsoftonline.us/${tenant}/v2.0`,
+    );
+    expect(issuerFor("dod")).toBe(
+      `https://login.microsoftonline.us/${tenant}/v2.0`,
+    );
+  });
+
+  it("the parser and the scanner, which never read them, get neither", () => {
+    const list = specs({ features: { contentScanner: true } });
+    for (const name of ["rag-parser", "rag-ollama-scanner"]) {
+      const env = envOf(get(list, name));
+      expect(env.AZURE_CLOUD, name).toBeUndefined();
+    }
+  });
+});
+
+describe("Entra auth to Postgres (postgres.auth entra)", () => {
+  it("api, mcp, worker and migrate send DATABASE_AUTH=entra", () => {
+    const list = specs({ postgres: { auth: "entra" } });
+    for (const name of ["rag-api", "rag-mcp", "rag-worker", "rag-migrate"]) {
+      expect(envOf(get(list, name)).DATABASE_AUTH, name).toBe("entra");
+    }
+    expect(envOf(get(specs(), "rag-api")).DATABASE_AUTH).toBeUndefined();
+  });
+
+  it("migrate runs as the core identity and creates the edge identity's role", () => {
+    const env = envOf(
+      get(specs({ postgres: { auth: "entra" } }), "rag-migrate"),
+    );
+    expect(env.AZURE_CLIENT_ID).toBe(exampleOutputs().coreIdentityClientId);
+    expect(JSON.parse(env.DATABASE_ENTRA_ROLES ?? "[]")).toEqual([
+      {
+        name: "id-rag-example-edge",
+        objectId: exampleOutputs().edgeIdentityPrincipalId,
+        type: "service",
+        access: "edge",
+      },
+    ]);
+  });
+});
+
+describe("Graph credentials on the worker (the core app that runs connectors)", () => {
+  it("managed-identity uses the core identity and emits no client secret", () => {
+    const worker = get(
+      specs({ auth: { graphAuth: "managed-identity" } }),
+      "rag-worker",
+    );
+    const env = envOf(worker);
+    expect(env.MS_AUTH).toBe("managed-identity");
+    expect(env.MS_MANAGED_IDENTITY_CLIENT_ID).toBe(
+      exampleOutputs().coreIdentityClientId,
+    );
+    expect(worker.env.map((e) => e.name)).not.toContain("MS_CLIENT_SECRET");
+    expect(worker.secrets.map((s) => s.name)).not.toContain("ms-client-secret");
+  });
+
+  it("secret mode (the default) keeps the Key Vault client secret", () => {
+    const worker = get(specs(), "rag-worker");
+    expect(envOf(worker).MS_AUTH).toBe("secret");
+    expect(worker.secrets.map((s) => s.name)).toContain("ms-client-secret");
+  });
+});
+
 describe("core app specs", () => {
   it("parser is internal-only on 8000 with allowInsecure and the parser-secret reference", () => {
     const p = get(specs(), "rag-parser");
@@ -290,15 +405,17 @@ describe("core app specs", () => {
     );
   });
 
-  it("migrate job runs the worker image's migrate entrypoint with only database env", () => {
+  it("migrate job runs the worker image's migrate entrypoint with only database and cloud env", () => {
     const m = get(specs(), "rag-migrate");
     expect(m.kind).toBe("job");
     expect(m.image).toBe(`acrragexample.azurecr.io/rag-worker:${TAG}`);
     expect(m.command).toEqual(["node", "node_modules/@rag/db/dist/migrate.js"]);
     expect(m.env.map((e) => e.name).sort()).toEqual([
+      "AZURE_CLOUD",
       "DATABASE_SSL",
       "DATABASE_URL",
       "LOG_LEVEL",
+      "M365_CLOUD",
       "NODE_ENV",
     ]);
     expect(m.replicaTimeoutSeconds).toBe(1800);

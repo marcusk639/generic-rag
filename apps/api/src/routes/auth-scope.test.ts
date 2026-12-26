@@ -196,7 +196,10 @@ describe("auth scope enforcement — /search", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(sourceIdsOf(res.json()).sort()).toEqual([SRC_A, SRC_B]);
-      expect(retriever.scopes[0]).toEqual({ enforcedSourceIds: null });
+      expect(retriever.scopes[0]).toEqual({
+        enforcedSourceIds: null,
+        aclPrincipals: null,
+      });
     } finally {
       await app.close();
     }
@@ -214,7 +217,10 @@ describe("auth scope enforcement — /search", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(sourceIdsOf(res.json())).toEqual([SRC_A]);
-      expect(retriever.scopes[0]).toEqual({ enforcedSourceIds: [SRC_A] });
+      expect(retriever.scopes[0]).toEqual({
+        enforcedSourceIds: [SRC_A],
+        aclPrincipals: [],
+      });
     } finally {
       await app.close();
     }
@@ -234,7 +240,10 @@ describe("auth scope enforcement — /search", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().results).toEqual([]);
-      expect(retriever.scopes[0]).toEqual({ enforcedSourceIds: [SRC_A] });
+      expect(retriever.scopes[0]).toEqual({
+        enforcedSourceIds: [SRC_A],
+        aclPrincipals: [],
+      });
     } finally {
       await app.close();
     }
@@ -252,7 +261,10 @@ describe("auth scope enforcement — /search", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().results).toEqual([]);
-      expect(retriever.scopes[0]).toEqual({ enforcedSourceIds: [] });
+      expect(retriever.scopes[0]).toEqual({
+        enforcedSourceIds: [],
+        aclPrincipals: [],
+      });
     } finally {
       await app.close();
     }
@@ -274,7 +286,10 @@ describe("auth scope enforcement — /ask", () => {
       expect(res.statusCode).toBe(200);
       const body = res.json();
       // Retrieval was scoped to SRC_A, so the generator only ever saw SRC_A docs.
-      expect(retriever.scopes[0]).toEqual({ enforcedSourceIds: [SRC_A] });
+      expect(retriever.scopes[0]).toEqual({
+        enforcedSourceIds: [SRC_A],
+        aclPrincipals: [],
+      });
       const [, retrieved] = generator.answer.mock.calls[0]!;
       expect(
         retrieved.map((r: RetrievalResult) => r.document.sourceId),

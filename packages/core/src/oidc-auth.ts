@@ -172,7 +172,25 @@ export function resolveOidcPrincipal(
       for (const id of entry.allowedSourceIds) allowed.add(id);
     }
   }
-  return { kind: "scoped", allowedSourceIds: [...allowed], ...identity };
+  const subject = oidcSubject(payload);
+  return {
+    kind: "scoped",
+    allowedSourceIds: [...allowed],
+    ...(subject !== undefined ? { subject } : {}),
+    ...identity,
+  };
+}
+
+/**
+ * The directory object id a per-document ACL (D-39) resolves groups for: the
+ * `oid` claim only. `sub` is never used, because some issuers make it
+ * pairwise per application, so it names no directory object.
+ * Whether the value is a well-formed id is checked where it becomes an ACL
+ * principal (`resolveAuthorizationScope`), which fails closed on anything else.
+ */
+function oidcSubject(payload: JWTPayload): string | undefined {
+  const oid = payload["oid"];
+  return typeof oid === "string" && oid.length > 0 ? oid : undefined;
 }
 
 /** The OAuth client id a token was issued to: `azp`, else Entra v1 `appid`. */

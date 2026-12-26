@@ -1,5 +1,4 @@
-import { CardFactory } from "botbuilder";
-import type { Attachment } from "botbuilder";
+import type { Attachment } from "@microsoft/agents-activity";
 import type { AskAnswer, CitationWarning } from "./rag-client.js";
 
 interface AdaptiveCardElement {
@@ -19,6 +18,14 @@ interface AdaptiveCard {
   version: string;
   body: AdaptiveCardElement[];
   actions?: Array<Record<string, unknown>>;
+}
+
+const ADAPTIVE_CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive";
+
+/** A plain Adaptive Card attachment, with no dependency on an SDK card
+ * factory (D-42). */
+function adaptiveCard(card: AdaptiveCard): Attachment {
+  return { contentType: ADAPTIVE_CARD_CONTENT_TYPE, content: card };
 }
 
 function describeCitationWarning(warning: CitationWarning): string {
@@ -121,7 +128,7 @@ export function answerCard(a: AskAnswer): Attachment {
       : {}),
   };
 
-  return CardFactory.adaptiveCard(card);
+  return adaptiveCard(card);
 }
 
 function feedbackAction(
@@ -157,7 +164,7 @@ export function emptyScopeCard(kind: "dm" | "channel"): Attachment {
     ],
   };
 
-  return CardFactory.adaptiveCard(card);
+  return adaptiveCard(card);
 }
 
 /**
@@ -180,7 +187,7 @@ export function usageCard(): Attachment {
     ],
   };
 
-  return CardFactory.adaptiveCard(card);
+  return adaptiveCard(card);
 }
 
 export function errorCard(message: string): Attachment {
@@ -198,5 +205,5 @@ export function errorCard(message: string): Attachment {
     ],
   };
 
-  return CardFactory.adaptiveCard(card);
+  return adaptiveCard(card);
 }

@@ -130,6 +130,9 @@ export async function runRetrievalEval(
     denseWeight: opts.weights.dense,
     sparseWeight: opts.weights.sparse,
     neverAllowLabels: [],
+    // The production default (HNSW_ITERATIVE_SCAN), so recall is measured on
+    // the scan that serves traffic.
+    iterativeScan: "strict_order",
   });
 
   const perQuestion: PerQuestionResult[] = [];

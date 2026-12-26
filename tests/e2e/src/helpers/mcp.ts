@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer, resolveMcpSession } from "@rag/mcp";
 import { Retriever, type Generator } from "@rag/rag";
-import { EgressPolicy, type Config } from "@rag/core";
+import { EgressPolicy, type Config, type GroupResolver } from "@rag/core";
 import type { Db } from "@rag/db";
 import {
   buildAuthProvider,
@@ -25,6 +25,8 @@ export async function buildTestMcp(opts: {
   authorization: string;
   generator?: Generator | null;
   configure?: (config: Config) => Config;
+  /** Caller-group resolver for per-document ACLs (default none). */
+  groupResolver?: GroupResolver;
 }): Promise<{ client: Client; close: () => Promise<void> }> {
   const config = (opts.configure ?? ((c: Config) => c))(makeTestConfig());
   const logger = pino({ level: "silent" });
@@ -37,6 +39,8 @@ export async function buildTestMcp(opts: {
       denseWeight: config.retrieval.hybridDenseWeight,
       sparseWeight: config.retrieval.hybridSparseWeight,
       neverAllowLabels: config.labels.neverAllow,
+      iterativeScan: config.retrieval.hnswIterativeScan,
+      maxScanTuples: config.retrieval.hnswMaxScanTuples,
     }),
     embedder,
     // No tool under test enqueues a job.
@@ -59,10 +63,12 @@ export async function buildTestMcp(opts: {
     auditLogContent: config.auditLogContent,
     generationModel: config.generation?.model ?? null,
     protectedTermHasher: null,
+    ...(opts.groupResolver ? { groupResolver: opts.groupResolver } : {}),
   };
   const session = await resolveMcpSession(
     buildAuthProvider(config, logger),
     opts.authorization,
+    opts.groupResolver ? { groupResolver: opts.groupResolver } : {},
   );
   const server = buildServer({ deps, logger, ...session });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();

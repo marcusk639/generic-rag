@@ -37,7 +37,10 @@ function fakeServer() {
 }
 
 const SRC_A = "11111111-1111-1111-1111-111111111111";
-const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
+const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
 const CALLER: AuditCaller = { principal: { kind: "admin" }, channel: "mcp" };
 
 function makeDeps(): CoreDeps {

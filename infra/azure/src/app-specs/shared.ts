@@ -4,6 +4,9 @@ import type { DeploySettings, ServiceKey } from "../settings.js";
 
 export const SCANNER_APP = "rag-ollama-scanner";
 
+/** Prefix of the Teams bot's Agents SDK connection settings (D-42). */
+export const BOT_SETTINGS = "connections__serviceConnection__settings__";
+
 /** Env keys whose value is always a Key Vault reference, never a literal. */
 export const SECRET_ENV_KEYS = [
   "DATABASE_URL",
@@ -14,11 +17,13 @@ export const SECRET_ENV_KEYS = [
   "AUTH_SECRET",
   "AUTH_ENTRA_CLIENT_SECRET",
   "MS_CLIENT_SECRET",
-  "MICROSOFT_APP_PASSWORD",
+  "connections__serviceConnection__settings__clientSecret",
 ] as const;
 
 /** compose.prod.yml env keys that are deliberately not emitted on Azure, with the reason. */
 export const NOT_ON_AZURE: Record<string, string> = {
+  connections__serviceConnection__settings__clientSecret:
+    "the bot signs with the edge identity unless auth.bot.authType is ClientSecret",
   GEMINI_API_KEY: "models run on Azure OpenAI",
   OPENAI_API_KEY: "models run on Azure OpenAI",
   AZURE_OPENAI_API_KEY: "refused under managed identity",
@@ -54,6 +59,44 @@ export const secret = (name: string, secretRef: string): EnvVar => ({
   name,
   secretRef,
 });
+
+/**
+ * The Graph app's credentials (features.msGraph). With managed identity the
+ * app's own identity (`identityClientId`) signs the token request through a
+ * federated credential, so no client secret is emitted.
+ */
+export function graphEnv(
+  s: {
+    auth: {
+      tenantId: string;
+      graphClientId?: string | undefined;
+      graphAuth: "secret" | "managed-identity";
+    };
+  },
+  identityClientId: string,
+): EnvVar[] {
+  if (!s.auth.graphClientId) {
+    throw new Error("features.msGraph is on but auth.graphClientId is unset");
+  }
+  const env = [
+    plain("MS_TENANT_ID", s.auth.tenantId),
+    plain("MS_CLIENT_ID", s.auth.graphClientId),
+    plain("MS_AUTH", s.auth.graphAuth),
+  ];
+  return s.auth.graphAuth === "managed-identity"
+    ? [...env, plain("MS_MANAGED_IDENTITY_CLIENT_ID", identityClientId)]
+    : [...env, secret("MS_CLIENT_SECRET", "ms-client-secret")];
+}
+
+/** The cloud profile (D-40) for every Node app: api, mcp, worker, migrate, web and teams-bot. */
+export function cloudEnv(s: {
+  cloud: { azure: string; m365: string };
+}): EnvVar[] {
+  return [
+    plain("AZURE_CLOUD", s.cloud.azure),
+    plain("M365_CLOUD", s.cloud.m365),
+  ];
+}
 
 export function imageRef(
   outputs: InfraOutputs,

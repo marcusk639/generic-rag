@@ -26,9 +26,11 @@
     "access": "tsx src/manage-access.ts"
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
     "@rag/core": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
+    "pg-connection-string": "^2.14.1",
     "postgres": "^4.3.0"
   },
   "devDependencies": {

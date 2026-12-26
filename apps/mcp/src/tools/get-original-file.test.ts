@@ -29,6 +29,7 @@ vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getDocument: getDocumentMock,
   isDocumentServable: isDocumentServableMock,
+  isDocumentReadableBy: async () => true,
   logAskEvent: logAskEventMock,
 }));
 
@@ -45,8 +46,14 @@ const EXPIRES_AT = new Date("2026-12-13T12:05:00.000Z");
 /** Provider text: names an account and a request id. Must never leave. */
 const PROVIDER_TEXT = "AccountName=acme-prod RequestId=req-7f3a";
 
-const SCOPED_A: AuthorizationScope = { enforcedSourceIds: [SRC_A] };
-const SCOPED_B: AuthorizationScope = { enforcedSourceIds: [SRC_B] };
+const SCOPED_A: AuthorizationScope = {
+  enforcedSourceIds: [SRC_A],
+  aclPrincipals: [],
+};
+const SCOPED_B: AuthorizationScope = {
+  enforcedSourceIds: [SRC_B],
+  aclPrincipals: [],
+};
 const CALLER: AuditCaller = {
   principal: { kind: "scoped", allowedSourceIds: [SRC_A], actor: "bot-1" },
   channel: "mcp",

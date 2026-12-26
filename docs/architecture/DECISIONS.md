@@ -40,45 +40,51 @@ measured.
 
 ## Index
 
-| ID                                                                                                  | Decision                                                                                  | Date       | Status                                  |
-| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- | --------------------------------------- |
-| [D-01](#d-01-rag-system-is-the-platform-of-record)                                                  | rag-system is the platform; the earlier backend retired, not ported                       | 2026-06-23 | active                                  |
-| [D-02](#d-02-single-vm-and-docker-compose-for-tenant-1)                                             | Single VM + docker-compose for tenant #1 (D1)                                             | 2026-06-14 | superseded-by-D-03                      |
-| [D-03](#d-03-a-managed-paas-is-the-deployment-target)                                               | A managed PaaS is the deployment target                                                   | 2026-06-21 | superseded                              |
-| [D-04](#d-04-host-the-web-app-on-the-same-paas-not-vercel)                                          | Host the web app on the same PaaS, not Vercel                                             | 2026-06-21 | superseded                              |
-| [D-05](#d-05-one-isolated-deployment-per-tenant)                                                    | One isolated deployment per tenant; no `tenant_id`; no forks (D5)                         | 2026-06-14 | active                                  |
-| [D-06](#d-06-postgres-and-pgvector-for-everything)                                                  | Postgres + pgvector for vectors, data and queue                                           | 2026-05-29 | revisit-when-vectors-reach-millions     |
-| [D-07](#d-07-pg-boss-is-the-job-queue)                                                              | pg-boss is the job queue                                                                  | 2026-06-19 | revisit-when-an-outgrow-trigger-fires   |
-| [D-08](#d-08-serialize-syncs-with-the-singleton-queue-policy)                                       | Serialize syncs with the `singleton` queue policy                                         | 2026-06-20 | active                                  |
-| [D-09](#d-09-parse-documents-in-a-python-sidecar)                                                   | Parse documents in a Python sidecar                                                       | 2026-05-29 | active                                  |
-| [D-10](#d-10-fuse-dense-and-sparse-results-with-rrf)                                                | Fuse dense and sparse results with RRF                                                    | 2026-05-26 | active                                  |
-| [D-11](#d-11-mandatory-filters-run-inside-the-candidate-ctes)                                       | Mandatory filters run inside the candidate CTEs                                           | 2026-10-03 | active                                  |
-| [D-12](#d-12-structure-aware-chunking)                                                              | Structure-aware chunking: heading path, table chunker                                     | 2026-05-26 | active                                  |
-| [D-13](#d-13-content-hash-short-circuit)                                                            | Content-hash short-circuit on re-ingest                                                   | 2026-05-26 | active                                  |
-| [D-14](#d-14-embeddings-are-immutable-per-model)                                                    | Embeddings are immutable per provider and model                                           | 2026-05-29 | active                                  |
-| [D-15](#d-15-drizzle-migrations-are-hand-checked-and-when-gated)                                    | Drizzle migrations: bootstrap outside the journal, `when` gating                          | 2026-05-26 | active                                  |
-| [D-16](#d-16-originals-in-object-storage-and-404-not-403)                                           | Originals in object storage; out-of-scope download is 404                                 | 2026-06-26 | active                                  |
-| [D-17](#d-17-prefer-deletion-over-abstraction)                                                      | `@rag/runtime` outside core; prefer deletion over abstraction                             | 2026-06-08 | active                                  |
-| [D-18](#d-18-the-generator-interface-lives-in-core)                                                 | The `Generator` interface lives in `@rag/core`                                            | 2026-06-23 | active                                  |
-| [D-19](#d-19-constant-time-bearer-token-comparison)                                                 | Constant-time bearer comparison (SHA-256 + `timingSafeEqual`)                             | 2026-05-26 | active                                  |
-| [D-20](#d-20-bff-mints-a-scope-assertion-jwt)                                                       | The BFF mints a short-lived scope-assertion JWT                                           | 2026-07-06 | active                                  |
-| [D-21](#d-21-scope-secret-handling)                                                                 | Scope secrets: 64+ chars, sign one, verify many, JSON-or-CSV                              | 2026-07-06 | active                                  |
-| [D-22](#d-22-identity-is-the-aad-oid-and-admin-is-a-group)                                          | Identity is the AAD `oid`; admin is an AAD group                                          | 2026-07-06 | active                                  |
-| [D-23](#d-23-browser-talks-only-to-the-bff)                                                         | The browser talks only to the BFF                                                         | 2026-06-16 | active                                  |
-| [D-24](#d-24-teams-bot-is-a-bff-with-channel-intersection-scope)                                    | Teams bot is a BFF; channel scope is the member intersection                              | 2026-07-16 | active                                  |
-| [D-25](#d-25-direct-grants-get-their-own-table)                                                     | Direct grants get their own table, not a NULL sentinel                                    | 2026-07-10 | active                                  |
-| [D-26](#d-26-audit-stores-the-raw-oid-and-a-question-hash)                                          | Audit stores the raw `oid` and only a question hash                                       | 2026-07-08 | active                                  |
-| [D-27](#d-27-conversation-memory-b0)                                                                | Conversation memory B0: client-held history, retrieval-only                               | 2026-08-01 | revisit-when-question-retention-decided |
-| [D-28](#d-28-chat-sessions-are-ephemeral-in-the-browser)                                            | Chat sessions are ephemeral in the browser                                                | 2026-06-16 | active                                  |
-| [D-29](#d-29-reranker-built-but-off)                                                                | Reranker built but off by default                                                         | 2026-06-26 | revisit-when-vendor-dpa-and-gain-shown  |
-| [D-30](#d-30-uploads-are-validated-at-the-bff-and-the-api)                                          | Uploads are validated at both the BFF and the API                                         | 2026-06-16 | active                                  |
-| [D-31](#d-31-dates-are-evidence-not-a-verdict)                                                      | Dates in the prompt are evidence, not a verdict                                           | 2026-08-03 | active                                  |
-| [D-32](#d-32-core-enforces-packs-supply-policy)                                                     | Core enforces; packs supply policy; no dynamic loading or npm                             | 2026-08-03 | active                                  |
-| [D-33](#d-33-egress-hardening-rules)                                                                | Egress hardening rules learned from local generation                                      | 2026-08-03 | active                                  |
-| [D-34](#d-34-never-auto-relax-the-sensitive-data-gate-for-local-endpoints)                          | Never auto-relax the sensitive-data gate for "local" endpoints                            | 2026-08-03 | active                                  |
-| [D-35](#d-35-content-safety-layering)                                                               | Content-safety layering (pointer)                                                         | 2026-08-03 | active                                  |
-| [D-36](#d-36-approaches-deliberately-not-adopted)                                                   | Approaches deliberately not adopted                                                       | various    | not adopted                             |
-| [D-38](#d-38-azure-reference-deployment-container-apps-flexible-server-terraform-private-endpoints) | Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints | 2026-12-18 | active                                  |
+| ID                                                                                                            | Decision                                                                                  | Date       | Status                                  |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- | --------------------------------------- |
+| [D-01](#d-01-rag-system-is-the-platform-of-record)                                                            | rag-system is the platform; the earlier backend retired, not ported                       | 2026-06-23 | active                                  |
+| [D-02](#d-02-single-vm-and-docker-compose-for-tenant-1)                                                       | Single VM + docker-compose for tenant #1 (D1)                                             | 2026-06-14 | superseded-by-D-03                      |
+| [D-03](#d-03-a-managed-paas-is-the-deployment-target)                                                         | A managed PaaS is the deployment target                                                   | 2026-06-21 | superseded                              |
+| [D-04](#d-04-host-the-web-app-on-the-same-paas-not-vercel)                                                    | Host the web app on the same PaaS, not Vercel                                             | 2026-06-21 | superseded                              |
+| [D-05](#d-05-one-isolated-deployment-per-tenant)                                                              | One isolated deployment per tenant; no `tenant_id`; no forks (D5)                         | 2026-06-14 | active                                  |
+| [D-06](#d-06-postgres-and-pgvector-for-everything)                                                            | Postgres + pgvector for vectors, data and queue                                           | 2026-05-29 | revisit-when-vectors-reach-millions     |
+| [D-07](#d-07-pg-boss-is-the-job-queue)                                                                        | pg-boss is the job queue                                                                  | 2026-06-19 | revisit-when-an-outgrow-trigger-fires   |
+| [D-08](#d-08-serialize-syncs-with-the-singleton-queue-policy)                                                 | Serialize syncs with the `singleton` queue policy                                         | 2026-06-20 | active                                  |
+| [D-09](#d-09-parse-documents-in-a-python-sidecar)                                                             | Parse documents in a Python sidecar                                                       | 2026-05-29 | active                                  |
+| [D-10](#d-10-fuse-dense-and-sparse-results-with-rrf)                                                          | Fuse dense and sparse results with RRF                                                    | 2026-05-26 | active                                  |
+| [D-11](#d-11-mandatory-filters-run-inside-the-candidate-ctes)                                                 | Mandatory filters run inside the candidate CTEs                                           | 2026-10-03 | active                                  |
+| [D-12](#d-12-structure-aware-chunking)                                                                        | Structure-aware chunking: heading path, table chunker                                     | 2026-05-26 | active                                  |
+| [D-13](#d-13-content-hash-short-circuit)                                                                      | Content-hash short-circuit on re-ingest                                                   | 2026-05-26 | active                                  |
+| [D-14](#d-14-embeddings-are-immutable-per-model)                                                              | Embeddings are immutable per provider and model                                           | 2026-05-29 | active                                  |
+| [D-15](#d-15-drizzle-migrations-are-hand-checked-and-when-gated)                                              | Drizzle migrations: bootstrap outside the journal, `when` gating                          | 2026-05-26 | active                                  |
+| [D-16](#d-16-originals-in-object-storage-and-404-not-403)                                                     | Originals in object storage; out-of-scope download is 404                                 | 2026-06-26 | active                                  |
+| [D-17](#d-17-prefer-deletion-over-abstraction)                                                                | `@rag/runtime` outside core; prefer deletion over abstraction                             | 2026-06-08 | active                                  |
+| [D-18](#d-18-the-generator-interface-lives-in-core)                                                           | The `Generator` interface lives in `@rag/core`                                            | 2026-06-23 | active                                  |
+| [D-19](#d-19-constant-time-bearer-token-comparison)                                                           | Constant-time bearer comparison (SHA-256 + `timingSafeEqual`)                             | 2026-05-26 | active                                  |
+| [D-20](#d-20-bff-mints-a-scope-assertion-jwt)                                                                 | The BFF mints a short-lived scope-assertion JWT                                           | 2026-07-06 | active                                  |
+| [D-21](#d-21-scope-secret-handling)                                                                           | Scope secrets: 64+ chars, sign one, verify many, JSON-or-CSV                              | 2026-07-06 | active                                  |
+| [D-22](#d-22-identity-is-the-aad-oid-and-admin-is-a-group)                                                    | Identity is the AAD `oid`; admin is an AAD group                                          | 2026-07-06 | active                                  |
+| [D-23](#d-23-browser-talks-only-to-the-bff)                                                                   | The browser talks only to the BFF                                                         | 2026-06-16 | active                                  |
+| [D-24](#d-24-teams-bot-is-a-bff-with-channel-intersection-scope)                                              | Teams bot is a BFF; channel scope is the member intersection                              | 2026-07-16 | active                                  |
+| [D-25](#d-25-direct-grants-get-their-own-table)                                                               | Direct grants get their own table, not a NULL sentinel                                    | 2026-07-10 | active                                  |
+| [D-26](#d-26-audit-stores-the-raw-oid-and-a-question-hash)                                                    | Audit stores the raw `oid` and only a question hash                                       | 2026-07-08 | active                                  |
+| [D-27](#d-27-conversation-memory-b0)                                                                          | Conversation memory B0: client-held history, retrieval-only                               | 2026-08-01 | revisit-when-question-retention-decided |
+| [D-28](#d-28-chat-sessions-are-ephemeral-in-the-browser)                                                      | Chat sessions are ephemeral in the browser                                                | 2026-06-16 | active                                  |
+| [D-29](#d-29-reranker-built-but-off)                                                                          | Reranker built but off by default                                                         | 2026-06-26 | revisit-when-vendor-dpa-and-gain-shown  |
+| [D-30](#d-30-uploads-are-validated-at-the-bff-and-the-api)                                                    | Uploads are validated at both the BFF and the API                                         | 2026-06-16 | active                                  |
+| [D-31](#d-31-dates-are-evidence-not-a-verdict)                                                                | Dates in the prompt are evidence, not a verdict                                           | 2026-08-03 | active                                  |
+| [D-32](#d-32-core-enforces-packs-supply-policy)                                                               | Core enforces; packs supply policy; no dynamic loading or npm                             | 2026-08-03 | active                                  |
+| [D-33](#d-33-egress-hardening-rules)                                                                          | Egress hardening rules learned from local generation                                      | 2026-08-03 | active                                  |
+| [D-34](#d-34-never-auto-relax-the-sensitive-data-gate-for-local-endpoints)                                    | Never auto-relax the sensitive-data gate for "local" endpoints                            | 2026-08-03 | active                                  |
+| [D-35](#d-35-content-safety-layering)                                                                         | Content-safety layering (pointer)                                                         | 2026-08-03 | active                                  |
+| [D-36](#d-36-approaches-deliberately-not-adopted)                                                             | Approaches deliberately not adopted                                                       | various    | not adopted                             |
+| [D-38](#d-38-azure-reference-deployment-container-apps-flexible-server-terraform-private-endpoints)           | Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints | 2026-12-18 | active                                  |
+| [D-39](#d-39-per-document-access-lists-with-a-fail-closed-acl-mode)                                           | Per-document access lists with a fail-closed ACL mode                                     | 2026-12-23 | revisit-when-the-B0-spike-runs          |
+| [D-40](#d-40-cloud-profile-one-endpoint-table-for-azure-public-azure-government-and-the-microsoft-365-clouds) | Cloud profile: one endpoint table for Azure public, Azure Government and Microsoft 365    | 2026-12-23 | active                                  |
+| [D-41](#d-41-entra-token-authentication-to-postgresql)                                                        | Entra token authentication to PostgreSQL                                                  | 2026-12-23 | active                                  |
+| [D-42](#d-42-teams-bot-on-the-microsoft-365-agents-sdk-with-federated-credentials)                            | Teams bot on the Microsoft 365 Agents SDK with federated credentials                      | 2026-12-23 | active                                  |
+| [D-43](#d-43-ci-runs-inside-the-vnet-on-a-container-apps-job)                                                 | CI runs inside the VNet on a Container Apps job                                           | 2026-12-23 | active                                  |
+| [D-44](#d-44-images-are-built-by-acr-tasks-on-an-agent-pool-in-the-vnet)                                      | Images are built by ACR Tasks on an agent pool in the VNet                                | 2026-12-23 | active                                  |
 
 ## Platform
 
@@ -550,6 +556,209 @@ Rejected alternatives for D-07:
   one path admits everywhere (root `AGENTS.md`, "Effort calibration"; D-37).
 - **Status:** active. **Source:** [`../compliance/CONTENT-SAFETY-DESIGN.md`](../compliance/CONTENT-SAFETY-DESIGN.md).
 
+### D-44: Images are built by ACR Tasks on an agent pool in the VNet
+
+- **Date:** 2026-12-23.
+- **Decision:** with settings `ci.runner: "vnet"` and `vars.RAG_RUNNER = vnet`, the deploy workflow's `build` job
+  runs on the in-VNet runner (D-43) as the `ci` identity and queues each image with
+  `az acr build --agent-pool ragbuild` on a dedicated ACR Tasks agent pool (tier S2, one instance) in its own
+  undelegated subnet `snet-acr-tasks`. The pool reaches the registry over its private endpoint, so the registry keeps
+  public network access off and the ACR Tasks network bypass off (`network_rule_bypass_for_tasks_enabled = false`),
+  and the build opens no lease. The subnet is private (no default outbound access) and egresses through a NAT
+  gateway with a static IP, for the public base images and the scan model. Image names, tags
+  (`<acr_login_server>/<image>:<github.sha>`), Dockerfiles, contexts and build args are the GitHub-hosted path's,
+  so `checkImages` finds the same images. Without `vnet` the build is unchanged: Docker on `ubuntu-latest` inside
+  an `acr` lease (also the bootstrap run that creates the runner and the pool). `ci` gets AcrPush on the registry
+  only.
+- **Comparison (a written spike; nothing was run against Azure):**
+  - (a) ACR Tasks dedicated agent pool. Premium tier (the registry already is). Preview, Linux only, in a listed set
+    of regions that includes USGov Arizona, USGov Texas and USGov Virginia; default quota 16 vCPU per registry for
+    standard pools ([tasks-agent-pools](https://learn.microsoft.com/azure/container-registry/tasks-agent-pools)).
+    With public access disabled `az acr build` fails unless it runs on a dedicated agent pool
+    ([private endpoints, "Use az acr build with private endpoint and private registry"](https://learn.microsoft.com/azure/container-registry/container-registry-private-endpoints#use-az-acr-build-with-private-endpoint-and-private-registry)).
+    Since 1 June 2025 tasks bypass network rules only when `networkRuleBypassAllowedForTasks` is set, and the agent
+    pool is the documented alternative
+    ([manage-network-bypass-policy-for-tasks](https://learn.microsoft.com/azure/container-registry/manage-network-bypass-policy-for-tasks)).
+    Queuing needs the Tasks actions (`listBuildSourceUploadUrl`, `scheduleRun`, runs, agent pool read), all in
+    Contributor ([Container Registry Tasks Contributor](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/containers#container-registry-tasks-contributor)).
+    Pool outbound needs Key Vault, Storage, Event Hubs, Entra ID and Azure Monitor, plus any public registry the
+    build pulls from (same agent-pool page). `--file` for a local context is resolved against the working directory
+    and the context's `.dockerignore` applies (azure-cli `acr/build.py`, `acr/_archive_utils.py`).
+  - (b) A daemonless builder on the runner job. Container Apps doesn't allow privileged containers
+    ([containers, Limitations](https://learn.microsoft.com/azure/container-apps/containers#limitations)) and exposes no
+    seccomp, AppArmor or `/proc` masking options. Rootless BuildKit needs `unshare` and `mount` (seccomp and AppArmor
+    unconfined), unprivileged user namespaces, and `systempaths=unconfined` or the discouraged
+    `--oci-worker-no-process-sandbox` ([moby/buildkit docs/rootless.md](https://github.com/moby/buildkit/blob/master/docs/rootless.md)),
+    none of which Container Apps documents. Kaniko is archived and unmaintained, and must run as its own executor
+    image ([GoogleContainerTools/kaniko](https://github.com/GoogleContainerTools/kaniko)), not inside the runner image,
+    which runs as non-root `runner`.
+- **Why:** gap G5. (a) is documented by Microsoft to work with registry public access off, in Azure Government
+  regions, and needs no change to the Dockerfiles or the runner image. (b) depends on kernel and sandbox settings
+  Container Apps does not document, so it could only be confirmed by trial.
+- **Rejected:** (b); `networkRuleBypassAllowedForTasks = true` (tasks on shared Microsoft infrastructure would
+  bypass the registry firewall); adding the `AzureContainerRegistry` service tag IPs to the firewall (public access
+  stays on, and the ranges change); the subnet's default outbound access (retiring, and unpredictable IPs); removing
+  the GitHub-hosted path (the bootstrap run needs it before the runner and pool exist).
+- **Consequences:** the pool and the NAT gateway are billed while allocated, also between deploys; a pool with zero
+  instances cannot run a task. The pool builds one image at a time (the matrix is serial already). Build args are
+  visible to the ACR team (only `SCAN_MODEL` is passed). **Unverified until a sandbox deploy:** an agent-pool build
+  with public access off end to end (source upload and log streaming use Microsoft-managed storage from the
+  runner); Docker Hub, GHCR and the Ollama registry from the NAT IP (anonymous rate limits apply); the GHCR warm-base
+  image pulled without credentials (if the package is private the build fails at `FROM`; `az acr build` takes no
+  base-image credentials); classic `docker build` versus BuildKit behaviour of the Dockerfiles on ACR Tasks; agent
+  pools and NAT gateways being offered in the target Government subscription; the preview's agent-pool permission
+  migration.
+- **Status:** active. **Source:** `infra/azure/terraform/infra/build-pool.tf`, `.github/workflows/azure-deploy.yml`
+  (`build`); [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 5.
+
+### D-43: CI runs inside the VNet on a Container Apps job
+
+- **Date:** 2026-12-23.
+- **Decision:** with settings `ci.runner: "vnet"`, GitHub Actions jobs labelled `self-hosted, rag-vnet-<name>` (one label per deployment) run on
+  `rag-ci-runner`, an event-triggered Container Apps job in the environment (the apps subnet, no ingress). The KEDA
+  `github-runner` scaler polls the repository's queue and starts one ephemeral runner per queued job. Both the
+  scaler (`applicationID`, `installationID`, `appKey`) and the runner's registration authenticate as a GitHub App
+  whose private key is the Key Vault secret `github-app-key`, read by the platform with the job's own identity;
+  there is no PAT. The job runs as a new `ci` identity with Contributor and a Role Based Access Control
+  Administrator grant constrained by condition to the roles Terraform assigns (never Owner, User Access
+  Administrator, Role Based Access Control Administrator or Contributor), Key Vault Secrets Officer, and AcrPull.
+  The Terraform state account gets a blob private endpoint in the VNet. The image
+  (`infra/azure/runner/Dockerfile`) pins Terraform 1.17.3, Node 22, pnpm 9.12.0, the Azure CLI and the runner, each
+  checked against its publisher's checksum or signing key.
+- **Why:** gap G5. GitHub-hosted runners reach private resources only by opening public IP rules (leases), and the
+  state lease may never match a GitHub-hosted runner in the account's region (runbook section 12). A runner in the
+  VNet uses the private endpoints like the apps do.
+- **Rejected:** a PAT (a long-lived user credential; the GitHub App key is scoped to one installation); Actions
+  Runner Controller on AKS (a cluster to run for CI alone); a VM scale set runner (patching, no scale to zero);
+  Owner or User Access Administrator for `ci` (the condition stops it from escalating itself); Terraform-managed
+  roles on the state account (the deployer holds no role-assignment right there, so the `ci` identity's Storage Blob
+  Data Contributor on the state container is a runbook step).
+- **Consequences:** this reverses "self-hosted VNet runners" in D-38 and runbook sections 5 and 12. Leases remain
+  for operators and for the GitHub-hosted path; the image build moved into the VNet in Task F3 (D-44, which also
+  gives `ci` AcrPush on the registry). The `ci` identity cannot change its own role assignments; that
+  needs the bootstrap deployer. Workflows switch runners in Task F2. Any job on the runner can read the `ci`
+  identity's token, so a job-started hook baked into the image (`ACTIONS_RUNNER_HOOK_JOB_STARTED`, set by
+  Terraform) refuses every job but `azure-deploy.yml@refs/heads/main` dispatched by hand; do not set `RAG_RUNNER` to
+  `vnet` without it. An organization runner group limited to selected workflows would be stronger still (runbook
+  section 5). Unverified until a sandbox deploy: the scaler
+  reading a Key Vault-referenced secret, the job's KEDA version accepting these metadata keys, and Container Apps
+  jobs and the `github-runner` scaler in Azure Government.
+- **Status:** active. **Source:** `infra/azure/terraform/modules/ci-runner/`, `infra/azure/runner/`;
+  [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 5.
+
+### D-39: Per-document access lists with a fail-closed ACL mode
+
+- **Date:** 2026-12-23.
+- **Decision:** a document is in one of two ACL modes. `source` keeps the per-source behaviour
+  (`AuthorizationScope.enforcedSourceIds`). `document` serves the document only to a caller whose principals intersect
+  its rows in `document_acl_entries` (migration `0029_document_acl`).
+  - Principal strings are `user:<oid>`, `group:<oid>` and `tenant:<tenantId>`, lower-cased GUIDs built only by the
+    `@rag/core` helpers (`packages/core/src/acl.ts`). `tenant:` stands for "everyone except external users".
+  - SharePoint site groups are expanded to their members at ingestion and never stored as principals.
+  - Sharing links with scope `anonymous` or `organization` are ignored, so they never widen access.
+  - Anything unreadable fails closed: the document gets `document` mode with zero entries, visible to no scoped
+    caller. A `resolved` reading with any malformed principal is stored the same way, never as a partial list.
+  - Enforcement is per source (`sources.config.enforcePermissions`) and changes only through
+    `setSourcePermissionEnforcement`. Turning it on hides every existing document of the source and nulls its cursor,
+    so the next sync is a full one that writes each ACL. Turning it off returns them to `source` mode. Admins switch
+    it with `POST /sources/:id/permission-enforcement` (SharePoint sources only), which enqueues that full sync
+    after the toggle commits.
+  - A scope token that stands for several people (a Teams channel or group chat) carries `shared: true`. Such a
+    caller never gets document-level principals, so it sees only `source`-mode documents.
+  - `upsertDocument` reads the source's enforcement at write time under a lock that the toggle waits for. A new
+    document of an enforcing source is inserted hidden, and an ACL reading is ignored for a source that does not
+    enforce, so a sync that started before a toggle cannot leave a document visible or stranded.
+- **Why:** the architecture requires retrieval to filter by copied access lists matched against the caller's identity
+  (enterprise AI platform architecture §6.3, gap G1). Per-source scoping cannot express SharePoint item permissions.
+- **Rejected:** storing site-group ids and expanding them at query time (another SharePoint call on every request);
+  honouring organization links (they would widen access to the whole tenant); treating an unreadable list as "no
+  restrictions".
+- **Consequences:** the mapping from SharePoint permissions to principals rests on assumptions. The live-tenant spike
+  that answers Q1–Q5 ([`spikes/2026-12-sharepoint-acl.md`](./spikes/2026-12-sharepoint-acl.md)) has **not been run**,
+  so its answers are pending, and this record states none of them as findings. Until it runs, the readers (B4, B6)
+  follow the plan's assumed answers. A failed Q1 under `Sites.Selected` would stop the workstream.
+- **Status:** revisit-when-the-B0-spike-runs. **Source:** `packages/core/src/acl.ts`, `packages/db/src/document-acl.ts`;
+  [architecture gap closure plan](../superpowers/plans/2026-12-23-architecture-gap-closure.md).
+
+### D-42: Teams bot on the Microsoft 365 Agents SDK with federated credentials
+
+- **Date:** 2026-12-23.
+- **Decision:** the Teams bot runs on `@microsoft/agents-hosting` 1.10.2 (with `-activity` and
+  `-hosting-extensions-teams`), pinned exactly; `botbuilder` is removed. `KbAgent extends AgentApplication`, and the
+  question route sits behind the SDK's Azure Bot user authorization (`azureBotOAuthConnectionName` =
+  `BOT_OAUTH_CONNECTION_NAME`, `enableSso: true`), which sends the OAuthCard, stores the activity, redeems the
+  `signin/tokenExchange` invoke and resumes the stored activity. `POST /api/messages` is behind the SDK's
+  `authorizeJWT` (issuer validation on); `GET /health` is open. The bot's own Bot Framework credential is the SDK
+  connection `serviceConnection`, default `authType` `FederatedCredentials` signed by the `edge` managed identity, so
+  no app password exists; `ClientSecret` is the fallback for hosts without a managed identity. Bot Framework token
+  service and scope come from the cloud profile (D-40). State is `BlobsStorageV2` (Task E2): one `teams-bot-state`
+  container shared by 1 to 3 replicas, with expected-version history writes and a create-only claim per
+  `signin/tokenExchange` id so a duplicate exchange is answered once; `MemoryStorageV2` only for local dev.
+- **Why:** `botbuilder` 4.23 is archived (gap G4) and needed an app password; the architecture asks for a supported
+  Teams SDK and workload identities instead of shared secrets.
+- **Rejected:** keeping the botbuilder pending-question stash (the SDK resumes the stored activity itself, pinned by
+  `bot.test.ts` "the stored original activity is resumed after signin/tokenExchange"); `@microsoft/agents-hosting-express`
+  `startServer` (builds its own adapter, logs with `console.log`, pins its own express); reading
+  `MICROSOFT_APP_*` (the SDK's documented `connections__*` names are validated by `loadBotConfig` instead, so the
+  value checked is the value the SDK would load).
+- **Consequences:** a failed token exchange now answers 412 (Teams retries, then offers the magic code) instead of
+  re-sending the sign-in card. Every message with a question asks the token service for the user's token, as the SDK
+  handler does. Live Teams sign-in with federated credentials is unverified until a tenant deploy.
+- **Government exception (Task E3):** in `AZURE_CLOUD=usgovernment` the bot serves GCC High only and must use
+  `ClientSecret`. Agents SDK 1.10.2 asks the managed identity for `api://AzureADTokenExchange` in every cloud
+  (`msalTokenProvider.js` `fetchExternalToken`), and an Entra US Government app registration only trusts
+  `api://AzureADTokenExchangeUSGov`, so `FederatedCredentials` cannot work there. `KbCloudAdapter` sends the
+  profile's Government scope (`https://api.botframework.us`) and token service; the SDK has no channel-service
+  setting and verifies Government tokens by issuer. The Government bot is unverified, so the bot, the settings and
+  Terraform all refuse it without the operator's acknowledgement (`BOT_GOV_ACCEPTANCE` /
+  `auth.bot.govAcceptance`); the acceptance check is in AZURE-DEPLOYMENT.md section 13. Revisit the `ClientSecret`
+  rule when an SDK release takes the exchange audience from the authority.
+- **Status:** active. **Source:** `apps/teams-bot/src/bot.ts`, `apps/teams-bot/src/adapter.ts`,
+  `apps/teams-bot/src/config.ts`; [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md) section 3.
+
+### D-41: Entra token authentication to PostgreSQL
+
+- **Date:** 2026-12-23.
+- **Decision:** `DATABASE_AUTH=entra` makes every service connect with a Microsoft Entra token from its managed
+  identity, for the Azure cloud's Postgres scope, fetched for every new connection. Every pool (app, read-only,
+  migrate, pg-boss, web, bot, CLIs) is built from discrete fields by `resolvePgConnection`, never from a
+  `connectionString`. On Azure (`postgres.auth: "entra"`) the `core` identity is the server's Entra administrator;
+  the migrate job creates the `edge` identity's login role with `pgaadauth_create_principal_with_oid` and makes it a
+  member of `rag_edge`: SELECT on the tables the edge apps read (on `sources` only the columns in `EDGE_SOURCES_COLUMNS`, never `config` or `cursor`; the edge reads `listSourceSummaries`, not `listSources`) and INSERT/UPDATE only on `access_group_members` and
+  `staff_source_assignments` (the web admin's grant and revoke actions), with no default privileges, so a new table is
+  unreachable for the edge until it is listed in `packages/db/src/entra-roles.ts`. An existing role is checked against
+  its Entra object id, and tables owned by another login fail the migration with a clear error. `rag_app` (broad DML)
+  remains for roles marked `access: "app"`. `database-url` and `database-url-edge` carry no password, and
+  password login is turned off after cutover.
+- **Why:** workload identities instead of shared secrets; a Postgres password in Key Vault is a long-lived secret
+  every app can read. pg 8.23.1 silently drops a `password` function whenever `connectionString` is also passed
+  (pinned in `packages/db/src/connection.test.ts`), so discrete fields are the only way to send a token.
+- **Rejected:** a token baked into `DATABASE_URL` at deploy (it expires within the hour); a pgbouncer in front
+  (another component to run); one shared role for core and edge (the bot and web need no DDL).
+- **Consequences:** this reverses the "Entra authentication to Postgres" exclusion in the runbook. The core apps
+  still connect as the Entra administrator; a least-privilege role for them is a later step (the edge split is done). libpq tools use
+  `PGPASSWORD=$(az account get-access-token --resource-type oss-rdbms ...)`.
+- **Status:** active. **Source:** `packages/db/src/connection.ts`, `packages/db/src/entra-roles.ts`;
+  [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
+
+### D-40: Cloud profile: one endpoint table for Azure public, Azure Government and the Microsoft 365 clouds
+
+- **Date:** 2026-12-23.
+- **Decision:** `AZURE_CLOUD` (`public` | `usgovernment`) chooses the Azure endpoints: Entra authority, Azure OpenAI
+  scope and host suffixes, PostgreSQL and Blob token scopes, the workload identity federation audience and Bot
+  Framework. `M365_CLOUD` (`commercial` | `gcc` | `gcchigh` | `dod`) chooses Microsoft Graph and SharePoint; GCC stays
+  on commercial Graph. Every value lives in `packages/core/src/cloud.ts`, and no other code hardcodes one. A
+  managed-identity federation whose two clouds are in different families is refused.
+- **Why:** one data plane per boundary, including FedRAMP High and IL5 in Azure Government, needs every commercial
+  host to be replaceable from configuration. Two axes because a deployment picks its Azure cloud and its Microsoft
+  365 cloud separately (a commercial Azure subscription can serve a GCC tenant).
+- **Rejected:** a single combined setting (it cannot express GCC on Azure public); per-endpoint environment variables
+  (an operator could mix clouds by accident); cross-family federation (Microsoft documents it as unsupported).
+- **Consequences:** the Government Bot Framework token service
+  (`https://tokengcch.botframework.azure.us`) is unverified until a GCC High acceptance run.
+- **Status:** active. **Source:** `packages/core/src/cloud.ts`;
+  [architecture gap closure plan](../superpowers/plans/2026-12-23-architecture-gap-closure.md).
+
 ### D-38: Azure reference deployment: Container Apps, Flexible Server, Terraform, private endpoints
 
 - **Date:** 2026-12-18 (owner decisions on Terraform and private access: 2026-12-16).
@@ -557,15 +766,15 @@ Rejected alternatives for D-07:
   Flexible Server 16, Azure OpenAI, Blob Storage, Key Vault and Container Registry. Terraform is the IaC tool. Key Vault, ACR,
   Postgres, Blob, Azure OpenAI and Application Insights ingestion have private endpoints and public network access
   off, and are reached from outside the VNet by just-in-time leases. The Terraform state account is closed with no
-  endpoint (leases only), and Log Analytics ingestion stays public
+  endpoint (leases only; D-43 adds one for the in-VNet runner), and Log Analytics ingestion stays public
   ([runbook section 5](../operations/AZURE-DEPLOYMENT.md#5-private-access)). Procedure:
   [AZURE-DEPLOYMENT.md](../operations/AZURE-DEPLOYMENT.md).
 - **Why:** managed point-in-time restore, high availability and encryption at rest, plus Flexible Server PG16
   shipping pgvector 0.8.7, meet D-03's original managed-Postgres objections, which were extension parity,
   image-change REINDEX and WAL archiving. Terraform and private-by-default are owner decisions.
 - **Rejected:** a Postgres container on Azure Files (unsupported storage for Postgres); AKS (operations weight);
-  Bicep (the owner chose Terraform); self-hosted VNet runners and Front Door (the owner chose JIT access and
-  Container Apps public ingress).
+  Bicep (the owner chose Terraform); self-hosted VNet runners (reversed by D-43) and Front Door (the owner chose JIT
+  access and Container Apps public ingress).
 - **Consequences:** the REINDEX hazard moves to Azure-managed minor upgrades. `hnsw.iterative_scan` is available
   (D-11). `docker/compose.prod.yml` stays the self-host option. Every data-plane operation from outside the VNet
   needs a lease.

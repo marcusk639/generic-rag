@@ -42,6 +42,7 @@ describe("buildInfraVars", () => {
   it("carries the foundation variables and the data-service variables", () => {
     const vars = buildInfraVars(exampleSettings());
     expect(vars).toEqual({
+      environment: "public",
       name: "example",
       name_salt: "",
       location: "eastus2",
@@ -53,6 +54,7 @@ describe("buildInfraVars", () => {
       teams_bot_enabled: true,
       tenant_id: "00000000-0000-0000-0000-000000000002",
       bot_app_id: "00000000-0000-0000-0000-000000000006",
+      bot_gov_acceptance: false,
       openai_sku_name: "DataZoneStandard",
       embedding_capacity_k: 100,
       generation_enabled: true,
@@ -64,7 +66,47 @@ describe("buildInfraVars", () => {
       postgres_storage_mb: 128 * 1024,
       postgres_high_availability: false,
       postgres_geo_redundant_backup: false,
+      postgres_entra_auth: false,
+      postgres_password_auth: true,
       postgres_admin_password_version: 1,
+      ci_runner: "github-hosted",
+      ci_github_repo: "example-org/rag-system",
+      ci_github_app_id: "",
+      ci_github_installation_id: "",
+      ci_runner_image_tag: "",
+      terraform_state_account_id:
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-rag-tfstate/providers/Microsoft.Storage/storageAccounts/stragtfstateexample",
+    });
+  });
+
+  it("passes the in-VNet runner's GitHub App and image tag (D-43)", () => {
+    const vars = buildInfraVars(
+      exampleSettings({
+        ci: {
+          runner: "vnet",
+          githubAppId: "123456",
+          githubInstallationId: "7890123",
+          imageTag: "2026-12-23",
+        },
+      }),
+    );
+    expect(vars).toMatchObject({
+      ci_runner: "vnet",
+      ci_github_repo: "example-org/rag-system",
+      ci_github_app_id: "123456",
+      ci_github_installation_id: "7890123",
+      ci_runner_image_tag: "2026-12-23",
+    });
+  });
+
+  it("settings without ci keep the GitHub-hosted runner and empty ci variables", () => {
+    const vars = buildInfraVars({ ...exampleSettings(), ci: undefined });
+    expect(vars).toMatchObject({
+      ci_runner: "github-hosted",
+      ci_github_repo: "",
+      ci_github_app_id: "",
+      ci_github_installation_id: "",
+      ci_runner_image_tag: "",
     });
   });
 
@@ -81,6 +123,31 @@ describe("buildInfraVars", () => {
       openai_sku_name: "Standard",
       generation_sku_name: "DataZoneStandard",
     });
+  });
+
+  it("passes the Azure cloud as the Terraform environment", () => {
+    expect(buildInfraVars(exampleSettings()).environment).toBe("public");
+    expect(
+      buildInfraVars(
+        exampleSettings({
+          cloud: { azure: "usgovernment", m365: "gcchigh" },
+          location: "usgovvirginia",
+          features: { teamsBot: false },
+        }),
+      ).environment,
+    ).toBe("usgovernment");
+  });
+
+  it("passes the operator's GCC High bot acknowledgement to Terraform", () => {
+    expect(
+      buildInfraVars(
+        exampleSettings({
+          cloud: { azure: "usgovernment", m365: "gcchigh" },
+          location: "usgovvirginia",
+          auth: { bot: { authType: "ClientSecret", govAcceptance: true } },
+        }),
+      ).bot_gov_acceptance,
+    ).toBe(true);
   });
 
   it("passes operatorPrincipalIds as operator_principal_ids", () => {

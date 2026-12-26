@@ -45,3 +45,23 @@ describe("getWebDb DATABASE_SSL handling", () => {
     expect(created.opts).toEqual([]);
   });
 });
+
+describe("getWebDb DATABASE_AUTH handling", () => {
+  it("connects with the edge identity's Entra token when DATABASE_AUTH=entra", () => {
+    reset({ DATABASE_AUTH: "entra", AZURE_CLIENT_ID: "edge-mi" });
+    getWebDb();
+    expect(created.opts[0]).toMatchObject({
+      auth: {
+        kind: "entra",
+        scope: "https://ossrdbms-aad.database.windows.net/.default",
+        managedIdentityClientId: "edge-mi",
+      },
+    });
+  });
+
+  it("defaults to password auth", () => {
+    reset({});
+    getWebDb();
+    expect(created.opts[0]).toMatchObject({ auth: { kind: "password" } });
+  });
+});

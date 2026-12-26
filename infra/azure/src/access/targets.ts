@@ -13,6 +13,24 @@ export const ALL_TARGETS: readonly AccessTarget[] = [
   "state",
 ];
 
+export type DeployPhase = "infra" | "apps";
+
+const PHASE_TARGETS: Record<DeployPhase, readonly AccessTarget[]> = {
+  infra: ["state", "keyvault"],
+  apps: ["state", "keyvault", "acr"],
+};
+
+/**
+ * The leases a deploy phase opens, in opening order. On the in-VNet runner
+ * (Task F2) every data plane is reached through its private endpoint, so none.
+ */
+export function leaseTargetsFor(
+  phase: DeployPhase,
+  inVnet: boolean,
+): AccessTarget[] {
+  return inVnet ? [] : [...PHASE_TARGETS[phase]];
+}
+
 export interface TargetResource {
   name: string;
   resourceGroup: string;

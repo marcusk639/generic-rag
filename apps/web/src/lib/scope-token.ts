@@ -8,6 +8,10 @@ import { getWebDb } from "./db";
  * grant stops working within one request cycle) and mint the signed
  * scope-assertion JWT the BFF presents to Fastify as its bearer credential.
  *
+ * A web session is one signed-in person, so the token is personal: it never
+ * carries `shared` (that is for a Teams channel or group chat). The API then
+ * resolves the user's directory groups for per-document ACLs (D-39).
+ *
  * Fails closed by construction: if `resolveSourceIdsForUser` throws (e.g. the
  * database is briefly unavailable), this function throws too — callers must
  * NOT catch this and fall back to a default/admin scope.

@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Logger } from "pino";
 import { SharePointConnector } from "./index.js";
 import type { GraphReader } from "./client.js";
 import type { GraphCredentials } from "./client.js";
+import { graphEndpoints } from "@rag/core";
 
 const CREDS: GraphCredentials = {
   tenantId: "t",
   clientId: "c",
-  clientSecret: "s",
+  auth: { kind: "secret", clientSecret: "s" },
+  endpoints: graphEndpoints("commercial"),
+  tokenExchangeAudience: "api://AzureADTokenExchange",
 };
 
 const noop = () => undefined;
@@ -610,5 +613,181 @@ describe("SharePointConnector — file sensitivity labels", () => {
     expect(graph.calls).toContain(
       "POST /drives/d1/items/f9/extractSensitivityLabels",
     );
+  });
+});
+
+// Hand-written Graph fixtures (B0 has not run; see permissions.test.ts).
+describe("SharePointConnector permissions (D-39)", () => {
+  const ACL_TENANT = "11111111-1111-4111-8111-111111111111";
+  const ACL_USER = "22222222-2222-4222-8222-222222222222";
+  const ACL_GROUP = "33333333-3333-4333-8333-333333333333";
+  const ACL_CREDS: GraphCredentials = { ...CREDS, tenantId: ACL_TENANT };
+  const SITE_URL = "https://contoso.sharepoint.com/sites/finance";
+
+  const permissionsBody = {
+    value: [
+      { id: "p1", roles: ["read"], grantedToV2: { user: { id: ACL_USER } } },
+      { id: "p2", roles: ["read"], grantedToV2: { siteGroup: { id: "4" } } },
+    ],
+  };
+  const route = (url: string): unknown => {
+    if (url.endsWith("/drives/d1/root/delta")) {
+      return {
+        value: [file("f1")],
+        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/delta-d1",
+      };
+    }
+    if (url.endsWith("/drives/d1/items/f1/permissions")) return permissionsBody;
+    if (url.endsWith("/drives/d1/items/f1")) return file("f1");
+    if (url.startsWith("/sites/s?")) return { webUrl: SITE_URL };
+    return undefined;
+  };
+
+  function aclConnector(
+    options: { readPermissions?: boolean },
+    r: (url: string) => unknown = route,
+  ) {
+    const graph = new FakeGraph(r);
+    const expanded: [string, number][] = [];
+    const connector = new SharePointConnector(
+      { siteId: "s", driveId: "d1" },
+      ACL_CREDS,
+      LOGGER,
+      graph,
+      {
+        ...options,
+        siteGroups: {
+          async expand(siteWebUrl, groupId) {
+            expanded.push([siteWebUrl, groupId]);
+            return [`group:${ACL_GROUP}`];
+          },
+        },
+      },
+    );
+    return { connector, graph, expanded };
+  }
+
+  it("readPermissions off leaves acl undefined", async () => {
+    const { connector, graph } = aclConnector({});
+    const res = await connector.list({ maxItems: 50 });
+    expect(res.documents).toHaveLength(1);
+    expect(res.documents[0]).not.toHaveProperty("acl");
+    expect(graph.calls.some((c) => c.endsWith("/permissions"))).toBe(false);
+  });
+
+  it("readPermissions on sets each document's acl from its permissions", async () => {
+    const { connector, expanded } = aclConnector({ readPermissions: true });
+    const res = await connector.list({ maxItems: 50 });
+    expect(res.documents[0]?.acl).toEqual({
+      kind: "resolved",
+      principals: [`group:${ACL_GROUP}`, `user:${ACL_USER}`],
+    });
+    expect(expanded).toEqual([[SITE_URL, 4]]);
+  });
+
+  it("reads the site URL once per connector and never caches a failure", async () => {
+    let siteFails = true;
+    const graph = new FakeGraph((url) => {
+      if (url.startsWith("/sites/s?")) {
+        if (siteFails) throw new Error("boom");
+        return { webUrl: SITE_URL };
+      }
+      return route(url);
+    });
+    const connector = new SharePointConnector(
+      { siteId: "s", driveId: "d1" },
+      ACL_CREDS,
+      LOGGER,
+      graph,
+      { readPermissions: true, siteGroups: { expand: async () => [] } },
+    );
+    expect(await connector.readAcl("d1:f1")).toEqual({
+      kind: "unreadable",
+      reason: "siteUrlUnavailable",
+    });
+    siteFails = false;
+    await connector.readAcl("d1:f1");
+    await connector.readAcl("d1:f1");
+    expect(graph.calls.filter((c) => c.startsWith("/sites/s?"))).toHaveLength(
+      2,
+    );
+  });
+
+  it("a permission read failure stores the document unreadable but still ingests it", async () => {
+    const { connector } = aclConnector({ readPermissions: true }, (url) =>
+      url.endsWith("/permissions") ? undefined : route(url),
+    );
+    const res = await connector.list({ maxItems: 50 });
+    expect(res.documents[0]?.acl).toEqual({
+      kind: "unreadable",
+      reason: "error",
+    });
+    expect(res.documents[0]?.content.toString()).toBe("file-bytes");
+  });
+
+  it("the single-document fetch reads the acl too", async () => {
+    const { connector } = aclConnector({ readPermissions: true });
+    const doc = await connector.fetch("d1:f1");
+    expect(doc.acl?.kind).toBe("resolved");
+  });
+
+  it("readAcl fetches permissions without downloading content", async () => {
+    const { connector, graph } = aclConnector({});
+    const getBytes = vi.spyOn(graph, "getBytes");
+    const postAction = vi.spyOn(graph, "postAction");
+    expect(await connector.readAcl("d1:f1")).toEqual({
+      kind: "resolved",
+      principals: [`group:${ACL_GROUP}`, `user:${ACL_USER}`],
+    });
+    expect(getBytes).not.toHaveBeenCalled();
+    expect(postAction).not.toHaveBeenCalled();
+    expect(graph.calls.some((c) => c.endsWith("/content"))).toBe(false);
+  });
+
+  it("readAcl on a malformed external id is unreadable, not a throw", async () => {
+    const { connector, graph } = aclConnector({});
+    expect(await connector.readAcl("no-separator")).toEqual({
+      kind: "unreadable",
+      reason: "invalidExternalId",
+    });
+    expect(graph.calls).toEqual([]);
+  });
+
+  it("refuses readPermissions when the tenant id is not a GUID", () => {
+    expect(
+      () =>
+        new SharePointConnector(
+          { siteId: "s" },
+          CREDS,
+          LOGGER,
+          new FakeGraph(() => undefined),
+          { readPermissions: true },
+        ),
+    ).toThrow(/tenant/);
+  });
+
+  it("enforcePermissions in the source config turns permission reads on", async () => {
+    const graph = new FakeGraph(route);
+    const connector = new SharePointConnector(
+      { siteId: "s", driveId: "d1", enforcePermissions: true },
+      ACL_CREDS,
+      LOGGER,
+      graph,
+      { siteGroups: { expand: async () => [] } },
+    );
+    const res = await connector.list({ maxItems: 50 });
+    expect(res.documents[0]?.acl?.kind).toBe("resolved");
+  });
+
+  it("rejects a non-boolean enforcePermissions", () => {
+    expect(
+      () =>
+        new SharePointConnector(
+          { siteId: "s", enforcePermissions: "yes" },
+          ACL_CREDS,
+          LOGGER,
+          new FakeGraph(() => undefined),
+        ),
+    ).toThrow(/invalid SharePoint config/);
   });
 });

@@ -22,6 +22,14 @@ output "core_identity_client_id" {
   value = azurerm_user_assigned_identity.this["core"].client_id
 }
 
+output "core_identity_principal_id" {
+  value = azurerm_user_assigned_identity.this["core"].principal_id
+}
+
+output "edge_identity_principal_id" {
+  value = azurerm_user_assigned_identity.this["edge"].principal_id
+}
+
 output "edge_identity_id" {
   value = azurerm_user_assigned_identity.this["edge"].id
 }
@@ -68,7 +76,8 @@ output "postgres_server_name" {
 }
 
 output "postgres_admin_user" {
-  value = azurerm_postgresql_flexible_server.this.administrator_login
+  # "" for a server created with password auth off (no administrator login).
+  value = try(coalesce(azurerm_postgresql_flexible_server.this.administrator_login), "")
 }
 
 output "postgres_database" {
@@ -76,7 +85,7 @@ output "postgres_database" {
 }
 
 output "blob_account_url" {
-  value = "https://${azapi_resource.storage.name}.blob.core.windows.net"
+  value = "https://${azapi_resource.storage.name}.blob.${local.storage_suffix}"
 }
 
 output "blob_account_name" {
@@ -85,6 +94,18 @@ output "blob_account_name" {
 
 output "blob_container" {
   value = azapi_resource.originals.name
+}
+
+output "ci_runner_job_name" {
+  value = local.ci_vnet ? module.ci_runner[0].job_name : ""
+}
+
+output "ci_identity_client_id" {
+  value = local.ci_vnet ? module.ci_runner[0].identity_client_id : ""
+}
+
+output "ci_identity_principal_id" {
+  value = local.ci_vnet ? module.ci_runner[0].identity_principal_id : ""
 }
 
 output "bot_name" {

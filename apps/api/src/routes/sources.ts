@@ -4,6 +4,7 @@ import {
   getSource,
   listPublicSources,
   purgeSource,
+  setPermissionEnforcement,
   stageUpload,
   triggerSync,
   type StagedFile,
@@ -46,6 +47,8 @@ const SyncBody = z.object({
 
 const IdParams = z.object({ id: z.string().guid() });
 
+const PermissionEnforcementBody = z.object({ enabled: z.boolean() }).strict();
+
 export async function registerSourceRoutes(
   app: FastifyInstance,
   deps: CoreDeps,
@@ -63,7 +66,7 @@ export async function registerSourceRoutes(
     async (request, reply) => {
       const source = await createSource(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         request.body,
       );
       return reply.code(201).send(source);
@@ -72,13 +75,16 @@ export async function registerSourceRoutes(
 
   // GET /sources — list (config-stripped and scoped by the service)
   typed.get("/sources", async (request) => {
-    const sources = await listPublicSources(deps, scopeFromRequest(request));
+    const sources = await listPublicSources(
+      deps,
+      await scopeFromRequest(request),
+    );
     return { sources };
   });
 
   // GET /sources/:id — one
   typed.get("/sources/:id", { schema: { params: IdParams } }, async (request) =>
-    getSource(deps, scopeFromRequest(request), request.params.id),
+    getSource(deps, await scopeFromRequest(request), request.params.id),
   );
 
   // DELETE /sources/:id — purge a source and all its documents/chunks
@@ -92,7 +98,7 @@ export async function registerSourceRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
-      await purgeSource(deps, scopeFromRequest(request), id);
+      await purgeSource(deps, await scopeFromRequest(request), id);
 
       request.log.info({ sourceId: id }, "source purged");
 
@@ -120,7 +126,7 @@ export async function registerSourceRoutes(
       // NotFoundError (unknown or out-of-scope source) and
       // SyncAlreadyRunningError (duplicate) propagate to the central error
       // handler → 404 / 409.
-      const result = await triggerSync(deps, scopeFromRequest(request), {
+      const result = await triggerSync(deps, await scopeFromRequest(request), {
         sourceId: id,
         mode,
       });
@@ -136,6 +142,30 @@ export async function registerSourceRoutes(
       );
 
       return reply.code(202).send(result);
+    },
+  );
+
+  // POST /sources/:id/permission-enforcement — turn per-document permission
+  // trimming (D-39) on or off. Admin-only (403 otherwise, decided in the
+  // service). Enabling hides the source's documents and enqueues a full
+  // resync (202); disabling enqueues nothing (200). Same tight limit as sync.
+  typed.post(
+    "/sources/:id/permission-enforcement",
+    {
+      schema: { params: IdParams, body: PermissionEnforcementBody },
+      config: { rateLimit: { max: 6, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      const result = await setPermissionEnforcement(
+        deps,
+        await scopeFromRequest(request),
+        {
+          sourceId: request.params.id,
+          enabled: request.body.enabled,
+          actor: request.principal?.actor ?? "unknown",
+        },
+      );
+      return reply.code(result.sync ? 202 : 200).send(result);
     },
   );
 
@@ -178,7 +208,7 @@ export async function registerSourceRoutes(
 
       const result = await stageUpload(
         deps,
-        scopeFromRequest(request),
+        await scopeFromRequest(request),
         id,
         readFile,
       );

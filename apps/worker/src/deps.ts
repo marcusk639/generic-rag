@@ -1,4 +1,6 @@
 import {
+  azureEndpoints,
+  graphEndpoints,
   loadPack,
   type Connector,
   type ContentScanner,
@@ -169,7 +171,15 @@ export function buildWorkerDeps(core: CoreDeps): WorkerDeps {
         config: source.config,
         labelSource: source.labelSource,
       },
-      { microsoft: config.microsoft, google: config.google },
+      {
+        microsoft: config.microsoft && {
+          ...config.microsoft,
+          endpoints: graphEndpoints(config.cloud.m365),
+          tokenExchangeAudience: azureEndpoints(config.cloud.azure)
+            .tokenExchangeAudience,
+        },
+        google: config.google,
+      },
       logger,
     );
   };

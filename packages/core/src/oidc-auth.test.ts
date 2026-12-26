@@ -182,3 +182,35 @@ describe("resolveOidcPrincipal (pure policy)", () => {
     expect(principal).toEqual({ kind: "scoped", allowedSourceIds: [] });
   });
 });
+
+describe("OIDC subject (per-document ACLs, D-39)", () => {
+  const OID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+  it("OIDC principal carries subject from the oid claim", async () => {
+    const provider = new OidcAuthProvider(baseConfig, getKey);
+    const jwt = await mint({
+      groups: ["group-tax"],
+      oid: OID,
+      sub: "pairwise",
+    });
+    await expect(provider.authenticate(jwt)).resolves.toEqual({
+      kind: "scoped",
+      allowedSourceIds: ["src-tax"],
+      subject: OID,
+      actor: `oidc:${OID}`,
+    });
+  });
+
+  it("never takes the subject from sub (pairwise, not a directory id)", async () => {
+    const provider = new OidcAuthProvider(baseConfig, getKey);
+    const jwt = await mint({ groups: ["group-tax"], sub: OID });
+    const principal = await provider.authenticate(jwt);
+    expect(principal).not.toHaveProperty("subject");
+  });
+
+  it("ignores a non-string oid claim", async () => {
+    const provider = new OidcAuthProvider(baseConfig, getKey);
+    const jwt = await mint({ groups: ["group-tax"], oid: 42 });
+    expect(await provider.authenticate(jwt)).not.toHaveProperty("subject");
+  });
+});

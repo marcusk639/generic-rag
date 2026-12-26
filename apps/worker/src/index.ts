@@ -3,4 +3,5 @@
 // building blocks so consumers can stitch together their own runtime.
 export { handleSyncSource } from "./handlers/sync-source.js";
 export { handleShipAuditLog } from "./handlers/ship-audit-log.js";
+export { handleRefreshAcls } from "./handlers/refresh-acls.js";
 export { buildWorkerDeps, type WorkerDeps } from "./deps.js";

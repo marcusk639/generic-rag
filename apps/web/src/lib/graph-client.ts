@@ -26,63 +26,35 @@
  *   `value`.
  */
 
-interface GraphTokenResponse {
-  access_token: string;
-  expires_in: number;
-}
+import { loadMicrosoftConfig } from "@rag/core";
+import { createTokenProvider } from "@rag/connectors/microsoft";
+import { webAzureEndpoints, webGraphEndpoints } from "./cloud";
 
-/** In-memory cache for Graph access token: { token, expiresAt } */
-let tokenCache: { token: string; expiresAt: number } | null = null;
-
-/** Safety margin (seconds) to treat token as expired before actual expiry.
- * Prevents a race where a cached token expires mid-request. */
-const TOKEN_EXPIRY_SAFETY_MARGIN_SECONDS = 60;
-
+/**
+ * A Graph token from the provider the connectors use: a secret, a
+ * certificate or a managed identity (MS_AUTH), cached by the provider.
+ */
 async function getGraphAccessToken(): Promise<string> {
-  // Return cached token if valid
-  if (tokenCache && tokenCache.expiresAt > Date.now() / 1000) {
-    return tokenCache.token;
-  }
-
-  const tenantId = process.env.MS_TENANT_ID;
-  const clientId = process.env.MS_CLIENT_ID;
-  const clientSecret = process.env.MS_CLIENT_SECRET;
-  if (!tenantId || !clientId || !clientSecret) {
+  const microsoft = loadMicrosoftConfig(process.env);
+  if (!microsoft) {
     throw new Error(
-      "MS_TENANT_ID, MS_CLIENT_ID, and MS_CLIENT_SECRET must all be set for Graph API access.",
+      "MS_TENANT_ID, MS_CLIENT_ID and MS_AUTH (or MS_CLIENT_SECRET) must be set for Graph API access.",
     );
   }
-  const res = await fetch(
-    `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        scope: "https://graph.microsoft.com/.default",
-        grant_type: "client_credentials",
-      }),
-    },
-  );
-  if (!res.ok) {
-    throw new Error(`Failed to acquire Graph access token: ${res.status}`);
-  }
-  const body = (await res.json()) as GraphTokenResponse;
-
-  // Cache the token with expiry time, applying safety margin
-  const expiresAt =
-    Date.now() / 1000 + body.expires_in - TOKEN_EXPIRY_SAFETY_MARGIN_SECONDS;
-  tokenCache = { token: body.access_token, expiresAt };
-
-  return body.access_token;
+  const endpoints = webGraphEndpoints();
+  const provider = createTokenProvider({
+    ...microsoft,
+    endpoints,
+    tokenExchangeAudience: webAzureEndpoints().tokenExchangeAudience,
+  });
+  return provider(endpoints.graphScope);
 }
 
 /** Resolve a staff member's email to their AAD object id, or null if not found. */
 export async function resolveOidByEmail(email: string): Promise<string | null> {
   const token = await getGraphAccessToken();
   const res = await fetch(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(email)}?$select=id`,
+    `${webGraphEndpoints().graphBaseUrl}/users/${encodeURIComponent(email)}?$select=id`,
     { headers: { Authorization: `Bearer ${token}` } },
   );
   if (res.status === 404) return null;
@@ -114,7 +86,7 @@ export async function isUserInGroup(
 ): Promise<boolean> {
   const token = await getGraphAccessToken();
   const res = await fetch(
-    `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(oid)}/checkMemberGroups`,
+    `${webGraphEndpoints().graphBaseUrl}/users/${encodeURIComponent(oid)}/checkMemberGroups`,
     {
       method: "POST",
       headers: {

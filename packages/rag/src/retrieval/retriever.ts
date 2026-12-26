@@ -1,12 +1,13 @@
 import {
   effectiveSourceFilter,
+  enforcedAclPrincipals,
   type AuthorizationScope,
   type EmbeddingProvider,
   type Reranker,
   type RetrievalQuery,
   type RetrievalResult,
 } from "@rag/core";
-import { hybridSearch, type Db } from "@rag/db";
+import { hybridSearch, type Db, type IterativeScanMode } from "@rag/db";
 
 /**
  * Orchestrates a single retrieval call:
@@ -37,6 +38,10 @@ export class Retriever {
        * for none. The current label policy is applied by hybridSearch.
        */
       neverAllowLabels: readonly string[];
+      /** HNSW_ITERATIVE_SCAN (config.retrieval.hnswIterativeScan). */
+      iterativeScan?: IterativeScanMode;
+      /** HNSW_MAX_SCAN_TUPLES (config.retrieval.hnswMaxScanTuples). */
+      maxScanTuples?: number;
     },
     /**
      * Optional reranking stage. When a reranker is provided, the retriever
@@ -100,6 +105,9 @@ export class Retriever {
       embeddingModel: this.embedder.model,
       // Mandatory ACL boundary (already intersected with the caller filter).
       enforcedSourceIds,
+      // Mandatory per-document ACL boundary (D-39). A source-scoped scope
+      // never gets the admin null here (enforcedAclPrincipals fails closed).
+      aclPrincipals: enforcedAclPrincipals(authz),
       // Mandatory label boundary: current policy + never-allow ceiling.
       neverAllowLabels: this.defaults.neverAllowLabels,
       // The optional caller filter is folded into `enforcedSourceIds` above,
@@ -110,6 +118,8 @@ export class Retriever {
         dense: this.defaults.denseWeight,
         sparse: this.defaults.sparseWeight,
       },
+      iterativeScan: this.defaults.iterativeScan,
+      maxScanTuples: this.defaults.maxScanTuples,
     });
 
     if (!this.reranker) return results;

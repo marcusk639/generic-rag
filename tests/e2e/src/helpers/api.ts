@@ -4,6 +4,8 @@ import {
   EgressPolicy,
   type ContentScreen,
   type Config,
+  type GroupResolver,
+  type ObjectStore,
   type ProtectedTermHasher,
 } from "@rag/core";
 import {
@@ -39,6 +41,10 @@ export async function buildTestApi(opts: {
   contentScreen?: ContentScreen;
   /** Hashes protected-term imports (default null: list writes are refused). */
   protectedTermHasher?: ProtectedTermHasher | null;
+  /** Caller-group resolver for per-document ACLs (default none: ACL_ENFORCEMENT off). */
+  groupResolver?: GroupResolver;
+  /** Originals store for the download route (default none: download is 404). */
+  objectStore?: ObjectStore;
 }): Promise<{
   app: FastifyInstance;
   config: Config;
@@ -54,6 +60,8 @@ export async function buildTestApi(opts: {
     denseWeight: config.retrieval.hybridDenseWeight,
     sparseWeight: config.retrieval.hybridSparseWeight,
     neverAllowLabels: config.labels.neverAllow,
+    iterativeScan: config.retrieval.hnswIterativeScan,
+    maxScanTuples: config.retrieval.hnswMaxScanTuples,
   });
 
   // pg-boss is required by the CoreDeps interface even though we never invoke any
@@ -78,15 +86,16 @@ export async function buildTestApi(opts: {
     ),
     sensitivePatternSets: config.sensitivePatternSets,
     neverAllowLabels: config.labels.neverAllow,
-    // Object storage isn't exercised by the e2e API harness (no store running);
-    // the download route returns 404, which is the intended disabled behavior.
-    objectStore: null,
+    // No object store unless a spec passes one: the download route then
+    // returns 404, which is the intended disabled behavior.
+    objectStore: opts.objectStore ?? null,
     signedUrlTtlSeconds: null,
     auditLogSink: null,
     egressPolicy: EgressPolicy.fromEnv(),
     auditLogContent: config.auditLogContent,
     generationModel: config.generation?.model ?? null,
     protectedTermHasher: opts.protectedTermHasher ?? null,
+    ...(opts.groupResolver ? { groupResolver: opts.groupResolver } : {}),
     close: async () => undefined, // owned by the spec, not by the harness
   };
 

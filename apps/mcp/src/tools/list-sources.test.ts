@@ -35,9 +35,18 @@ function fakeServer() {
 const SRC_A = "11111111-1111-1111-1111-111111111111";
 const SRC_B = "22222222-2222-2222-2222-222222222222";
 
-const SCOPED_A: AuthorizationScope = { enforcedSourceIds: [SRC_A] };
-const ADMIN_SCOPE: AuthorizationScope = { enforcedSourceIds: null };
-const DENY_ALL: AuthorizationScope = { enforcedSourceIds: [] };
+const SCOPED_A: AuthorizationScope = {
+  enforcedSourceIds: [SRC_A],
+  aclPrincipals: [],
+};
+const ADMIN_SCOPE: AuthorizationScope = {
+  enforcedSourceIds: null,
+  aclPrincipals: null,
+};
+const DENY_ALL: AuthorizationScope = {
+  enforcedSourceIds: [],
+  aclPrincipals: [],
+};
 
 function makeDeps(): CoreDeps {
   return { db: {} as CoreDeps["db"] } as unknown as CoreDeps;

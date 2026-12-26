@@ -9,7 +9,7 @@ const specs = buildAppSpecs(settings, outputs, "tag");
 
 describe("buildAppsVars", () => {
   it("carries every spec field into the apps variable under its snake_case name", () => {
-    const vars = buildAppsVars(specs, outputs, "eastus2");
+    const vars = buildAppsVars(specs, outputs, "eastus2", "public");
     const apps = vars.apps as Record<string, unknown>[];
     expect(apps).toHaveLength(specs.length);
     const api = apps.find((a) => a.name === "rag-api");
@@ -59,13 +59,14 @@ describe("buildAppsVars", () => {
   });
 
   it("passes the infra outputs the apps root needs and nothing secret", () => {
-    const vars = buildAppsVars(specs, outputs, "eastus2");
+    const vars = buildAppsVars(specs, outputs, "eastus2", "public");
     expect(Object.keys(vars).sort()).toEqual([
       "acr_login_server",
       "apps",
       "container_apps_environment_id",
       "core_identity_id",
       "edge_identity_id",
+      "environment",
       "key_vault_uri",
       "location",
     ]);
@@ -87,6 +88,12 @@ describe("buildAppsVars", () => {
   });
 
   it("accepts an empty spec list", () => {
-    expect(buildAppsVars([], outputs, "eastus2").apps).toEqual([]);
+    expect(buildAppsVars([], outputs, "eastus2", "public").apps).toEqual([]);
+  });
+
+  it("passes the Azure cloud as the Terraform environment", () => {
+    expect(
+      buildAppsVars([], outputs, "usgovvirginia", "usgovernment").environment,
+    ).toBe("usgovernment");
   });
 });

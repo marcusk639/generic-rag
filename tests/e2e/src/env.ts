@@ -64,6 +64,14 @@ export function makeTestConfig(): Config {
   return {
     databaseUrl: env.databaseUrl,
     pgBossSchema: env.pgBossSchema,
+    cloud: { azure: "public", m365: "commercial" },
+    databaseAuth: "password",
+    acl: {
+      enabled: false,
+      groupCacheSeconds: 300,
+      refreshCron: "*/30 * * * *",
+      refreshTz: "UTC",
+    },
     labels: { neverAllow: [] },
     embedding: {
       provider: "local",
@@ -115,6 +123,7 @@ export function makeTestConfig(): Config {
       hybridSparseWeight: 0.3,
       maxChunksPerDocument: 3,
       neighborExpansion: { documents: 2, chunksPerDocument: 4 },
+      hnswIterativeScan: "strict_order",
     },
     // Reranking disabled in the e2e harness (no hosted reranker available).
     rerank: { provider: "none", poolMultiplier: 5 },

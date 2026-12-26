@@ -1,5 +1,6 @@
 import { isPostgresTlsActive } from "./postgres-tls.js";
 import { buildContentScreen } from "./content-screen.js";
+import { buildGroupResolver } from "./group-resolver.js";
 export { initMonitoring, captureException } from "./monitoring.js";
 export { buildContentScreen } from "./content-screen.js";
 export {
@@ -26,6 +27,7 @@ import {
   type AuthProvider,
   type ContentScreen,
   type Config,
+  type GroupResolver,
   type ObjectStore,
   type OidcAuthHooks,
   type ProtectedTermHasher,
@@ -33,9 +35,12 @@ import {
 } from "@rag/core";
 import {
   assertEmbeddingDimensions,
+  assertPgvectorSupportsIterativeScan,
   assertRequiredIndexes,
   createDb,
+  databaseAuthFor,
   createIndexExistenceRunner,
+  createPgvectorVersionReader,
   getProtectedTermCatalogueVersion,
   loadActiveProtectedTerms,
   pgSslOption,
@@ -134,6 +139,12 @@ export interface CoreDeps {
   auditLogContent: AuditLogContentPolicy;
   /** `config.generation.model`, or null when generation is not configured. */
   generationModel: string | null;
+  /**
+   * Resolves a caller's directory groups for per-document ACLs (D-39);
+   * undefined while ACL_ENFORCEMENT is off. API routes and MCP sessions pass
+   * it to `resolveAuthorizationScope` (`@rag/services`).
+   */
+  groupResolver?: GroupResolver;
   /** Drain pg-boss (graceful) then the DB pool. Idempotent. */
   close: () => Promise<void>;
 }
@@ -349,6 +360,12 @@ export async function buildCoreDeps(
 
   // One TLS option for every pool this graph opens (app pool and pg-boss).
   const ssl = pgSslOption(config.databaseSsl);
+  // And one auth (DATABASE_AUTH, D-41): with entra, every pool sends a token.
+  const auth = databaseAuthFor(
+    config.databaseAuth,
+    config.cloud.azure,
+    config.azureClientId,
+  );
 
   // First, before any queue or generator exists: a term list that cannot
   // load or a screening service that is down stops startup before anything
@@ -357,7 +374,7 @@ export async function buildCoreDeps(
   // every other provider is built before any pool exists.
   const fromDb = config.contentScreen?.provider === "protected-terms";
   let opened: ReturnType<typeof createDb> | null = fromDb
-    ? createDb(config.databaseUrl, { ssl })
+    ? createDb(config.databaseUrl, { ssl, auth })
     : null;
   let contentScreen: ContentScreen;
   try {
@@ -382,7 +399,7 @@ export async function buildCoreDeps(
       ? createProtectedTermHasher(config.contentScreen.listKey)
       : null;
 
-  opened ??= createDb(config.databaseUrl, { ssl });
+  opened ??= createDb(config.databaseUrl, { ssl, auth });
   const { db, close: closeDb } = opened;
 
   const embedder = createEmbeddingProvider(config.embedding, {
@@ -390,18 +407,21 @@ export async function buildCoreDeps(
     complianceMode: config.complianceMode,
     warn: (m) => logger.warn(m),
     sensitivePatternSets: config.sensitivePatternSets,
+    azureCloud: config.cloud.azure,
   });
 
   // Same shared policy: every storage request carries document bytes or keys.
   const objectStore = createObjectStore(config.objectStore, {
     egressPolicy,
     logger,
+    azureCloud: config.cloud.azure,
   });
   const signedUrlTtlSeconds = config.objectStore.signedUrls.enabled
     ? config.objectStore.signedUrls.ttlSeconds
     : null;
 
   const auditLogSink = createAuditLogSink(config.auditSink, { egressPolicy });
+  const groupResolver = buildGroupResolver(config);
 
   // Same shared policy as the embedder and audit sink above — a hosted
   // reranker ships document text to a third-party vendor, so it belongs
@@ -420,6 +440,8 @@ export async function buildCoreDeps(
       denseWeight: config.retrieval.hybridDenseWeight,
       sparseWeight: config.retrieval.hybridSparseWeight,
       neverAllowLabels,
+      iterativeScan: config.retrieval.hnswIterativeScan,
+      maxScanTuples: config.retrieval.hnswMaxScanTuples,
     },
     {
       reranker,
@@ -433,10 +455,13 @@ export async function buildCoreDeps(
     databaseUrl: config.databaseUrl,
     schema: config.pgBossSchema,
     ssl,
+    auth,
     docsGapDigestCron: config.docsGapDigest.cron,
     docsGapDigestTz: config.docsGapDigest.tz,
     shipAuditLogCron: config.auditSink.cron,
     shipAuditLogTz: config.auditSink.tz,
+    aclRefreshCron: config.acl.refreshCron,
+    aclRefreshTz: config.acl.refreshTz,
   });
 
   // Resolved once, so the generator and the services hold the same policy.
@@ -491,6 +516,7 @@ export async function buildCoreDeps(
         // approval record's `generation` block, as azure-openai embeddings do.
         complianceMode: config.complianceMode,
         warn: (m) => logger.warn(m),
+        azureCloud: config.cloud.azure,
         ...(config.generation.baseURL
           ? { baseURL: config.generation.baseURL }
           : {}),
@@ -603,6 +629,7 @@ export async function buildCoreDeps(
     egressPolicy,
     auditLogContent: config.auditLogContent,
     generationModel: config.generation?.model ?? null,
+    ...(groupResolver ? { groupResolver } : {}),
     close,
   };
 }
@@ -645,6 +672,10 @@ export async function bootCore(
   const deps = await buildCoreDeps(config, logger);
   try {
     await assertRequiredIndexes(createIndexExistenceRunner(deps.db));
+    await assertPgvectorSupportsIterativeScan(
+      createPgvectorVersionReader(deps.db),
+      config.retrieval.hnswIterativeScan,
+    );
   } catch (err) {
     // `close()` logs and swallows its own failures, so `err` survives.
     await closeWithin(deps.close(), BOOT_FAILURE_CLOSE_TIMEOUT_MS, logger);

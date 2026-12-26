@@ -64,6 +64,8 @@ const suppressed: Array<[string, number, string]> = [
   ["PARSER_ERROR", 502, "Upstream service error"],
   ["EMBEDDING_ERROR", 502, "Upstream service error"],
   ["CONNECTOR_TRANSIENT_ERROR", 503, "Service temporarily unavailable"],
+  // Per-document ACL group resolution; its message carries Graph detail.
+  ["GROUP_RESOLUTION_FAILED", 503, "Service temporarily unavailable"],
   // A storage provider failure; its cause can name the account or a request id.
   ["OBJECT_STORE_ERROR", 502, "Upstream service error"],
 ];
@@ -80,6 +82,8 @@ const echoable: Array<[string, number]> = [
   ["FORBIDDEN", 403],
   ["NOT_FOUND", 404],
   ["SYNC_ALREADY_RUNNING", 409],
+  // Fixed text: enabling per-document enforcement while ACL_ENFORCEMENT is off.
+  ["ACL_ENFORCEMENT_DISABLED", 409],
   ["COMPLIANCE_VIOLATION", 422],
   ["EGRESS_BLOCKED", 503],
   // Static strings naming env vars. Suppressing these reported a permanent

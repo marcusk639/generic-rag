@@ -84,6 +84,10 @@ async function main(): Promise<void> {
     logger,
     authProvider: buildAuthProvider(config, logger),
     allowedOrigins,
+    // Per-document ACLs (D-39): sessions carry the caller's directory
+    // principals, and are retired once older than the group cache window.
+    groupResolver: deps.groupResolver,
+    scopeMaxAgeMs: config.acl.groupCacheSeconds * 1000,
   });
   logger.info(
     {
