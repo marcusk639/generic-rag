@@ -1,3 +1,4 @@
+import { exampleOutputs } from "./test-fixtures.js";
 import { describe, expect, it } from "vitest";
 import { deployHarness, type DeployHarness } from "../test/fake-tf.js";
 import { START } from "../test/access-deps.js";
@@ -107,6 +108,17 @@ describe("access CLI", () => {
     expect(out).not.toContain("Aa1-very-secret");
     expect(h.fake.callsTo("keyvault", "secret", "show")).toHaveLength(0);
     expect(tagsOf(h, "postgres")).toHaveLength(1);
+  });
+
+  it("open postgres on an Entra-only server prints an Entra token recipe, not a password one", async () => {
+    const h = deployHarness({ ...exampleOutputs(), postgresAdminUser: "" });
+    const { code, out } = await run(h, ["open", "postgres", "--minutes", "30"]);
+    expect(code).toBe(0);
+    expect(out).not.toContain("user= ");
+    expect(out).not.toContain("postgres-admin-password");
+    expect(out).toContain(
+      "az account get-access-token --resource-type oss-rdbms",
+    );
   });
 
   it("open rejects unknown targets", async () => {
