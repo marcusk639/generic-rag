@@ -493,6 +493,18 @@ describe("azure workflows", () => {
       });
     });
 
+    it("starts the audience query with ? when the request URL has none", () => {
+      const r = selectCloud(
+        { cloud: { azure: "usgovernment", m365: "gcchigh" } },
+        { ACTIONS_ID_TOKEN_REQUEST_URL: "https://pipelines.example/idtoken/1" },
+      );
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      expect(r.jobEnv).toEqual({
+        ARM_OIDC_REQUEST_URL:
+          "https://pipelines.example/idtoken/1?audience=api%3A%2F%2FAzureADTokenExchangeUSGov",
+      });
+    });
+
     it("leaves Terraform's OIDC request alone in the public cloud", () => {
       expect(selectCloud({}).jobEnv).toEqual({});
     });

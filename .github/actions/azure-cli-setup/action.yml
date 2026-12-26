@@ -118,7 +118,9 @@ runs:
         # asks for api://AzureADTokenExchange unless the request URL already
         # names an audience, so Government needs it in ARM_OIDC_REQUEST_URL.
         if [ "$azure" = usgovernment ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-          echo "ARM_OIDC_REQUEST_URL=${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api%3A%2F%2FAzureADTokenExchangeUSGov" >> "$GITHUB_ENV"
+          sep='?'
+          case "$ACTIONS_ID_TOKEN_REQUEST_URL" in *\?*) sep='&' ;; esac
+          echo "ARM_OIDC_REQUEST_URL=${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=api%3A%2F%2FAzureADTokenExchangeUSGov" >> "$GITHUB_ENV"
         fi
 
     # The in-VNet runner deploys as the ci identity. Terraform follows it
