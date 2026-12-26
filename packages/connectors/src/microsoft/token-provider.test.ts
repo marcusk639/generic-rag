@@ -1,6 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -163,6 +169,43 @@ describe("createTokenProvider — certificate", () => {
       expect(msal.configs).toHaveLength(2);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("certificate: a half-written rotated file keeps the old app, and the next miss retries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "graph-cert-rotate-"));
+    const path = join(dir, "graph.pem");
+    const good = readFileSync(pemPath, "utf8");
+    writeFileSync(path, good);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const provider = createTokenProvider({
+        ...commercial,
+        auth: { kind: "certificate", certificatePemPath: path },
+      });
+      await provider("https://graph.microsoft.com/.default");
+      expect(msal.configs).toHaveLength(1);
+
+      // Mid-rotation: the file changed but holds no private key yet.
+      writeFileSync(path, certPem);
+      const later = new Date(Date.now() + 2 * 3_600_000);
+      utimesSync(path, later, later);
+      vi.setSystemTime(later);
+      await expect(
+        provider("https://graph.microsoft.com/.default"),
+      ).resolves.toBeTypeOf("string");
+      expect(msal.configs).toHaveLength(1);
+
+      // The rotation completes: the next miss rebuilds around the new file.
+      writeFileSync(path, good);
+      const evenLater = new Date(later.getTime() + 2 * 3_600_000);
+      utimesSync(path, evenLater, evenLater);
+      vi.setSystemTime(evenLater);
+      await provider("https://graph.microsoft.com/.default");
+      expect(msal.configs).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

@@ -112,8 +112,15 @@ function buildProvider(creds: GraphCredentials): TokenProvider {
     if (certPath) {
       const current = fileSignature(certPath);
       if (current !== signature) {
-        msal = newApp();
-        signature = current;
+        // A file caught mid-rotation fails to parse: keep the old app (its
+        // certificate is still valid) and the old signature, so the next
+        // miss tries the new file again.
+        try {
+          msal = newApp();
+          signature = current;
+        } catch {
+          // fall through with the previous app
+        }
       }
     }
     let result: AuthenticationResult | null;
