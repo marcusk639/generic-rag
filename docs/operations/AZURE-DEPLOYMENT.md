@@ -475,6 +475,19 @@ The pool's builds pull `node`, `python` and `ollama/ollama` from Docker Hub (ano
 the NAT IP), the warm base from GHCR and the scan model from the Ollama registry. `az acr build` passes no
 base-image credentials, so the GHCR warm-base package must be public for the in-VNet build (section 2, step 7).
 
+`snet-acr-tasks` carries a network security group (`nsg-rag-<name>-acr-tasks`): inside the VNet the pool may reach
+only Azure DNS (168.63.129.16, port 53) and the private-endpoint subnet on 443 (the registry); the rest of the VNet,
+including the Container Apps subnet and Postgres on 5432, is denied. Internet egress stays open on purpose, because
+builds fetch from public sources (Docker Hub, GHCR, npm, OS mirrors, model hosts) on 80 and 443 that no service tag
+lists; the residual risk is a build step reaching any public host. If a build needs another private path, add an
+allow rule ahead of `deny-rest-of-vnet`. First apply after upgrading adds the NSG to the existing subnet; the pool is
+not replaced. Unverified until a sandbox deploy: that agent-pool builds still run with these rules.
+
+The `ci` identity can read `github-app-key`: it holds Key Vault Secrets Officer on the vault, is the job's secret
+identity, and, through resource-group Contributor, can read the job's secrets and grant itself Secrets User. Scoping
+the vault role away from that one secret would not be a boundary, so it is not done; the job-started hook below and
+the one-label-per-environment rule are the controls, and the key only registers runners for this repository.
+
 Any job that runs on this runner can read the `ci` identity's token from the job's identity endpoint, whichever
 workflow, branch or GitHub Environment it comes from: Environment protection rules gate the OIDC deployer, not this
 identity. So the image carries a job-started hook, `/opt/rag-runner/job-started.sh`

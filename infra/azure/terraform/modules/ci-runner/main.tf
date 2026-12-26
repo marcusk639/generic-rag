@@ -85,6 +85,17 @@ resource "azurerm_role_assignment" "role_assignments" {
 
 # As for the deployer: the CLI seeds and reads Key Vault secrets. It also lets
 # the platform resolve github-app-key with this identity.
+#
+# Not narrowed to exclude github-app-key, on purpose: an ABAC condition or a
+# secret-scope assignment would not be a boundary. The deploy needs vault-wide
+# list/get/set, and this same identity (a) is the job's secret identity, so the
+# platform and the runner process resolve the key with it, and (b) holds
+# resource-group Contributor, which includes Microsoft.App/jobs/listSecrets
+# and can assign Key Vault Secrets User to itself under the constrained
+# role-assignment grant. Residual risk: a job running as ci can read the key.
+# It is contained by the job-started hook (azure-deploy.yml on main only) and
+# the per-environment runner label; the key's blast radius is runner
+# registration for this one repository.
 resource "azurerm_role_assignment" "kv_secrets_officer" {
   scope              = var.key_vault_id
   role_definition_id = local.role_ids.kv_secrets_of

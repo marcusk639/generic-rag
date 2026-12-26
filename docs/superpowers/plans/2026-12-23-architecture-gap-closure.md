@@ -255,7 +255,7 @@ export function cloudFamily(c: AzureCloud | M365Cloud): "public" | "government";
 | `cognitiveServicesScope`      | `https://cognitiveservices.azure.com/.default`                                | `https://cognitiveservices.azure.us/.default`                                        |
 | `openaiHostSuffixes`          | `.openai.azure.com`, `.cognitiveservices.azure.com`, `.services.ai.azure.com` | `.openai.azure.us`, `.cognitiveservices.azure.us`                                    |
 | `postgresScope`               | `https://ossrdbms-aad.database.windows.net/.default`                          | `https://ossrdbms-aad.database.usgovcloudapi.net/.default`                           |
-| `storageScope`                | `https://storage.azure.com/.default`                                          | `https://storage.usgovcloudapi.net/.default`                                         |
+| `storageScope`                | `https://storage.azure.com/.default`                                          | `https://storage.azure.com/.default` (corrected: same resource ID in every cloud)    |
 | `tokenExchangeAudience`       | `api://AzureADTokenExchange`                                                  | `api://AzureADTokenExchangeUSGov`                                                    |
 | `botFramework.channelService` | `null`                                                                        | `https://botframework.azure.us`                                                      |
 | `botFramework.scope`          | `https://api.botframework.com`                                                | `https://api.botframework.us`                                                        |
@@ -300,7 +300,8 @@ Also add `gcc uses commercial Graph` (GCC stays on `graph.microsoft.com`), and c
   - `GraphClient requests https://graph.microsoft.us/.default against login.microsoftonline.us when m365 is gcchigh`
     (asserts MSAL authority and the fetched URL prefix).
   - `strict generation gate accepts *.openai.azure.us only when AZURE_CLOUD=usgovernment`.
-  - `blob store requests the usgovcloudapi storage scope`.
+  - `blob store requests the storage.azure.com scope in every cloud` (corrected from the usgovcloudapi scope, which
+    Microsoft does not document as a storage resource ID).
   - `approval record accepts usgovvirginia when the cloud is usgovernment and refuses it for public`.
 - [ ] **Step 2: Run them to verify they fail.** Run `pnpm test -- --filter @rag/connectors --filter @rag/rag --filter @rag/core`.
       Expected: FAIL.
