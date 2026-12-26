@@ -20,10 +20,11 @@ import type { Db } from "./client.js";
  *   - `[..]` => `source`-mode documents, plus `document`-mode documents with an
  *               entry for one of the principals.
  *
- * The principals are bound parameters (an IN-list, because drizzle expands an
- * array into one parameter per element), so a malformed value can only fail
+ * The principals travel as ONE bound parameter (a JSON array, because drizzle
+ * expands a JS array into one parameter per element and ~21k principals, x3
+ * in hybrid search, would pass Postgres' 65535 bind limit), so a malformed value can only fail
  * to match, never widen the predicate. Duplicates are dropped to keep the
- * parameter count down; hybrid search repeats the fragment three times.
+ * payload small.
  */
 export function aclPredicate(principals: readonly string[] | null): SQL {
   if (principals === null) return sql``;
@@ -34,10 +35,9 @@ export function aclPredicate(principals: readonly string[] | null): SQL {
     OR EXISTS (
       SELECT 1 FROM document_acl_entries e
       WHERE e.document_id = doc.id
-        AND e.principal IN (${sql.join(
-          unique.map((p) => sql`${p}`),
-          sql`, `,
-        )})
+        AND e.principal IN (
+          SELECT jsonb_array_elements_text(${JSON.stringify(unique)}::jsonb)
+        )
     )
   )`;
 }
