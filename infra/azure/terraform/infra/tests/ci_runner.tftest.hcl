@@ -128,7 +128,8 @@ run "github_hosted_creates_no_runner_and_no_state_endpoint" {
       length(azurerm_container_registry_agent_pool.build) == 0 &&
       length(azurerm_subnet.acr_tasks) == 0 &&
       length(azurerm_nat_gateway.acr_tasks) == 0 &&
-      length(azurerm_public_ip.acr_tasks_nat) == 0
+      length(azurerm_public_ip.acr_tasks_nat) == 0 &&
+      length(azurerm_network_security_group.acr_tasks) == 0
     )
     error_message = "the GitHub-hosted runner must create no build agent pool, subnet or NAT gateway"
   }
@@ -191,6 +192,18 @@ run "vnet_builds_images_on_an_acr_agent_pool_in_its_own_subnet" {
       azurerm_public_ip.acr_tasks_nat[0].allocation_method == "Static"
     )
     error_message = "snet-acr-tasks must egress through its NAT gateway with a static Standard public IP"
+  }
+
+  # Lateral movement is closed: only Azure DNS and 443 to the private-endpoint
+  # subnet are reachable inside the VNet; Internet egress stays open.
+  assert {
+    condition = (
+      azurerm_subnet_network_security_group_association.acr_tasks[0].subnet_id == azurerm_subnet.acr_tasks[0].id &&
+      length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Deny" && r.direction == "Outbound" && r.destination_address_prefix == "VirtualNetwork"]) == 1 &&
+      length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Allow" && r.destination_port_range == "443" && contains(r.destination_address_prefixes, azurerm_subnet.pe.address_prefixes[0])]) == 1 &&
+      length([for r in azurerm_network_security_group.acr_tasks[0].security_rule : r if r.access == "Deny" && r.destination_address_prefix == "Internet"]) == 0
+    )
+    error_message = "snet-acr-tasks needs an NSG: allow DNS and 443 to the PE subnet, deny the rest of the VNet, keep Internet open"
   }
 
   # Tasks reach the registry through the pool's VNet, not the network bypass.

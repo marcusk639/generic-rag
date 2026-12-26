@@ -22,6 +22,66 @@ resource "azurerm_subnet" "acr_tasks" {
   default_outbound_access_enabled = false
 }
 
+# Outbound hardening. The builds need the registry (private endpoint) and
+# arbitrary public package sources (Docker Hub, GHCR, npm, OS mirrors, model
+# hosts) on 80/443, which no service tag enumerates, so Internet egress stays
+# open: residual risk is a build step reaching any public host. What is
+# closed is the lateral path: the pool may reach the private-endpoint subnet
+# on 443 only (the registry; Postgres 5432 and the Container Apps subnet are
+# unreachable) and Azure DNS. The platform address 168.63.129.16 is DNS, so
+# it needs UDP/TCP 53; everything else in the VNet is denied.
+resource "azurerm_network_security_group" "acr_tasks" {
+  count               = local.ci_vnet ? 1 : 0
+  name                = "nsg-rag-${var.name}-acr-tasks"
+  location            = local.location
+  resource_group_name = local.rg_name
+
+  security_rule {
+    name                       = "allow-azure-dns"
+    priority                   = 100
+    direction                  = "Outbound"
+    access                     = "Allow"
+    protocol                   = "*"
+    source_port_range          = "*"
+    destination_port_range     = "53"
+    source_address_prefix      = "*"
+    destination_address_prefix = "168.63.129.16"
+  }
+
+  security_rule {
+    name                         = "allow-private-endpoints-https"
+    priority                     = 110
+    direction                    = "Outbound"
+    access                       = "Allow"
+    protocol                     = "Tcp"
+    source_port_range            = "*"
+    destination_port_range       = "443"
+    source_address_prefix        = "*"
+    destination_address_prefixes = azurerm_subnet.pe.address_prefixes
+  }
+
+  security_rule {
+    name                       = "deny-rest-of-vnet"
+    priority                   = 200
+    direction                  = "Outbound"
+    access                     = "Deny"
+    protocol                   = "*"
+    source_port_range          = "*"
+    destination_port_range     = "*"
+    source_address_prefix      = "*"
+    destination_address_prefix = "VirtualNetwork"
+  }
+}
+
+resource "azurerm_subnet_network_security_group_association" "acr_tasks" {
+  count                     = local.ci_vnet ? 1 : 0
+  subnet_id                 = azurerm_subnet.acr_tasks[0].id
+  network_security_group_id = azurerm_network_security_group.acr_tasks[0].id
+
+  # The agents start only behind the rules.
+  depends_on = [azurerm_subnet_nat_gateway_association.acr_tasks]
+}
+
 resource "azurerm_public_ip" "acr_tasks_nat" {
   count               = local.ci_vnet ? 1 : 0
   name                = "pip-rag-${var.name}-acr-tasks-nat"
@@ -63,6 +123,9 @@ resource "azurerm_container_registry_agent_pool" "build" {
   instance_count            = 1
   virtual_network_subnet_id = azurerm_subnet.acr_tasks[0].id
 
-  # Its outbound route exists before the pool's agents start.
-  depends_on = [azurerm_subnet_nat_gateway_association.acr_tasks]
+  # Its outbound route and rules exist before the pool's agents start.
+  depends_on = [
+    azurerm_subnet_nat_gateway_association.acr_tasks,
+    azurerm_subnet_network_security_group_association.acr_tasks,
+  ]
 }
