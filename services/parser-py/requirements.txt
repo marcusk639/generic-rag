@@ -1,8 +1,8 @@
-fastapi==0.166.0
+fastapi==0.168.4
 # Explicit: FastAPI only requires starlette>=0.46; advisories need >=1.3.1.
-starlette==1.10.0
-uvicorn[standard]==0.56.0
-python-multipart==0.0.34
+starlette==1.11.2
+uvicorn[standard]==0.58.0
+python-multipart==0.0.37
 # MarkItDown: Microsoft's universal document → markdown converter.
 # Handles docx, xlsx, pptx, pdf, html, csv, json, xml, and more.
 markitdown[all]==0.1.10
@@ -14,7 +14,7 @@ markitdown[all]==0.1.10
 # docx/html containing links. Cap below 0.13 until markitdown itself is upgraded.
 markdownify==1.2.4
 # Unstructured: fallback for difficult/scanned docs with OCR support.
-unstructured[local-inference]==0.27.39
+unstructured[local-inference]==0.27.40
 # torch/torchvision arrive transitively via unstructured[local-inference] →
 # unstructured-inference → layoutparser, and upstream pins neither. PyPI serves
 # the CUDA build, so a plain resolve drags in the whole nvidia-*/triton stack.
@@ -32,7 +32,7 @@ unstructured[local-inference]==0.27.39
 # there and cannot silently fall back to PyPI's CUDA wheel. Keep the two
 # versions paired (torch 2.13 ↔ torchvision 0.28) when bumping.
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.15.0+cpu
+torch==2.16.0+cpu
 torchvision==0.29.2+cpu
 # openpyxl: direct XLSX parsing with formula-value access (data_only=True).
 # Pulled in transitively by markitdown but pinned here because we import it directly.
@@ -49,4 +49,4 @@ pydantic==2.14.4
 python-magic==0.4.27
 # Sentry error reporting. The fastapi extra auto-instruments routes to capture
 # 5xx exceptions. No-op when SENTRY_DSN is absent.
-sentry-sdk[fastapi]==3.0.2
+sentry-sdk[fastapi]==3.1.0
