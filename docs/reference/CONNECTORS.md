@@ -353,4 +353,4 @@ The contract every connector must meet:
 - Hand over raw bytes; the mail-body exception is the only one (see [Content and the parser sidecar](#content-and-the-parser-sidecar)).
 - Never log tokens or full document bodies at `info`. Use `debug`.
 
-Test the cursor and pagination logic directly with recorded fixtures, as the root [`AGENTS.md`](../../AGENTS.md#test-driven-development) requires. Include a cursor round-trip: ingest, store the cursor, then list again with it, which must return no new documents. The e2e suite covers connectors only as a black box.
+Test the cursor and pagination logic directly with recorded fixtures, as the [quality and testing guide](../agents/quality-and-testing.md#test-first) requires. Include a cursor round-trip: ingest, store the cursor, then list again with it, which must return no new documents. The e2e suite covers connectors only as a black box.

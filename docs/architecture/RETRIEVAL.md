@@ -40,7 +40,7 @@ read never takes a slot. `/ask` wraps that in a fixed sequence:
 This file is the retrieval half of [`ARCHITECTURE.md`](./ARCHITECTURE.md), split out for size. The
 reasons behind the design are in [`DECISIONS.md`](./DECISIONS.md). Measured retrieval quality is in
 [`../evaluation/EVALUATION.md`](../evaluation/EVALUATION.md). Any change here needs `pnpm eval` before
-it ships (see the root [`AGENTS.md`](../../AGENTS.md#test-driven-development)).
+it ships (see the [quality and testing guide](../agents/quality-and-testing.md#test-first)).
 
 ## Hybrid search
 
