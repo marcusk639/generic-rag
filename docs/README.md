@@ -97,6 +97,17 @@ repeating it.
 | [Per-source generation prompts plan](superpowers/plans/2026-12-18-source-prompts.md)      | The task-by-task implementation plan for per-source (knowledge base) generation prompts.                                        |
 | [Architecture gap closure plan](superpowers/plans/2026-12-23-architecture-gap-closure.md) | Per-document SharePoint ACLs, Azure Government, secretless Graph and Postgres, Agents SDK bot, in-VNet CI, filtered HNSW scans. |
 
+### Coding-agent guides
+
+Linked from the root [`AGENTS.md`](../AGENTS.md), which holds the rules for every task.
+
+| Doc                                                           | Answers                                                                                            |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [architecture.md](agents/architecture.md)                     | Pipeline, package ground rules, where each concern lives, adding a provider, highest-care changes. |
+| [compliance-strict-mode.md](agents/compliance-strict-mode.md) | Every gate `COMPLIANCE_MODE=strict` enforces at startup.                                           |
+| [operations.md](agents/operations.md)                         | Full command list, local-only docs, Docker image-build catalog leaks, Railway IaC variables.       |
+| [quality-and-testing.md](agents/quality-and-testing.md)       | What the git hooks enforce, quality gates, test-first rules.                                       |
+
 ### Elsewhere
 
 - [`tests/web-e2e/README.md`](../tests/web-e2e/README.md): running the browser end-to-end suite and its environment

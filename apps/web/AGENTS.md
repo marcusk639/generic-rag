@@ -5,7 +5,7 @@ backend, packages, and architecture; this file covers only what's web-specific.
 
 ## What this app is
 
-The production chat UI for the RAG system (Next.js 15 App Router + Tailwind). It is **not** wired
+The production chat UI for the RAG system (Next.js 16 App Router + Tailwind). It is **not** wired
 directly to the RAG backend from the browser — it talks to its own **server-side BFF** (route
 handlers under `src/app/api/`), which forwards to the backend HTTP API.
 
@@ -38,7 +38,7 @@ handlers under `src/app/api/`), which forwards to the backend HTTP API.
 This UI's design was lifted from an earlier, now-**deprecated** standalone knowledge-base UI repo. During the
 move, PropelAuth and all mock data were stripped and the UI was wired to the real backend through
 the BFF. If you find PropelAuth references or hardcoded mock data, they are stale — remove, don't
-extend. `rag-system/apps/web` is the only live copy.
+extend.
 
 ## Commands
 
