@@ -219,6 +219,21 @@ export const Config = z
           ]),
         )
         .default([]),
+      /**
+       * `CONSUMER_KNOWLEDGE_BASES`: consumer id → the sources that consumer
+       * answers from. Narrows every caller of that consumer, admin included;
+       * never widens. See `resolveAuthorizationScope` (`@rag/services`).
+       */
+      knowledgeBases: z
+        .record(z.string(), z.array(z.string().min(1)))
+        .default({}),
+      /**
+       * `OIDC_USER_GRANTS`: add an OIDC user's own access grants (access
+       * groups and direct assignments) to the sources its token's claims
+       * map to, so an agent acting on the user's behalf reads what the user
+       * may read in the web app.
+       */
+      userGrants: z.boolean().default(false),
     }),
 
     worker: z.object({

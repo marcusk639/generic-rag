@@ -2,6 +2,7 @@ export { type ServiceDeps, type Queue } from "./deps.js";
 export {
   resolveAuthorizationScope,
   resolveAuthorizationScopeWithAge,
+  type ScopeResolverDeps,
 } from "./authz.js";
 export {
   AccessGroupForbiddenError,

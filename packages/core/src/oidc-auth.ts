@@ -176,7 +176,9 @@ export function resolveOidcPrincipal(
   return {
     kind: "scoped",
     allowedSourceIds: [...allowed],
-    ...(subject !== undefined ? { subject } : {}),
+    ...(subject !== undefined
+      ? { subject, directoryGrants: true as const }
+      : {}),
     ...identity,
   };
 }

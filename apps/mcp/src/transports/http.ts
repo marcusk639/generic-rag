@@ -15,7 +15,10 @@ import {
   type GroupResolver,
   type Principal,
 } from "@rag/core";
-import { resolveAuthorizationScopeWithAge } from "@rag/services";
+import {
+  resolveAuthorizationScopeWithAge,
+  type ScopeResolverDeps,
+} from "@rag/services";
 import type { Logger } from "pino";
 
 /**
@@ -78,7 +81,7 @@ export const DENY_ALL_SESSION: McpSession = {
 export async function resolveMcpSession(
   authProvider: AuthProvider,
   authorization: string | undefined,
-  deps: { groupResolver?: GroupResolver } = {},
+  deps: ScopeResolverDeps = {},
 ): Promise<McpSession> {
   const credential = authorization?.startsWith("Bearer ")
     ? authorization.slice(7).trim()
@@ -105,7 +108,10 @@ export async function resolveMcpSession(
  * cache entry also expires, not since the session began: a session started on
  * a nearly expired cache entry would otherwise keep a revoked membership for up
  * to twice the window. Without a read time it is stale (fail closed).
- * Source-level and admin scopes are not affected.
+ * A session bound from a user's own access grants (OIDC_USER_GRANTS) carries
+ * the grant read time and ages out the same way, so a revoked grant stops
+ * applying. A scope that read nothing (static source list, admin) is not
+ * affected.
  */
 export function isSessionScopeStale(
   scope: AuthorizationScope,
@@ -114,8 +120,10 @@ export function isSessionScopeStale(
   maxAgeMs: number | undefined,
 ): boolean {
   if (maxAgeMs === undefined) return false;
-  if (!scope.aclPrincipals || scope.aclPrincipals.length === 0) return false;
-  if (resolvedAtMs === undefined || !Number.isFinite(resolvedAtMs)) return true;
+  const directory =
+    scope.aclPrincipals !== null && scope.aclPrincipals.length > 0;
+  if (resolvedAtMs === undefined || !Number.isFinite(resolvedAtMs))
+    return directory;
   return nowMs - resolvedAtMs >= maxAgeMs;
 }
 
@@ -150,6 +158,11 @@ export interface HttpTransportOptions {
    */
   groupResolver?: GroupResolver;
   /**
+   * Consumer knowledge bases and the OIDC user-grant lookup
+   * (`CoreDeps.scopeResolver`).
+   */
+  scopeExtras?: Omit<ScopeResolverDeps, "groupResolver">;
+  /**
    * Retire a session holding directory principals this long after its
    * directory read
    * (ACL_GROUP_CACHE_SECONDS); see `isSessionScopeStale`. The client then
@@ -167,6 +180,7 @@ export async function startHttp(opts: HttpTransportOptions): Promise<void> {
     authProvider,
     allowedOrigins = [],
     groupResolver,
+    scopeExtras,
     scopeMaxAgeMs,
   } = opts;
 
@@ -177,6 +191,7 @@ export async function startHttp(opts: HttpTransportOptions): Promise<void> {
   // credential.
   const sessionForRequest = (req: Request): Promise<McpSession> =>
     resolveMcpSession(authProvider, req.headers.authorization, {
+      ...scopeExtras,
       groupResolver,
     });
 

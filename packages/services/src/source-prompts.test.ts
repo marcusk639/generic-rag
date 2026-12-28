@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ADMIN_SCOPE, type AuthorizationScope } from "@rag/core";
 import { composeSystemPrompt } from "@rag/rag";
 import type { SourcePromptRecord } from "@rag/db";
 
@@ -22,7 +21,6 @@ const {
   deleteSourcePrompt,
   getSourcePrompt,
   previewSourcePrompt,
-  promptSourceId,
   putSourcePrompt,
 } = await import("./source-prompts.js");
 
@@ -136,7 +134,9 @@ describe("source prompt admin operations", () => {
     if (result.status === "ok") {
       expect(result.replacedId).toBe("old-id");
       expect(result.prompt.composedSystemPrompt).toBe(
-        composeSystemPrompt(null, { content: "Café tone.\nBe kind." }).text,
+        composeSystemPrompt(null, [
+          { sourceId: SOURCE_ID, content: "Café tone.\nBe kind." },
+        ]).text,
       );
     }
   });
@@ -207,7 +207,9 @@ describe("source prompt admin operations", () => {
       createdAt: "2026-12-18T00:00:00.000Z",
     });
     expect(view?.composedSystemPrompt).toBe(
-      composeSystemPrompt(null, { content: "Cite the policy section." }).text,
+      composeSystemPrompt(null, [
+        { sourceId: SOURCE_ID, content: "Cite the policy section." },
+      ]).text,
     );
   });
 
@@ -229,37 +231,5 @@ describe("source prompt admin operations", () => {
     expect(JSON.stringify(deps.logger.info.mock.calls)).toContain(
       "source_prompt.revoke",
     );
-  });
-});
-
-describe("promptSourceId", () => {
-  const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-  const scoped = (ids: string[]): AuthorizationScope => ({
-    ...ADMIN_SCOPE,
-    enforcedSourceIds: ids,
-    aclPrincipals: [],
-  });
-
-  it("returns null for undefined or an empty list", () => {
-    expect(promptSourceId(undefined, ADMIN_SCOPE)).toBeNull();
-    expect(promptSourceId([], ADMIN_SCOPE)).toBeNull();
-  });
-
-  it("returns null for two distinct sources", () => {
-    expect(promptSourceId([A, B], ADMIN_SCOPE)).toBeNull();
-  });
-
-  it("deduplicates: [A, A] is the single source A", () => {
-    expect(promptSourceId([A, A], ADMIN_SCOPE)).toBe(A);
-  });
-
-  it("returns null when the scope excludes the source", () => {
-    expect(promptSourceId([A], scoped([B]))).toBeNull();
-  });
-
-  it("returns the source when the scope allows it, and for admin", () => {
-    expect(promptSourceId([A], scoped([A]))).toBe(A);
-    expect(promptSourceId([A], ADMIN_SCOPE)).toBe(A);
   });
 });

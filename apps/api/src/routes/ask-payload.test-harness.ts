@@ -409,6 +409,7 @@ export async function harness(options: HarnessOptions = {}) {
     prompts: [],
   };
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: () => ({
       values: (row: NewAuditLog) => {
         rows.push(row);
@@ -526,6 +527,7 @@ const ALL_RETRIEVED = {
   consumerId: null,
   consumerPromptId: null,
   sourcePromptId: null,
+  sourcePromptIds: [],
   systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
 };
 const NOTHING_RETRIEVED = {
@@ -537,6 +539,7 @@ const NOTHING_RETRIEVED = {
   consumerId: null,
   consumerPromptId: null,
   sourcePromptId: null,
+  sourcePromptIds: null,
   systemPromptSha256: null,
 };
 

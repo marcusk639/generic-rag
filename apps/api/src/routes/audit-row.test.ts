@@ -103,6 +103,7 @@ const NO_PROVENANCE = {
   consumerId: null,
   consumerPromptId: null,
   sourcePromptId: null,
+  sourcePromptIds: null,
   systemPromptSha256: null,
 };
 const ADMIN_IDENTITY = {
@@ -166,6 +167,7 @@ async function harness(
 ) {
   const rows: NewAuditLog[] = [];
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: () => ({
       values: (row: NewAuditLog) => {
         rows.push(row);
@@ -305,6 +307,7 @@ describe.each(POLICIES)("AUDIT_LOG_CONTENT=%s", (policy) => {
             consumerId: null,
             consumerPromptId: null,
             sourcePromptId: null,
+            sourcePromptIds: [],
             systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
           },
         ]);
@@ -399,6 +402,7 @@ describe.each(ASK_PATHS)("POST %s as a consumer", (url) => {
           consumerId: "web",
           consumerPromptId: "prompt-row-web",
           sourcePromptId: null,
+          sourcePromptIds: [],
           systemPromptSha256: prompts[0]!.sha256,
         },
       ]);

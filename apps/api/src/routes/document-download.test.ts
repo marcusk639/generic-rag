@@ -52,6 +52,7 @@ async function harness(
 ) {
   const rows: NewAuditLog[] = [];
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: () => ({
       values: (row: NewAuditLog) => {
         rows.push(row);

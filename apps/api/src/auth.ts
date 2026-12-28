@@ -1,4 +1,5 @@
 import type { AuthProvider, GroupResolver, Principal } from "@rag/core";
+import type { ScopeResolverDeps } from "@rag/services";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 /**
@@ -23,6 +24,11 @@ declare module "fastify" {
      * undefined while ACL_ENFORCEMENT is off. Read by `scopeFromRequest`.
      */
     groupResolver: GroupResolver | undefined;
+    /**
+     * Consumer knowledge bases and the OIDC user-grant lookup
+     * (`CoreDeps.scopeResolver`). Read by `scopeFromRequest`.
+     */
+    scopeExtras: Omit<ScopeResolverDeps, "groupResolver"> | undefined;
   }
 }
 

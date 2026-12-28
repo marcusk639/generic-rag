@@ -62,6 +62,13 @@ export interface ComposedSystemPrompt {
   readonly custom: boolean;
   /** SHA-256 (hex) of `text`, recorded in the audit log. */
   readonly sha256: string;
+  /**
+   * Sources with a `<knowledge_base_instructions source="…">` block, in block
+   * order. Non-empty means the user prompt must tag each `<document>` with
+   * its `source=`, or the model cannot tell which block governs which
+   * passage. Empty for the native prompt and consumer-only prompts.
+   */
+  readonly knowledgeBaseSourceIds: readonly string[];
   readonly [COMPOSED_SYSTEM_PROMPT]: true;
 }
 

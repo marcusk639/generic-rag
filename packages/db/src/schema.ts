@@ -455,13 +455,17 @@ export const auditLog = pgTable(
     questionText: text("question_text"),
     answerText: text("answer_text"),
     /**
-     * Prompt provenance (0022, 0028). Null when no model was called and on
-     * /search. `consumerPromptId`, `sourcePromptId` reference the prompt tables
-     * WITHOUT a foreign key: audit rows outlive what they point at.
+     * Prompt provenance (0022, 0028, 0033). Null when no model was called and
+     * on /search. The prompt ids reference the prompt tables WITHOUT a foreign
+     * key: audit rows outlive what they point at. `sourcePromptIds` lists
+     * every knowledge-base prompt composed, in block order (empty when none);
+     * `sourcePromptId` is set only when exactly one applied, for readers that
+     * predate 0033.
      */
     consumerId: text("consumer_id"),
     consumerPromptId: uuid("consumer_prompt_id"),
     sourcePromptId: uuid("source_prompt_id"),
+    sourcePromptIds: uuid("source_prompt_ids").array(),
     systemPromptSha256: text("system_prompt_sha256"),
     /**
      * How the request ended (0023): "ok" | "error" | "aborted". Rows from before

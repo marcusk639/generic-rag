@@ -59,7 +59,9 @@ function makeDeps(thrown: Error): CoreDeps {
     },
   };
   return {
-    db: {} as CoreDeps["db"],
+    db: {
+      select: () => ({ from: () => ({ where: async () => [] }) }),
+    } as unknown as CoreDeps["db"],
     queue: {} as CoreDeps["queue"],
     retriever: retriever as unknown as CoreDeps["retriever"],
     embedder: {

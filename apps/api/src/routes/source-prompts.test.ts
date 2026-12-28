@@ -247,7 +247,7 @@ describe("global prompt admin lifecycle", () => {
         screening: { ok: true },
       });
       expect(put.json().composedSystemPrompt).toContain(
-        "<knowledge_base_instructions>\nCite the policy section number.\n</knowledge_base_instructions>",
+        `<knowledge_base_instructions source="${SOURCE}">\nCite the policy section number.\n</knowledge_base_instructions>`,
       );
       expect(db.putSourcePrompt.mock.calls[0]![1]).toMatchObject({
         sourceId: SOURCE,

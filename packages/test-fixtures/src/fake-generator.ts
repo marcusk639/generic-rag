@@ -23,6 +23,8 @@ export class FakeGenerator implements Generator {
     contextTexts: string[];
     /** Document id of each context chunk, in order (ACL specs assert on it). */
     contextDocumentIds: string[];
+    /** Source id of each context chunk, in order (knowledge-base specs). */
+    contextSourceIds: string[];
     systemPrompt: ComposedSystemPrompt;
   }> = [];
 
@@ -44,6 +46,7 @@ export class FakeGenerator implements Generator {
       contextSize: context.length,
       contextTexts: context.map((c) => c.text),
       contextDocumentIds: context.map((c) => c.document.id),
+      contextSourceIds: context.map((c) => c.document.sourceId),
       systemPrompt,
     });
 

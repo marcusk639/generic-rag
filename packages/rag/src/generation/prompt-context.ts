@@ -103,9 +103,19 @@ function formatModifiedAttribute(modifiedAt: unknown): string {
  */
 const REQUEST_TEMPLATE = loadPrompt("generation-request");
 
+export interface BuildPromptOptions {
+  /**
+   * Add `source="<sourceId>"` to every `<document>`. Set when the system
+   * prompt carries knowledge-base blocks, which are scoped by that attribute;
+   * left off otherwise so the native request is byte-for-byte unchanged.
+   */
+  tagSources?: boolean;
+}
+
 export function buildPrompt(
   question: string,
   context: RetrievalResult[],
+  options: BuildPromptOptions = {},
 ): string {
   const blocks = groupContextByDocument(context)
     .map(({ index, document, chunks }) => {
@@ -117,6 +127,9 @@ export function buildPrompt(
       const safeTitle = escapeForAttribute(document.title);
       const safeSection = heading ? escapeForAttribute(heading) : "";
       const modified = formatModifiedAttribute(document.metadata?.modifiedAt);
+      const source = options.tagSources
+        ? ` source="${escapeForAttribute(document.sourceId)}"`
+        : "";
       const body = chunks
         .map((r, i) => {
           // Defense-in-depth: a malicious chunk could contain a `<document>` /
@@ -131,7 +144,7 @@ export function buildPrompt(
           return `${contiguous ? "" : "[…]\n\n"}${safeText}`;
         })
         .join("\n\n");
-      return `<document index="${index}" title="${safeTitle}"${safeSection ? ` section="${safeSection}"` : ""}${modified}>\n${body}\n</document>`;
+      return `<document index="${index}"${source} title="${safeTitle}"${safeSection ? ` section="${safeSection}"` : ""}${modified}>\n${body}\n</document>`;
     })
     .join("\n\n");
 

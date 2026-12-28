@@ -273,7 +273,7 @@ maybe("consumer_prompts (live Postgres)", () => {
       answerText: null,
       consumerId: c,
       consumerPromptId: promptId,
-      sourcePromptId: null,
+      sourcePromptIds: [],
       systemPromptSha256: "b".repeat(64),
       outcome: "ok",
       errorCode: null,
@@ -285,7 +285,7 @@ maybe("consumer_prompts (live Postgres)", () => {
     expect(shipped).toMatchObject({
       consumerId: c,
       consumerPromptId: promptId,
-      sourcePromptId: null,
+      sourcePromptIds: [],
       systemPromptSha256: "b".repeat(64),
     });
     expect(shipped).not.toHaveProperty("questionText");

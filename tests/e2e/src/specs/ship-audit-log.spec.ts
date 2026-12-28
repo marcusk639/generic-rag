@@ -77,7 +77,7 @@ describe("E2E: handleShipAuditLog", () => {
       answerId: marker,
       consumerId: null,
       consumerPromptId: null,
-      sourcePromptId: null,
+      sourcePromptIds: null,
       systemPromptSha256: null,
       outcome: "ok",
       errorCode: null,
@@ -136,7 +136,7 @@ describe("E2E: handleShipAuditLog", () => {
       answerId: null,
       consumerId: null,
       consumerPromptId: null,
-      sourcePromptId: null,
+      sourcePromptIds: null,
       systemPromptSha256: null,
     });
     // A count above 0 on the shipped row proves the column is left out, not empty.
@@ -197,7 +197,7 @@ describe("E2E: handleShipAuditLog", () => {
       answerId: marker,
       consumerId: null,
       consumerPromptId: null,
-      sourcePromptId: null,
+      sourcePromptIds: null,
       systemPromptSha256: null,
       outcome: "ok",
       errorCode: null,

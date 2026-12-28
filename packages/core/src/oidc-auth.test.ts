@@ -186,7 +186,7 @@ describe("resolveOidcPrincipal (pure policy)", () => {
 describe("OIDC subject (per-document ACLs, D-39)", () => {
   const OID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-  it("OIDC principal carries subject from the oid claim", async () => {
+  it("OIDC principal carries subject from the oid claim, flagged for the user's own grants", async () => {
     const provider = new OidcAuthProvider(baseConfig, getKey);
     const jwt = await mint({
       groups: ["group-tax"],
@@ -197,6 +197,7 @@ describe("OIDC subject (per-document ACLs, D-39)", () => {
       kind: "scoped",
       allowedSourceIds: ["src-tax"],
       subject: OID,
+      directoryGrants: true,
       actor: `oidc:${OID}`,
     });
   });
@@ -206,6 +207,7 @@ describe("OIDC subject (per-document ACLs, D-39)", () => {
     const jwt = await mint({ groups: ["group-tax"], sub: OID });
     const principal = await provider.authenticate(jwt);
     expect(principal).not.toHaveProperty("subject");
+    expect(principal).not.toHaveProperty("directoryGrants");
   });
 
   it("ignores a non-string oid claim", async () => {

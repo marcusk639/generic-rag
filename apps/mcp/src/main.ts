@@ -87,6 +87,11 @@ async function main(): Promise<void> {
     // Per-document ACLs (D-39): sessions carry the caller's directory
     // principals, and are retired once older than the group cache window.
     groupResolver: deps.groupResolver,
+    // Consumer knowledge bases and OIDC user grants (OBO agents).
+    scopeExtras: {
+      knowledgeBases: deps.scopeResolver?.knowledgeBases,
+      accessGrants: deps.scopeResolver?.accessGrants,
+    },
     scopeMaxAgeMs: config.acl.groupCacheSeconds * 1000,
   });
   logger.info(

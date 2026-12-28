@@ -117,6 +117,11 @@ export async function buildServer(opts: {
   // Per-document ACLs (D-39): routes resolve their scope through
   // `scopeFromRequest`, which reads the caller's groups with this resolver.
   app.decorate("groupResolver", deps.groupResolver);
+  // Consumer knowledge bases and OIDC user grants, read the same way.
+  app.decorate("scopeExtras", {
+    knowledgeBases: deps.scopeResolver?.knowledgeBases,
+    accessGrants: deps.scopeResolver?.accessGrants,
+  });
 
   // -------- Liveness/readiness probes --------
   app.get("/health", async () => ({ status: "ok" }));

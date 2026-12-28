@@ -140,17 +140,25 @@ describe("isSessionScopeStale", () => {
     expect(isSessionScopeStale(withGroups, 0, 300_001, 300_000)).toBe(true);
   });
 
-  it("a session with no directory principals never expires on this account", () => {
+  it("a session that read nothing (no directory principals, no resolvedAt) never expires on this account", () => {
     const sourceOnly = { enforcedSourceIds: ["s1"], aclPrincipals: [] };
-    expect(isSessionScopeStale(sourceOnly, 0, 10_000_000, 300_000)).toBe(false);
+    expect(
+      isSessionScopeStale(sourceOnly, undefined, 10_000_000, 300_000),
+    ).toBe(false);
     expect(
       isSessionScopeStale(
         { enforcedSourceIds: null, aclPrincipals: null },
-        0,
+        undefined,
         10_000_000,
         300_000,
       ),
     ).toBe(false);
+  });
+
+  it("a session bound from a user's own grants ages out like a directory read, so a revoked grant stops applying", () => {
+    const fromGrants = { enforcedSourceIds: ["s1"], aclPrincipals: [] };
+    expect(isSessionScopeStale(fromGrants, 0, 299_999, 300_000)).toBe(false);
+    expect(isSessionScopeStale(fromGrants, 0, 300_000, 300_000)).toBe(true);
   });
 
   it("is stale from exactly resolvedAt + the window, when the resolver's cache entry expires", () => {

@@ -9,6 +9,7 @@ import { purgeSource } from "./queries.js";
 import { sources } from "./schema.js";
 import {
   getActiveSourcePrompt,
+  getActiveSourcePrompts,
   putSourcePrompt,
   revokeSourcePrompt,
   type PutSourcePromptInput,
@@ -164,6 +165,41 @@ maybe("source_prompts (live Postgres)", () => {
     ).toMatchObject({ id: putB.record.id, sourceId: b, content: "B style." });
   });
 
+  it("reads the active prompts of several sources in one call", async () => {
+    const a = await makeSource("batch-a");
+    const b = await makeSource("batch-b");
+    const c = await makeSource("batch-c"); // never written
+    const d = await makeSource("batch-d"); // written, then revoked
+    const putA = await putSourcePrompt(db, input(a, { content: "A rules." }));
+    await putSourcePrompt(db, input(b, { content: "B old." }));
+    const putB = await putSourcePrompt(db, input(b, { content: "B new." }));
+    await putSourcePrompt(db, input(d, { content: "D rules." }));
+    await revokeSourcePrompt(db, {
+      sourceId: d,
+      promptName: "generation-system",
+      actor: "x",
+    });
+    if (putA.status !== "ok" || putB.status !== "ok") throw new Error("setup");
+
+    const active = await getActiveSourcePrompts(
+      db,
+      [a, b, c, d],
+      "generation-system",
+    );
+    expect([...active.keys()].sort()).toEqual([a, b].sort());
+    expect(active.get(a)).toMatchObject({
+      id: putA.record.id,
+      content: "A rules.",
+    });
+    expect(active.get(b)).toMatchObject({
+      id: putB.record.id,
+      content: "B new.",
+    });
+    expect(await getActiveSourcePrompts(db, [], "generation-system")).toEqual(
+      new Map(),
+    );
+  });
+
   it("serializes concurrent writers: one active row, every write applied in turn", async () => {
     const s = await makeSource("concurrent");
     const results = await Promise.all(
@@ -264,7 +300,7 @@ maybe("source_prompts (live Postgres)", () => {
       answerText: null,
       consumerId: null,
       consumerPromptId: null,
-      sourcePromptId: put.record.id,
+      sourcePromptIds: [put.record.id],
       systemPromptSha256: null,
       outcome: "ok",
       errorCode: null,
@@ -288,9 +324,10 @@ maybe("source_prompts (live Postgres)", () => {
     );
   });
 
-  it("audit_log carries source_prompt_id and ships it", async () => {
+  it("audit_log carries source_prompt_ids and ships it", async () => {
     const since = new Date(Date.now() - 1000);
     const promptId = randomUUID();
+    const other = randomUUID();
     await logAskEvent(db, {
       principalKind: "scoped",
       principalSources: [],
@@ -311,7 +348,7 @@ maybe("source_prompts (live Postgres)", () => {
       answerText: null,
       consumerId: null,
       consumerPromptId: null,
-      sourcePromptId: promptId,
+      sourcePromptIds: [promptId, other],
       systemPromptSha256: "b".repeat(64),
       outcome: "ok",
       errorCode: null,
@@ -320,7 +357,10 @@ maybe("source_prompts (live Postgres)", () => {
     const shipped = (await getAuditLogRowsSince(db, since)).find(
       (r) => r.questionHash === `q-${run}`,
     );
-    expect(shipped).toMatchObject({ sourcePromptId: promptId });
+    expect(shipped).toMatchObject({
+      sourcePromptIds: [promptId, other],
+      sourcePromptId: null,
+    });
     expect(shipped).not.toHaveProperty("questionText");
     await db.execute(
       sql`DELETE FROM audit_log WHERE question_hash = ${`q-${run}`}`,

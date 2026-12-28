@@ -10,6 +10,7 @@ import {
 } from "@rag/core";
 import {
   buildContentScreen,
+  buildScopeResolverDeps,
   resolveSensitivePolicy,
   type CoreDeps,
 } from "@rag/runtime";
@@ -96,6 +97,8 @@ export async function buildTestApi(opts: {
     generationModel: config.generation?.model ?? null,
     protectedTermHasher: opts.protectedTermHasher ?? null,
     ...(opts.groupResolver ? { groupResolver: opts.groupResolver } : {}),
+    // Knowledge bases and OIDC user grants, from the same config.
+    scopeResolver: buildScopeResolverDeps(config, opts.db, opts.groupResolver),
     close: async () => undefined, // owned by the spec, not by the harness
   };
 

@@ -102,6 +102,7 @@ describe("pumpAskStream over the real service", () => {
     } as unknown as RetrievalResult;
     const deps = {
       db: {
+        select: () => ({ from: () => ({ where: async () => [] }) }),
         insert: () => ({
           values: async (row: NewAuditLog) => {
             rows.push(row);

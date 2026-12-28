@@ -92,8 +92,12 @@ export interface AskEventRow {
    */
   consumerId: string | null;
   consumerPromptId: string | null;
-  /** Source ("knowledge base") prompt row applied, or null. Id only, no text. */
-  sourcePromptId: string | null;
+  /**
+   * Every source ("knowledge base") prompt row composed into the system
+   * prompt, in block order: `[]` when none applied, null when no model was
+   * called. Ids only, no text. `source_prompt_id` is derived from it.
+   */
+  sourcePromptIds: string[] | null;
   systemPromptSha256: string | null;
   /**
    * How the request ended. Only "ok" rows reach the docs-gap digest and the
@@ -147,7 +151,9 @@ export async function logAskEvent(db: Db, row: AskEventRow): Promise<void> {
     answerText: row.answerText,
     consumerId: row.consumerId,
     consumerPromptId: row.consumerPromptId,
-    sourcePromptId: row.sourcePromptId,
+    sourcePromptId:
+      row.sourcePromptIds?.length === 1 ? row.sourcePromptIds[0]! : null,
+    sourcePromptIds: row.sourcePromptIds,
     systemPromptSha256: row.systemPromptSha256,
     outcome: row.outcome,
     errorCode: row.errorCode,
@@ -193,6 +199,7 @@ const SHIPPABLE_AUDIT_COLUMNS = {
   consumerId: auditLog.consumerId,
   consumerPromptId: auditLog.consumerPromptId,
   sourcePromptId: auditLog.sourcePromptId,
+  sourcePromptIds: auditLog.sourcePromptIds,
   systemPromptSha256: auditLog.systemPromptSha256,
   createdAt: auditLog.createdAt,
 } as const;

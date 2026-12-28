@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "./client.js";
 import {
   ifMatchSatisfied,
@@ -90,6 +90,31 @@ export async function getActiveSourcePrompt(
 ): Promise<SourcePromptRecord | null> {
   const row = await activeRow(db, sourceId, promptName);
   return row ? toRecord(row) : null;
+}
+
+/**
+ * The active prompt of each of `sourceIds` that has one, keyed by source id;
+ * a source without an active prompt is absent. One query: the partial unique
+ * index allows at most one active row per (source, prompt name).
+ */
+export async function getActiveSourcePrompts(
+  db: Db,
+  sourceIds: readonly string[],
+  promptName: ConsumerPromptName,
+): Promise<Map<string, SourcePromptRecord>> {
+  const unique = [...new Set(sourceIds)];
+  if (unique.length === 0) return new Map();
+  const rows = await db
+    .select()
+    .from(sourcePrompts)
+    .where(
+      and(
+        inArray(sourcePrompts.sourceId, unique),
+        eq(sourcePrompts.promptName, promptName),
+        isNull(sourcePrompts.revokedAt),
+      ),
+    );
+  return new Map(rows.map((row) => [row.sourceId, toRecord(row)]));
 }
 
 export interface PutSourcePromptInput {

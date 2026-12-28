@@ -84,6 +84,37 @@ describe("buildPrompt — one block per document", () => {
   });
 });
 
+describe("buildPrompt — source tagging for knowledge-base instructions", () => {
+  const inSource = (r: RetrievalResult, sourceId: string): RetrievalResult => ({
+    ...r,
+    document: { ...r.document, sourceId },
+  });
+  const mixed = [
+    inSource(chunk("A", 0, 0.9), "sp-1"),
+    inSource(chunk("B", 0, 0.8), "gd-2"),
+  ];
+
+  it("adds no source= when there are no knowledge-base blocks (native prompt unchanged)", () => {
+    expect(buildPrompt("q", mixed)).not.toContain("source=");
+    expect(buildPrompt("q", mixed, { tagSources: false })).toBe(
+      buildPrompt("q", mixed),
+    );
+  });
+
+  it("tags every document with its own source when asked", () => {
+    const prompt = buildPrompt("q", mixed, { tagSources: true });
+    expect(prompt).toMatch(/<document index="1" source="sp-1" title="Title A"/);
+    expect(prompt).toMatch(/<document index="2" source="gd-2" title="Title B"/);
+  });
+
+  it("escapes a source id like any other attribute", () => {
+    const prompt = buildPrompt("q", [inSource(chunk("A", 0, 0.9), 'x" y')], {
+      tagSources: true,
+    });
+    expect(prompt).toContain('source="x&quot; y"');
+  });
+});
+
 describe("buildCitations — one citation per document", () => {
   it("returns one entry per document, indexed to match the prompt blocks", () => {
     const citations = buildCitations(RESULTS);

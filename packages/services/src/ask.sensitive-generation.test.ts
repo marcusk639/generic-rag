@@ -73,7 +73,7 @@ function setup(opts: { rewrite?: string } = {}) {
   const embedder = withQuerySensitiveScreen(innerEmbedder);
 
   const deps = {
-    db: {},
+    db: { select: () => ({ from: () => ({ where: async () => [] }) }) },
     queue: {},
     retriever: {
       search: async (query: { query: string }) => {

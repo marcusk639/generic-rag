@@ -9,14 +9,15 @@ import { loadPrompt } from "./index.js";
  *   generation-persona.md       yes     yes      — (consumer text instead)
  *   generation-safety-floor.md  yes     yes      yes
  *   generation-native.md        yes     yes      —
- *   <knowledge_base_instructions> —     yes      yes   (only when a source prompt is given)
+ *   <knowledge_base_instructions> —     yes      yes   (one per source prompt given)
  *   <consumer_instructions>     —       yes      yes
  *   generation-closing.md       —       yes      yes
  *
- * A knowledge-base block alone (no consumer) composes like combine mode.
- * Order: persona → floor → native → knowledge-base block → consumer block →
+ * Knowledge-base blocks alone (no consumer) compose like combine mode.
+ * Order: persona → floor → native → knowledge-base blocks → consumer block →
  * closing. The closing line states the precedence (floor > consumer >
- * knowledge base > native) and restates the three invariants, so
+ * knowledge base > native), scopes each knowledge-base block to the
+ * documents carrying its `source=`, and restates the three invariants, so
  * consumer or knowledge-base text never ends the prompt.
  *
  * Plain concatenation: consumer text is never passed through `renderPrompt`,
@@ -29,9 +30,9 @@ import { loadPrompt } from "./index.js";
  * Bump it whenever any
  * of those files changes (a test pins the files' hash to this value): an
  * audit row reproduces its composed prompt from this version plus its
- * `consumer_prompt_id` and `source_prompt_id`.
+ * `consumer_prompt_id` and `source_prompt_ids` (in block order).
  */
-export const PROMPT_BUNDLE_VERSION = "2026-12-18.1";
+export const PROMPT_BUNDLE_VERSION = "2026-12-27.1";
 
 export type ConsumerPromptMode = "combine" | "replace";
 
@@ -42,6 +43,8 @@ export interface ConsumerPromptInput {
 }
 
 export interface SourcePromptInput {
+  /** The source the instructions govern; becomes the block's `source=`. */
+  sourceId: string;
   /** Canonical (screened, NFC) knowledge-base text. */
   content: string;
 }
@@ -58,15 +61,31 @@ const CLOSING = loadPrompt("generation-closing");
  */
 const DELIMITER = CONSUMER_BLOCK_DELIMITER;
 
-function brand(text: string, custom: boolean): ComposedSystemPrompt {
+/**
+ * Source ids are server-assigned UUIDs, never user text; this keeps one from
+ * ever opening an attribute or a tag if that assumption breaks.
+ */
+const SOURCE_ID = /^[A-Za-z0-9_-]+$/;
+
+function brand(
+  text: string,
+  custom: boolean,
+  knowledgeBaseSourceIds: readonly string[] = [],
+): ComposedSystemPrompt {
   return {
     text,
     custom,
     sha256: createHash("sha256").update(text).digest("hex"),
+    knowledgeBaseSourceIds,
   } as ComposedSystemPrompt;
 }
 
-function wrapBlock(label: string, tag: string, rawContent: string): string {
+function wrapBlock(
+  label: string,
+  tag: string,
+  rawContent: string,
+  attributes = "",
+): string {
   const content = rawContent.trim();
   if (content.length === 0) {
     throw new Error(`${label} prompt content is empty`);
@@ -76,31 +95,49 @@ function wrapBlock(label: string, tag: string, rawContent: string): string {
       `${label} prompt content contains a composition delimiter; refusing to compose`,
     );
   }
-  return `<${tag}>\n${content}\n</${tag}>`;
+  return `<${tag}${attributes}>\n${content}\n</${tag}>`;
+}
+
+function knowledgeBaseBlocks(sources: readonly SourcePromptInput[]): string[] {
+  const seen = new Set<string>();
+  return sources.map(({ sourceId, content }) => {
+    if (!SOURCE_ID.test(sourceId)) {
+      throw new Error("knowledge-base source id is not a plain identifier");
+    }
+    if (seen.has(sourceId)) {
+      throw new Error(
+        "duplicate knowledge-base source id; refusing to compose",
+      );
+    }
+    seen.add(sourceId);
+    return wrapBlock(
+      "knowledge-base",
+      "knowledge_base_instructions",
+      content,
+      ` source="${sourceId}"`,
+    );
+  });
 }
 
 export function composeSystemPrompt(
   consumer?: ConsumerPromptInput | null,
-  source?: SourcePromptInput | null,
+  sources?: readonly SourcePromptInput[] | null,
 ): ComposedSystemPrompt {
-  if (!consumer && !source) return NATIVE_SYSTEM_PROMPT;
-  const kbBlock = source
-    ? [
-        wrapBlock(
-          "knowledge-base",
-          "knowledge_base_instructions",
-          source.content,
-        ),
-      ]
-    : [];
+  const kbSources = sources ?? [];
+  if (!consumer && kbSources.length === 0) return NATIVE_SYSTEM_PROMPT;
+  const kbBlocks = knowledgeBaseBlocks(kbSources);
   const consumerBlock = consumer
     ? [wrapBlock("consumer", "consumer_instructions", consumer.content)]
     : [];
   const parts =
     consumer?.mode === "replace"
-      ? [FLOOR, ...kbBlock, ...consumerBlock, CLOSING]
-      : [PERSONA, FLOOR, NATIVE, ...kbBlock, ...consumerBlock, CLOSING];
-  return brand(parts.join("\n\n"), true);
+      ? [FLOOR, ...kbBlocks, ...consumerBlock, CLOSING]
+      : [PERSONA, FLOOR, NATIVE, ...kbBlocks, ...consumerBlock, CLOSING];
+  return brand(
+    parts.join("\n\n"),
+    true,
+    kbSources.map((s) => s.sourceId),
+  );
 }
 
 /**

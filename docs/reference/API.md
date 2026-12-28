@@ -97,6 +97,11 @@ Each verifier can also attach a `consumerId` — the consumer whose generation p
 
 A credential that no verifier accepts gets 401 `UNAUTHORIZED` ("Missing bearer token" or "Invalid bearer token"). Retrieval routes then turn the principal into an `AuthorizationScope` (`scopeFromRequest` in `apps/api/src/routes/authz.ts`). A caller's `sourceIds` filter can only narrow inside that scope, never widen it. A scoped principal with an empty set sees nothing. The principal model, the DB-backed grants the web app uses, and how to issue tokens are in [ACCESS-CONTROL.md](../operations/ACCESS-CONTROL.md). The env vars are annotated in `env.example`.
 
+Two settings shape that scope further:
+
+- **Knowledge bases** (`CONSUMER_KNOWLEDGE_BASES`). A knowledge base is the set of sources one consumer answers from, and it may mix source kinds, such as a SharePoint site and a Google Drive folder. When the principal's `consumerId` has an entry, the scope is narrowed to the entry's sources intersected with what the caller may read. An admin calling through that consumer is narrowed too, and then sees only `source`-mode documents. An entry never widens a scope, and an empty entry reads nothing. Two agents with different consumer ids therefore retrieve from disjoint sets on the same deployment.
+- **On-behalf-of users** (`OIDC_USER_GRANTS=true`). An agent that calls with an OIDC on-behalf-of token (`azp` names the agent, `oid` names the user) reads what that user may read: the sources the token's claims map to, plus the user's access-group and direct grants, the same grants the web app reads. Grants apply only to a client mapped in `OIDC_CONSUMER_MAP` and only to a GUID `oid` (matched lower-cased), so an agent registered under an unmapped client id gets its claims alone. The knowledge base of the agent's consumer then narrows that set. The user's directory groups apply per-document ACLs as for any OIDC caller. A failed grant lookup fails the request with 503 `GROUP_RESOLUTION_FAILED`. An MCP session bound this way is retired after `ACL_GROUP_CACHE_SECONDS`, so a revoked grant stops applying.
+
 ## Rate limits
 
 Rate limiting uses `@fastify/rate-limit`, registered in `buildServer` (`apps/api/src/server.ts`).
@@ -485,19 +490,19 @@ Response **200**, with header `ETag: "<prompt id>"`:
 
 **GET** returns the same shape for the active prompt (with its ETag), or 404 `NOT_FOUND`. **POST …/preview** screens and composes the body without saving (`id`, `createdBy` and `createdAt` are null), returning 200 or 422. **DELETE** revokes the active prompt and returns 204, or 404 when there is none; the consumer's next request uses the native prompt.
 
-`/ask` resolves the consumer's prompt once per request, before retrieval. A database error fails the request rather than falling back to the native prompt. The audit row records `consumer_id`, `consumer_prompt_id`, `source_prompt_id` and `system_prompt_sha256` (null when no model was called); none of them appear in the `/ask` response or the stream's `done` event. A composed prompt is reproducible from `PROMPT_BUNDLE_VERSION` + `consumer_prompt_id` + `source_prompt_id`.
+`/ask` resolves the system prompt once per request, after retrieval and screening, from the consumer and the sources the final passages come from. A database error fails the request rather than falling back to the native prompt. The audit row records `consumer_id`, `consumer_prompt_id`, `source_prompt_ids` (every source prompt composed, in block order; `[]` when none applied) and `system_prompt_sha256`, all null when no model was called. `source_prompt_id` is also filled when exactly one source prompt applied. None of them appear in the `/ask` response or the stream's `done` event. A composed prompt is reproducible from `PROMPT_BUNDLE_VERSION` + `consumer_prompt_id` + `source_prompt_ids`.
 
 ### Source prompts (admin)
 
-A source (a knowledge base) can carry its own generation instructions, such as "cite the policy section number". They add to the prompt and never replace it, so there is no `mode`. The text goes in a `<knowledge_base_instructions>` block placed before the consumer block, which means the consumer wins on style. The closing line states that the safety floor outranks the consumer text, which outranks the knowledge-base text, which outranks the native guidance. Like a consumer prompt, a source prompt is not an access control.
+A source can carry its own generation instructions, such as "cite the policy section number". They add to the prompt and never replace it, so there is no `mode`. The text goes in a `<knowledge_base_instructions source="<sourceId>">` block placed before the consumer block, which means the consumer wins on style. The closing line states that the safety floor outranks the consumer text, which outranks the knowledge-base text, which outranks the native guidance. Like a consumer prompt, a source prompt is not an access control.
 
-| Composition | Order                                                                      |
-| ----------- | -------------------------------------------------------------------------- |
-| `combine`   | persona → floor → native → knowledge-base block → consumer block → closing |
-| `replace`   | floor → knowledge-base block → consumer block → closing                    |
-| source only | persona → floor → native → knowledge-base block → closing                  |
+| Composition | Order                                                                       |
+| ----------- | --------------------------------------------------------------------------- |
+| `combine`   | persona → floor → native → knowledge-base blocks → consumer block → closing |
+| `replace`   | floor → knowledge-base blocks → consumer block → closing                    |
+| source only | persona → floor → native → knowledge-base blocks → closing                  |
 
-A source prompt applies to `/ask`, `/ask/stream` and the MCP ask tool only when the request's `sourceIds` deduplicate to exactly one id and the caller may read that source. Naming a source the caller can't see never pulls its instructions.
+On `/ask`, `/ask/stream` and the MCP ask tool, every source whose passages reach the generator and that has an active prompt gets its own block, most relevant source first. A source that retrieved nothing contributes nothing, so a source the caller can't read never pulls its instructions. When blocks are present, each `<document>` in the user prompt carries `source="<sourceId>"`, and the closing tells the model to apply each block only to documents from its source. The blocks share a budget of 24,000 code points (three prompts at the upload limit). A source whose prompt does not fit is dropped together with its passages, so a passage is never sent without its instructions; the service logs `source_prompt.over_budget` with the dropped source ids. If that would drop every passage, which only a prompt row over the budget on its own can cause, the request fails instead of recording an empty answer.
 
 All four routes take `:sourceId` (a UUID) in the path and need a **global** prompt admin (`canManagePrompts`). A source is shared across consumers, so a client admin (`canManageOwnPrompt`) is refused: one client must not change another client's answers. The 403 is checked before schema validation and before any read, so a malformed `sourceId` still gets 403 from a caller without the capability. Only then is `sourceId` validated (400). The routes log the source id, row ids and screening rule ids only, never prompt content.
 

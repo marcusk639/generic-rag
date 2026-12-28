@@ -45,6 +45,49 @@ export function parseOidcConsumerMap(
 }
 
 /**
+ * `CONSUMER_KNOWLEDGE_BASES`: a JSON object
+ * `{ "<consumerId>": ["<sourceId>", ...] }`. Each consumer (an agent or app)
+ * answers only from its listed sources, intersected with what its caller may
+ * read. An empty list reads nothing. Absent/blank → `{}` (no consumer is
+ * narrowed).
+ */
+export function parseConsumerKnowledgeBases(
+  raw: string | undefined,
+): Record<string, string[]> {
+  if (!raw || raw.trim().length === 0) return {};
+  const shape = `Expected a JSON object of {"<consumerId>": ["<sourceId>", ...]}.`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `CONSUMER_KNOWLEDGE_BASES is not valid JSON: ${(err as Error).message}. ${shape}`,
+    );
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`CONSUMER_KNOWLEDGE_BASES must be a JSON object. ${shape}`);
+  }
+  const out: Record<string, string[]> = Object.create(null) as Record<
+    string,
+    string[]
+  >;
+  for (const [key, value] of Object.entries(parsed)) {
+    const field = `CONSUMER_KNOWLEDGE_BASES[${JSON.stringify(key)}]`;
+    const consumerId = parseConfiguredConsumerId(key, field) as string;
+    if (
+      !Array.isArray(value) ||
+      !value.every((v) => typeof v === "string" && v.trim().length > 0)
+    ) {
+      throw new Error(
+        `${field} must be an array of source ids (non-empty strings).`,
+      );
+    }
+    out[consumerId] = [...new Set(value as string[])];
+  }
+  return { ...out };
+}
+
+/**
  * A claim-value list: a JSON array of strings, or a comma-separated list.
  * Absent/blank → `undefined`.
  */

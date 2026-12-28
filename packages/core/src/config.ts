@@ -6,6 +6,7 @@ import { aclFromEnv, assertAclConfig } from "./acl-env.js";
 import {
   parseClaimList,
   parseInternalScopeSigners,
+  parseConsumerKnowledgeBases,
   parseOidcConsumerMap,
 } from "./auth-env.js";
 import { OidcConfig } from "./oidc-auth.js";
@@ -226,6 +227,21 @@ function buildAuthConfig(env: NodeJS.ProcessEnv): {
       consumerMap: parseOidcConsumerMap(env.OIDC_CONSUMER_MAP),
     },
   };
+}
+
+/**
+ * `OIDC_USER_GRANTS`: only an OIDC caller carries the directory identity the
+ * grants are keyed by, so turning it on without OIDC is a misconfiguration.
+ */
+function parseUserGrants(env: NodeJS.ProcessEnv): boolean {
+  if (env.OIDC_USER_GRANTS !== "true") return false;
+  if (!env.OIDC_ISSUER || env.AUTH_PROVIDER === "static-token") {
+    throw new Error(
+      "OIDC_USER_GRANTS requires OIDC (OIDC_ISSUER and OIDC_AUDIENCE, " +
+        "AUTH_PROVIDER oidc or composite).",
+    );
+  }
+  return true;
 }
 
 /**
@@ -480,6 +496,8 @@ export function loadConfig(
     },
     auth: {
       ...buildAuthConfig(env),
+      knowledgeBases: parseConsumerKnowledgeBases(env.CONSUMER_KNOWLEDGE_BASES),
+      userGrants: parseUserGrants(env),
       // Legacy single/comma/JSON-string forms parse unchanged; the
       // per-signer object form binds a consumerId to each secret.
       internalScopeSecrets: parseInternalScopeSigners(

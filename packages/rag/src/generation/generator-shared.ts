@@ -214,7 +214,9 @@ export async function answerPrompt(
   systemPrompt: ComposedSystemPrompt,
   preFlight: (text: string) => Promise<void>,
 ): Promise<string> {
-  const prompt = buildPrompt(question, context);
+  const prompt = buildPrompt(question, context, {
+    tagSources: systemPrompt.knowledgeBaseSourceIds.length > 0,
+  });
   await preFlight(preFlightText(prompt, systemPrompt));
   return prompt;
 }
