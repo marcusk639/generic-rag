@@ -5,6 +5,7 @@ import { upsertDocument } from "./document-upsert.js";
 import { appendPolicyVersion, createLabel } from "./labels.js";
 import { applyMigrations } from "./migrate.js";
 import { createSource } from "./queries.js";
+import { pgCode } from "./graph-write.js";
 
 /**
  * Test support for the graph live tests: a database of their own, migrated,
@@ -82,13 +83,6 @@ export async function createGraphTestDb(
       await admin.end();
     },
   };
-}
-
-/** The Postgres error code of a failed query, through Drizzle's wrapper. */
-export function pgCode(err: unknown): string | undefined {
-  const e = (err as { cause?: unknown })?.cause ?? err;
-  const code = (e as { code?: unknown })?.code;
-  return typeof code === "string" ? code : undefined;
 }
 
 /** Runs `fn`, expecting it to fail; returns the Postgres error code. */
