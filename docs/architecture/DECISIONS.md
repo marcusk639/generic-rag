@@ -85,6 +85,7 @@ measured.
 | [D-42](#d-42-teams-bot-on-the-microsoft-365-agents-sdk-with-federated-credentials)                            | Teams bot on the Microsoft 365 Agents SDK with federated credentials                      | 2026-12-23 | active                                  |
 | [D-43](#d-43-ci-runs-inside-the-vnet-on-a-container-apps-job)                                                 | CI runs inside the VNet on a Container Apps job                                           | 2026-12-23 | active                                  |
 | [D-44](#d-44-images-are-built-by-acr-tasks-on-an-agent-pool-in-the-vnet)                                      | Images are built by ACR Tasks on an agent pool in the VNet                                | 2026-12-23 | active                                  |
+| [D-45](#d-45-graphrag-engine-hosted-through-raggraph-superseding-the-graph-rag-rejection-in-d-36)             | GraphRAG engine hosted through `@rag/graph`; supersedes the Graph RAG row of D-36         | 2026-12-28 | active                                  |
 
 ## Platform
 
@@ -305,6 +306,40 @@ Rejected alternatives for D-07:
 - **Status:** active. The store was S3-compatible only when this was decided; `createObjectStore`
   (`packages/rag/src/storage/factory.ts`) now also builds `azure-blob` (settings in `env.example`). **Source:**
   `archive/plans/PLAN-SHAREPOINT-READINESS.md`.
+
+### D-45: GraphRAG engine hosted through `@rag/graph`, superseding the Graph RAG rejection in D-36
+
+- **Date:** 2026-12-28.
+- **Decision:** a generic GraphRAG engine (`@graphrag/engine`, repo `graphrag`) holds the graph model, node keys,
+  document-graph validation and a `GraphStore` interface, and knows nothing about databases, labels or ACLs.
+  generic-rag hosts it (approach C1): the graph lives in plain Postgres tables in generic-rag's own database
+  (`graph_nodes`, `graph_edges`, `graph_evidence`, `graph_build_state`, migration 0034), is written by the worker, and
+  is served by its own services and MCP server. `@rag/graph` adapts `@rag/db` to the engine's `GraphStore`, with the
+  engine vendored as a packed tarball under `packages/graph/vendor/`. Nodes and edges are shared across documents and
+  carry no permissions: visibility is computed at query time from the documents behind each piece of evidence,
+  through the same four filters hybrid search applies to chunks (lifecycle, enforced sources, the label boundary and
+  the per-document ACL) plus the caller's own source pick, which only narrows. A node is visible through readable
+  evidence, an edge through its own readable evidence and both endpoints, and only readable citations are returned
+  (`packages/db/src/graph-visibility.ts`, the only place graph reads get permission logic).
+- **Why:** multi-hop and cross-document questions (which service calls which, what a regulation section references,
+  what depends on a package) that chunk retrieval answers poorly, for coding agents across many repos as well as for
+  SharePoint and eCFR users. Hosting the engine inside generic-rag means label tightening, quarantine, purges and ACL
+  changes reach the graph on the next read with no second copy of the permission logic.
+- **Rejected:** (A) a standalone GraphRAG system with its own ingestion, database and API, which duplicates the
+  connectors, parsing and the whole compliance stack; (B) building everything inside generic-rag, which leaves
+  nothing reusable outside it; (C2) the engine as a separate service with its own database, which would never see a
+  label tightening or a quarantine unless all of that logic were duplicated and kept in step; Apache AGE, which needs
+  a new extension approval in every government boundary and whose Cypher queries can't reuse the SQL permission
+  filter; Neo4j, a second datastore to accredit and secure that sits outside the permission filter.
+- **Consequences:** agents get graph tools through MCP. Users get graph context in `ask` only where an admin turns on
+  the per-knowledge-base switch, off by default (Plan 2), through `askQuestion`'s existing generation path. Graph
+  reads follow knowledge bases through the caller's scope and source pick. Graph reads cost more than a chunk lookup:
+  one query per hop (at most three), each checking evidence visibility; at 1M evidence rows every read uses indexes,
+  with hub neighborhoods around 45 ms p50 locally (not yet measured at the expected tens of millions). Changing an
+  exported engine type is a breaking change for `@rag/graph`: bump the engine version and refresh the vendored tarball
+  in the same change. The tarball stays until an air-gapped package registry is chosen.
+- **Status:** active. **Source:** `graphrag` repo, `docs/superpowers/specs/2026-12-28-graphrag-design.md` §5 and §15;
+  `packages/db/src/graph-*.ts`, `packages/graph/`.
 
 ## Code structure
 
@@ -805,13 +840,13 @@ Rejected alternatives for D-07:
 - **Status:** not adopted. **Source:** `archive/reviews/RAG-CRITICAL-REVIEW-2026-09-16.md`;
   `archive/specs/2026-08-03-multi-vertical-rag-platform-design.md` §7; `archive/off-topic/timeline-weeks/2026-W25-Jun15-to-Jun21.md`.
 
-| Approach                                        | Why not                                                                                             |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Graph RAG (phase 1)                             | Rejected for phase 1 on 2026-06-21. UNVERIFIED: the named re-evaluation trigger isn't in any source |
-| LangChain / LangGraph scaffolding               | Conflicts with the transport-agnostic `@rag/services` layer                                         |
-| HyDE, multi-query, parent-document retrieval    | Measured neutral-to-negative on single-document procedural corpora; adds a model call per query     |
-| MMR diversity                                   | The per-document cap (`MAX_CHUNKS_PER_DOCUMENT`) already provides diversity                         |
-| Semantic response caching                       | Low volume, answers must track current documents, and a cache shared across principals leaks scope  |
-| HNSW `m`/`ef_construction` tuning, quantization | Irrelevant at the current corpus size                                                               |
+| Approach                                        | Why not                                                                                                                                                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Graph RAG (phase 1)                             | Superseded by [D-45](#d-45-graphrag-engine-hosted-through-raggraph-superseding-the-graph-rag-rejection-in-d-36) on 2026-12-28. Rejected for phase 1 on 2026-06-21. UNVERIFIED: the named re-evaluation trigger isn't in any source |
+| LangChain / LangGraph scaffolding               | Conflicts with the transport-agnostic `@rag/services` layer                                                                                                                                                                        |
+| HyDE, multi-query, parent-document retrieval    | Measured neutral-to-negative on single-document procedural corpora; adds a model call per query                                                                                                                                    |
+| MMR diversity                                   | The per-document cap (`MAX_CHUNKS_PER_DOCUMENT`) already provides diversity                                                                                                                                                        |
+| Semantic response caching                       | Low volume, answers must track current documents, and a cache shared across principals leaks scope                                                                                                                                 |
+| HNSW `m`/`ef_construction` tuning, quantization | Irrelevant at the current corpus size                                                                                                                                                                                              |
 
 The open backlog, including what is deferred rather than rejected, is [`../KNOWN-ISSUES.md`](../KNOWN-ISSUES.md).
