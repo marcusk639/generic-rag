@@ -270,6 +270,46 @@ maybe("replaceDocumentGraphRows (live Postgres)", () => {
     expect(await evidenceCount("repo", "repo:acme/hub")).toBe(3);
   });
 
+  it("concurrent replaces of one document leave exactly one graph", async () => {
+    const doc = await t.addDocument(sourceId, "raced");
+    const a = node("file", "file:acme/race:a.ts");
+    const b = node("file", "file:acme/race:b.ts");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let inside!: () => void;
+    const reached = new Promise<void>((r) => (inside = r));
+    const first = replaceDocumentGraphRows(
+      db,
+      doc,
+      graphOf([a], []),
+      { contentHash: "older", engineVersion: "0.1.0" },
+      {
+        testHooks: {
+          afterEvidence: async () => {
+            inside();
+            await held;
+          },
+        },
+      },
+    );
+    await reached;
+    const second = replaceDocumentGraphRows(db, doc, graphOf([b], []), {
+      contentHash: "newer",
+      engineVersion: "0.1.0",
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await Promise.all([first, second]);
+    const keys = await db.execute<{ key: string }>(sql`
+      SELECT n.key FROM graph_evidence ge JOIN graph_nodes n ON n.id = ge.node_id
+      WHERE ge.document_id = ${doc} ORDER BY n.key`);
+    expect(keys.rows.map((r) => r.key)).toEqual(["file:acme/race:b.ts"]);
+    const state = await db.execute<{ content_hash: string }>(
+      sql`SELECT content_hash FROM graph_build_state WHERE document_id = ${doc}`,
+    );
+    expect(state.rows.map((r) => r.content_hash)).toEqual(["newer"]);
+  });
+
   it("a write retries when cleanup deleted a node it selected", async () => {
     const orphan = node("package", "package:npm:retry-orphan");
     // An orphan: a node with no evidence, which cleanup may delete at any time.

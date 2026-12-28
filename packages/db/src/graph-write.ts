@@ -86,6 +86,14 @@ async function writeOnce(
   attempt: number,
   opts: ReplaceDocumentGraphOptions,
 ): Promise<void> {
+  // Two writes of one document (a retried or doubly enqueued job) must not
+  // interleave: under READ COMMITTED the later DELETE cannot see the earlier
+  // write's uncommitted evidence, and both graphs would survive. Taken first,
+  // before any row lock, so it cannot join a lock cycle; a hash collision only
+  // serializes two unrelated documents.
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${documentId}::text, 0))`,
+  );
   await tx.execute(
     sql`DELETE FROM graph_evidence WHERE document_id = ${documentId}`,
   );
