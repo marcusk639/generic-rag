@@ -109,6 +109,8 @@ export function makeTestConfig(): Config {
     auth: {
       provider: "composite",
       internalScopeSecrets: [TEST_INTERNAL_SCOPE_SECRET],
+      knowledgeBases: {},
+      userGrants: false,
     },
     worker: {
       concurrency: 1,

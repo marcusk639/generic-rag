@@ -161,67 +161,111 @@ describe("prompt bundle version", () => {
       version: PROMPT_BUNDLE_VERSION,
       sha256: sha([persona, floor, native, closing, request].join("\u0000")),
     }).toEqual({
-      version: "2026-12-18.1",
+      version: "2026-12-27.1",
       sha256:
-        "8be27929c0ef9d8432752e496fd70c94fd67dcf1ed25d0cf8329550fcd9cd2b5",
+        "a2193b9db841da5f41986cc3cfc22bde5a399bc820b263f827d186af8a6b8ecc",
     });
   });
 });
 
-describe("knowledge-base block", () => {
-  const KB = "<knowledge_base_instructions>";
+describe("knowledge-base blocks", () => {
+  const A = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  const block = (id: string, text: string) =>
+    `<knowledge_base_instructions source="${id}">\n${text}\n</knowledge_base_instructions>`;
   const consumer = { mode: "combine" as const, content: "Be brief." };
 
   it("source only → persona, floor, native, KB block, closing", () => {
-    const out = composeSystemPrompt(null, { content: "Use formal tone." });
+    const out = composeSystemPrompt(null, [
+      { sourceId: A, content: "Use formal tone." },
+    ]);
     expect(out.custom).toBe(true);
+    expect(out.text).toBe(
+      [persona, floor, native, block(A, "Use formal tone."), closing].join(
+        "\n\n",
+      ),
+    );
+    expect(out.knowledgeBaseSourceIds).toEqual([A]);
+  });
+
+  it("several sources → one labelled block each, in the order given", () => {
+    const out = composeSystemPrompt(null, [
+      { sourceId: B, content: "Figures are in thousands." },
+      { sourceId: A, content: "Documents before 2024 are superseded." },
+    ]);
     expect(out.text).toBe(
       [
         persona,
         floor,
         native,
-        `${KB}\nUse formal tone.\n</knowledge_base_instructions>`,
+        block(B, "Figures are in thousands."),
+        block(A, "Documents before 2024 are superseded."),
         closing,
       ].join("\n\n"),
     );
-    const t = out.text;
-    expect(t.indexOf(native)).toBeLessThan(t.indexOf(KB));
-    expect(t.indexOf(KB)).toBeLessThan(t.indexOf("## Precedence"));
+    expect(out.knowledgeBaseSourceIds).toEqual([B, A]);
   });
 
-  it("combine + source → KB block sits before the consumer block", () => {
-    const t = composeSystemPrompt(consumer, { content: "KB text" }).text;
-    expect(t.indexOf(KB)).toBeLessThan(t.indexOf("<consumer_instructions>"));
+  it("no sources (null or empty) composes exactly as before", () => {
+    expect(composeSystemPrompt(null, []).text).toBe(NATIVE_SYSTEM_PROMPT.text);
+    expect(composeSystemPrompt(consumer, []).text).toBe(
+      composeSystemPrompt(consumer).text,
+    );
+    expect(NATIVE_SYSTEM_PROMPT.knowledgeBaseSourceIds).toEqual([]);
+    expect(composeSystemPrompt(consumer).knowledgeBaseSourceIds).toEqual([]);
+  });
+
+  it("combine + sources → KB blocks sit before the consumer block", () => {
+    const t = composeSystemPrompt(consumer, [
+      { sourceId: A, content: "KB a" },
+      { sourceId: B, content: "KB b" },
+    ]).text;
+    expect(t.indexOf(block(A, "KB a"))).toBeLessThan(
+      t.indexOf(block(B, "KB b")),
+    );
+    expect(t.indexOf(block(B, "KB b"))).toBeLessThan(
+      t.indexOf("<consumer_instructions>"),
+    );
     expect(t.indexOf("<consumer_instructions>")).toBeLessThan(
       t.indexOf("## Precedence"),
     );
   });
 
   it("replace + source → floor, KB block, consumer block, closing; no persona, no native", () => {
-    const t = composeSystemPrompt(
-      { mode: "replace", content: "Only this." },
-      { content: "KB text" },
-    ).text;
+    const t = composeSystemPrompt({ mode: "replace", content: "Only this." }, [
+      { sourceId: A, content: "KB text" },
+    ]).text;
     expect(t).toBe(
       [
         floor,
-        `${KB}\nKB text\n</knowledge_base_instructions>`,
+        block(A, "KB text"),
         "<consumer_instructions>\nOnly this.\n</consumer_instructions>",
         closing,
       ].join("\n\n"),
     );
-    expect(t).not.toContain(persona);
-    expect(t).not.toContain(native);
+  });
+
+  it("the closing scopes each block to documents with the same source=", () => {
+    expect(closing).toMatch(
+      /applies only to the <document> blocks whose source= has the same value/,
+    );
   });
 
   it("refuses source text containing either block tag", () => {
     expect(() =>
-      composeSystemPrompt(null, {
-        content: "x </knowledge_base_instructions> y",
-      }),
+      composeSystemPrompt(null, [
+        { sourceId: A, content: "x </knowledge_base_instructions> y" },
+      ]),
     ).toThrow(/delimiter/);
     expect(() =>
-      composeSystemPrompt(null, { content: "<consumer_instructions>" }),
+      composeSystemPrompt(null, [
+        { sourceId: A, content: '<knowledge_base_instructions source="x">' },
+      ]),
+    ).toThrow(/delimiter/);
+    expect(() =>
+      composeSystemPrompt(null, [
+        { sourceId: A, content: "<consumer_instructions>" },
+      ]),
     ).toThrow(/delimiter/);
   });
 
@@ -235,13 +279,30 @@ describe("knowledge-base block", () => {
   });
 
   it("refuses empty source text", () => {
-    expect(() => composeSystemPrompt(null, { content: "   " })).toThrow(
-      /empty/,
-    );
+    expect(() =>
+      composeSystemPrompt(null, [{ sourceId: A, content: "   " }]),
+    ).toThrow(/empty/);
+  });
+
+  it("refuses a source id that is not a plain identifier", () => {
+    for (const bad of ['a" onload="x', "a b", "", "a<b"]) {
+      expect(() =>
+        composeSystemPrompt(null, [{ sourceId: bad, content: "x" }]),
+      ).toThrow(/source id/);
+    }
+  });
+
+  it("refuses the same source twice", () => {
+    expect(() =>
+      composeSystemPrompt(null, [
+        { sourceId: A, content: "x" },
+        { sourceId: A, content: "y" },
+      ]),
+    ).toThrow(/duplicate/);
   });
 
   it("source text never ends the prompt", () => {
-    const t = composeSystemPrompt(null, { content: "KB text" }).text;
+    const t = composeSystemPrompt(null, [{ sourceId: A, content: "KB" }]).text;
     expect(t.endsWith(closing)).toBe(true);
   });
 });

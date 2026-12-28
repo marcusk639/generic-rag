@@ -8,7 +8,10 @@ import { ADMIN_CALLER } from "./ask.test-harness.js";
 const { getChunksByOrdinalsMock } = vi.hoisted(() => ({
   getChunksByOrdinalsMock: vi.fn(),
 }));
-vi.mock("@rag/db", () => ({ getChunksByOrdinals: getChunksByOrdinalsMock }));
+vi.mock("@rag/db", () => ({
+  getChunksByOrdinals: getChunksByOrdinalsMock,
+  getActiveSourcePrompts: async () => new Map(),
+}));
 
 function hit(docId: string, ordinal: number, score = 0.9): RetrievalResult {
   return {

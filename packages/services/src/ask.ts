@@ -28,7 +28,6 @@ import {
 import type { ServiceDeps } from "./deps.js";
 import { GenerationNotConfiguredError } from "./errors.js";
 import { EMPTY_ANSWER, isRefusal } from "./refusal.js";
-import { promptSourceId } from "./source-prompts.js";
 
 export { capChunksPerDocument, dropDuplicateChunks } from "./ask-retrieval.js";
 
@@ -539,8 +538,8 @@ async function* auditedAskEvents(
 }
 
 /**
- * The ask pipeline: resolve the prompt, retrieve, floor, expand, screen, then
- * generate. Shared by every entry point: `/ask/stream` takes its text from
+ * The ask pipeline: retrieve, floor, expand, screen, resolve the prompt from
+ * the sources that survived, then generate. Shared by every entry point: `/ask/stream` takes its text from
  * `streamedText`, `/ask` and MCP from `wholeText`.
  */
 async function* askEvents(
@@ -555,14 +554,7 @@ async function* askEvents(
   generateText: GenerateText,
 ): AsyncGenerator<AskStreamEvent> {
   const answerId = randomUUID();
-  // Once, before retrieval: the rows that shape the answer are the rows the
-  // audit records, and a DB error fails the request before any provider call.
-  const { systemPrompt, provenance } = await resolveSystemPrompt(
-    deps,
-    consumerId,
-    promptSourceId(input.sourceIds, scope),
-  );
-  const retrieved = await screenForGeneration(
+  const screened = await screenForGeneration(
     deps,
     input.question,
     trace,
@@ -581,8 +573,11 @@ async function* askEvents(
       options.neighborExpansion ?? NO_NEIGHBOR_EXPANSION,
     ),
   );
-
-  if (retrieved.length === 0) {
+  // Once, after retrieval and screening: which knowledge-base instructions
+  // apply depends on which sources the answer draws on. The rows that shape
+  // the answer are the rows the audit records, and a DB error fails the
+  // request before any generation call. Nothing retrieved → nothing to read.
+  if (screened.length === 0) {
     yield { type: "token", text: EMPTY_ANSWER };
     yield {
       type: "done",
@@ -596,6 +591,12 @@ async function* askEvents(
     };
     return;
   }
+  // Never empty: resolveSystemPrompt refuses rather than drop every passage.
+  const {
+    systemPrompt,
+    provenance,
+    context: retrieved,
+  } = await resolveSystemPrompt(deps, consumerId, screened);
 
   trace.retrieved = retrieved;
   trace.provenance = provenance;

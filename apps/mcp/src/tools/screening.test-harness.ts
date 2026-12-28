@@ -191,6 +191,7 @@ export function screeningDeps(spec: ScreeningSpec) {
   const contentScreen = testContentScreen();
   const deps: Record<string, unknown> = {
     db: {
+      select: () => ({ from: () => ({ where: async () => [] }) }),
       insert: () => ({
         values: (row: NewAuditLog) => {
           rows.push(row);

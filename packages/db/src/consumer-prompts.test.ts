@@ -74,7 +74,7 @@ describe("logAskEvent provenance columns", () => {
       answerText: null,
       consumerId: "web",
       consumerPromptId: "00000000-0000-0000-0000-000000000001",
-      sourcePromptId: null,
+      sourcePromptIds: [],
       systemPromptSha256: "f".repeat(64),
       outcome: "ok",
       errorCode: null,
@@ -84,7 +84,7 @@ describe("logAskEvent provenance columns", () => {
     expect(inserted[0]).toMatchObject({
       consumerId: "web",
       consumerPromptId: "00000000-0000-0000-0000-000000000001",
-      sourcePromptId: null,
+      sourcePromptIds: [],
       systemPromptSha256: "f".repeat(64),
     });
   });

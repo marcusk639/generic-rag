@@ -1,11 +1,12 @@
 import {
   PROMPT_SCREENER_VERSION,
   type PromptScreeningReport,
+  type RetrievalResult,
   type SensitivePatternSetName,
 } from "@rag/core";
 import {
   getActiveConsumerPrompt,
-  getActiveSourcePrompt,
+  getActiveSourcePrompts,
   putConsumerPrompt as dbPutConsumerPrompt,
   revokeConsumerPrompt as dbRevokeConsumerPrompt,
   type ConsumerPromptName,
@@ -17,6 +18,7 @@ import {
   PROMPT_BUNDLE_VERSION,
   type ComposedSystemPrompt,
   type ConsumerPromptMode,
+  type SourcePromptInput,
 } from "@rag/rag";
 import type { ServiceDeps } from "./deps.js";
 import { ruleIds, screenPromptUpload, sha256 } from "./prompt-upload-screen.js";
@@ -33,61 +35,125 @@ export const GENERATION_SYSTEM: ConsumerPromptName = "generation-system";
 
 /**
  * Where an answer's system prompt came from, for the audit row only.
- * All four fields are null when nothing was handed to the generator.
+ * Every field is null when nothing was handed to the generator.
  */
 export interface AnswerProvenance {
   consumerId: string | null;
   /** Null when no consumer prompt applied. */
   consumerPromptId: string | null;
-  /** Null when no knowledge-base prompt applied. */
-  sourcePromptId: string | null;
+  /**
+   * The knowledge-base (source) prompt rows composed, in block order; `[]`
+   * when none applied.
+   */
+  sourcePromptIds: string[] | null;
   systemPromptSha256: string | null;
 }
 
 export const NO_MODEL_PROVENANCE: AnswerProvenance = {
   consumerId: null,
   consumerPromptId: null,
-  sourcePromptId: null,
+  sourcePromptIds: null,
   systemPromptSha256: null,
 };
+
+/**
+ * Most knowledge-base text one system prompt carries, in code points: three
+ * prompts at the upload maximum (MAX_PROMPT_CODE_POINTS, 8000). Bounds the
+ * prompt when one answer draws on many sources that each have instructions.
+ */
+export const MAX_KNOWLEDGE_BASE_PROMPT_CODE_POINTS = 24_000;
 
 export interface ResolvedSystemPrompt {
   systemPrompt: ComposedSystemPrompt;
   provenance: AnswerProvenance;
+  /**
+   * The context to generate from: the input, minus the passages of any source
+   * whose instructions did not fit the budget. A passage is never sent
+   * without the instructions of the knowledge base it came from.
+   */
+  context: RetrievalResult[];
+}
+
+/** Each source id once, in the order its first passage appears. */
+function sourcesByRelevance(context: readonly RetrievalResult[]): string[] {
+  return [...new Set(context.map((r) => r.document.sourceId))];
 }
 
 /**
- * The system prompt for one request. Read ONCE, before retrieval, so the rows
- * that shape the answer are the rows the audit records. No consumer and no
- * source → native, without a database read. A database error propagates:
+ * The system prompt for one request, read ONCE, after retrieval: the consumer
+ * prompt, plus one knowledge-base block for every source the final context
+ * draws on that has an active source prompt, most relevant source first. The
+ * rows that shape the answer are the rows the audit records. No consumer and
+ * no context → native, without a database read. A database error propagates:
  * falling back would silently drop a consumer's or knowledge base's
  * instructions.
  */
 export async function resolveSystemPrompt(
-  deps: Pick<ServiceDeps, "db">,
+  deps: Pick<ServiceDeps, "db" | "logger">,
   consumerId: string | null,
-  sourceId: string | null,
+  context: readonly RetrievalResult[],
 ): Promise<ResolvedSystemPrompt> {
-  const [row, sourceRow] = await Promise.all([
+  const sourceIds = sourcesByRelevance(context);
+  const [row, sourceRows] = await Promise.all([
     consumerId === null
       ? null
       : getActiveConsumerPrompt(deps.db, consumerId, GENERATION_SYSTEM),
-    sourceId === null
-      ? null
-      : getActiveSourcePrompt(deps.db, sourceId, GENERATION_SYSTEM),
+    sourceIds.length === 0
+      ? new Map()
+      : getActiveSourcePrompts(deps.db, sourceIds, GENERATION_SYSTEM),
   ]);
+
+  const applied: { input: SourcePromptInput; rowId: string }[] = [];
+  const dropped: string[] = [];
+  let used = 0;
+  for (const sourceId of sourceIds) {
+    const sourceRow = sourceRows.get(sourceId);
+    if (!sourceRow) continue;
+    const size = [...sourceRow.content].length;
+    if (used + size > MAX_KNOWLEDGE_BASE_PROMPT_CODE_POINTS) {
+      dropped.push(sourceId);
+      continue;
+    }
+    used += size;
+    applied.push({
+      input: { sourceId, content: sourceRow.content },
+      rowId: sourceRow.id,
+    });
+  }
+  if (dropped.length > 0) {
+    deps.logger.warn(
+      {
+        marker: "source_prompt.over_budget",
+        droppedSourceIds: dropped,
+        budget: MAX_KNOWLEDGE_BASE_PROMPT_CODE_POINTS,
+      },
+      "knowledge-base instructions over budget; dropping those sources' passages",
+    );
+  }
+
+  const excluded = new Set(dropped);
+  const kept = context.filter((r) => !excluded.has(r.document.sourceId));
+  if (context.length > 0 && kept.length === 0) {
+    // Only reachable with a prompt row over the budget on its own (uploads
+    // are capped below it). Recording this as an empty answer would read as
+    // a content gap; it is a configuration fault, so the request fails.
+    throw new Error(
+      "knowledge-base instructions exceed the prompt budget for every retrieved source",
+    );
+  }
   const systemPrompt = composeSystemPrompt(
     row ? { mode: row.mode, content: row.content } : null,
-    sourceRow ? { content: sourceRow.content } : null,
+    applied.map((a) => a.input),
   );
   return {
     systemPrompt,
     provenance: {
       consumerId,
       consumerPromptId: row?.id ?? null,
-      sourcePromptId: sourceRow?.id ?? null,
+      sourcePromptIds: applied.map((a) => a.rowId),
       systemPromptSha256: systemPrompt.sha256,
     },
+    context: kept,
   };
 }
 

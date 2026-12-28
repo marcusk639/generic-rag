@@ -1,7 +1,5 @@
 import {
-  isSourceAllowed,
   PROMPT_SCREENER_VERSION,
-  type AuthorizationScope,
   type PromptScreeningReport,
   type SensitivePatternSetName,
 } from "@rag/core";
@@ -53,7 +51,7 @@ function view(
   screening: PromptScreeningReport,
   stored: Pick<SourcePromptRecord, "id" | "createdBy" | "createdAt"> | null,
 ): SourcePromptView {
-  const composed = composeSystemPrompt(null, { content });
+  const composed = composeSystemPrompt(null, [{ sourceId, content }]);
   return {
     sourceId,
     promptName: GENERATION_SYSTEM,
@@ -69,9 +67,9 @@ function view(
   };
 }
 
-function composes(content: string): boolean {
+function composes(sourceId: string, content: string): boolean {
   try {
-    composeSystemPrompt(null, { content });
+    composeSystemPrompt(null, [{ sourceId, content }]);
     return true;
   } catch {
     return false;
@@ -168,7 +166,7 @@ export async function putSourcePrompt(
     );
     return { status: "rejected", report: screened.report };
   }
-  if (!composes(screened.content)) {
+  if (!composes(sourceId, screened.content)) {
     // Unreachable while screening and composition share the delimiter rule;
     // kept so a future divergence rejects the upload instead of storing a
     // row that would fail every answer for this source.
@@ -236,19 +234,4 @@ export async function deleteSourcePrompt(
     "source prompt revoke",
   );
   return result;
-}
-
-/**
- * The one source whose prompt applies to an ask, or null. Applies only when
- * the caller's `sourceIds` deduplicate to exactly one id AND the scope allows
- * it, so naming a source the caller can't see never pulls its instructions.
- */
-export function promptSourceId(
-  sourceIds: readonly string[] | undefined,
-  scope: AuthorizationScope,
-): string | null {
-  const unique = new Set(sourceIds ?? []);
-  if (unique.size !== 1) return null;
-  const [id] = unique as Set<string>;
-  return id !== undefined && isSourceAllowed(scope, id) ? id : null;
 }

@@ -1,6 +1,14 @@
 import { isPostgresTlsActive } from "./postgres-tls.js";
 import { buildContentScreen } from "./content-screen.js";
+export {
+  buildScopeResolverDeps,
+  type ScopeResolverDeps,
+} from "./scope-resolver.js";
 import { buildGroupResolver } from "./group-resolver.js";
+import {
+  buildScopeResolverDeps,
+  type ScopeResolverDeps,
+} from "./scope-resolver.js";
 export { initMonitoring, captureException } from "./monitoring.js";
 export { buildContentScreen } from "./content-screen.js";
 export {
@@ -145,6 +153,13 @@ export interface CoreDeps {
    * it to `resolveAuthorizationScope` (`@rag/services`).
    */
   groupResolver?: GroupResolver;
+  /**
+   * Everything scope resolution reads beyond the principal: `groupResolver`,
+   * each consumer's knowledge base and, with OIDC_USER_GRANTS, an OIDC
+   * user's own access grants. API routes and MCP sessions pass it to
+   * `resolveAuthorizationScope`. Always set by `buildCoreDeps`.
+   */
+  scopeResolver?: ScopeResolverDeps;
   /** Drain pg-boss (graceful) then the DB pool. Idempotent. */
   close: () => Promise<void>;
 }
@@ -630,6 +645,7 @@ export async function buildCoreDeps(
     auditLogContent: config.auditLogContent,
     generationModel: config.generation?.model ?? null,
     ...(groupResolver ? { groupResolver } : {}),
+    scopeResolver: buildScopeResolverDeps(config, db, groupResolver),
     close,
   };
 }

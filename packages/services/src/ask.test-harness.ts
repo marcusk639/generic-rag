@@ -19,6 +19,8 @@ export function auditDb(): { db: ServiceDeps["db"]; rows: NewAuditLog[] } {
         rows.push(row);
       },
     }),
+    // Every answer reads its sources' prompts after retrieval; none stored.
+    select: () => ({ from: () => ({ where: async () => [] }) }),
   } as unknown as ServiceDeps["db"];
   return { db, rows };
 }

@@ -11,7 +11,9 @@ const resolved = new WeakMap<FastifyRequest, Promise<AuthorizationScope>>();
  * the fail-closed default is applied everywhere: no principal is
  * `DENY_ALL_SCOPE`. Per-document ACL principals (D-39) come from
  * `resolveAuthorizationScope` with the deployment's group resolver
- * (`request.server.groupResolver`, absent while ACL_ENFORCEMENT is off).
+ * (`request.server.groupResolver`, absent while ACL_ENFORCEMENT is off), a
+ * consumer's knowledge base and an OIDC user's own grants
+ * (`request.server.scopeExtras`).
  * Rejects with `GroupResolutionError` (503) when the directory cannot be read.
  */
 export function scopeFromRequest(
@@ -22,6 +24,7 @@ export function scopeFromRequest(
   let scope = resolved.get(request);
   if (!scope) {
     scope = resolveAuthorizationScope(principal, {
+      ...request.server.scopeExtras,
       groupResolver: request.server.groupResolver,
     });
     resolved.set(request, scope);

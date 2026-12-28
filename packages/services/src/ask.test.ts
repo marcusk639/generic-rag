@@ -14,6 +14,7 @@ import {
 vi.mock("@rag/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rag/db")>()),
   getActiveSourcePrompt: vi.fn().mockResolvedValue(null),
+  getActiveSourcePrompts: vi.fn().mockResolvedValue(new Map()),
 }));
 
 describe("askQuestion", () => {

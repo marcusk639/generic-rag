@@ -53,6 +53,7 @@ function harness() {
   const rows: NewAuditLog[] = [];
   const prompts: ComposedSystemPrompt[] = [];
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: () => ({
       values: (row: NewAuditLog) => {
         rows.push(row);
@@ -141,6 +142,7 @@ describe("POST /ask — consumer prompt", () => {
         consumerId: "web",
         consumerPromptId: "prompt-row-web",
         sourcePromptId: null,
+        sourcePromptIds: [],
         systemPromptSha256: h.prompts[0]?.sha256,
       });
       // Provenance never reaches the client.
@@ -173,6 +175,7 @@ describe("POST /ask — consumer prompt", () => {
         consumerId: null,
         consumerPromptId: null,
         sourcePromptId: null,
+        sourcePromptIds: [],
         systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
       });
     } finally {
@@ -202,6 +205,7 @@ describe("POST /ask — consumer prompt", () => {
         consumerId: null,
         consumerPromptId: null,
         sourcePromptId: null,
+        sourcePromptIds: null,
         systemPromptSha256: null,
       });
     } finally {
@@ -234,6 +238,7 @@ describe("POST /ask/stream — consumer prompt", () => {
         consumerId: "web",
         consumerPromptId: "prompt-row-web",
         sourcePromptId: null,
+        sourcePromptIds: [],
       });
     } finally {
       await a.close();

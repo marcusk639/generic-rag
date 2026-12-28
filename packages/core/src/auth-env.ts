@@ -45,6 +45,69 @@ export function parseOidcConsumerMap(
 }
 
 /**
+ * `CONSUMER_KNOWLEDGE_BASES`: a JSON object
+ * `{ "<consumerId>": ["<sourceId>", ...] }`. Each consumer (an agent or app)
+ * answers only from its listed sources, intersected with what its caller may
+ * read. An empty list reads nothing. Absent/blank → `{}` (no consumer is
+ * narrowed).
+ */
+export function parseConsumerKnowledgeBases(
+  raw: string | undefined,
+): Record<string, string[]> {
+  if (!raw || raw.trim().length === 0) return {};
+  const shape = `Expected a JSON object of {"<consumerId>": ["<sourceId>", ...]}.`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `CONSUMER_KNOWLEDGE_BASES is not valid JSON: ${(err as Error).message}. ${shape}`,
+    );
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`CONSUMER_KNOWLEDGE_BASES must be a JSON object. ${shape}`);
+  }
+  const out: Record<string, string[]> = Object.create(null) as Record<
+    string,
+    string[]
+  >;
+  for (const [key, value] of Object.entries(parsed)) {
+    const field = `CONSUMER_KNOWLEDGE_BASES[${JSON.stringify(key)}]`;
+    const consumerId = parseConfiguredConsumerId(key, field) as string;
+    if (
+      !Array.isArray(value) ||
+      !value.every((v) => typeof v === "string" && v.trim().length > 0)
+    ) {
+      throw new Error(
+        `${field} must be an array of source ids (non-empty strings).`,
+      );
+    }
+    out[consumerId] = [...new Set(value as string[])];
+  }
+  return { ...out };
+}
+
+/**
+ * Every `CONSUMER_KNOWLEDGE_BASES` key must be a configured consumer. A
+ * knowledge base only narrows, so a mistyped key would match no caller and
+ * leave the real consumer unnarrowed with no signal.
+ */
+export function assertKnowledgeBaseConsumers(
+  knowledgeBases: Record<string, readonly string[]>,
+  configured: Iterable<string | undefined>,
+): void {
+  const known = new Set(configured);
+  const unknown = Object.keys(knowledgeBases).filter((id) => !known.has(id));
+  if (unknown.length > 0) {
+    throw new Error(
+      `CONSUMER_KNOWLEDGE_BASES: ${unknown.map((id) => JSON.stringify(id)).join(", ")} ` +
+        `names no configured consumer. Each key must be a consumerId from ` +
+        `OIDC_CONSUMER_MAP, API_PRINCIPALS or INTERNAL_SCOPE_JWT_SECRETS.`,
+    );
+  }
+}
+
+/**
  * A claim-value list: a JSON array of strings, or a comma-separated list.
  * Absent/blank → `undefined`.
  */

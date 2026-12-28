@@ -91,6 +91,7 @@ const NO_PROVENANCE = {
   consumerId: null,
   consumerPromptId: null,
   sourcePromptId: null,
+  sourcePromptIds: null,
   systemPromptSha256: null,
 };
 const ADMIN_IDENTITY = {
@@ -167,6 +168,7 @@ function harness(
   const rows: NewAuditLog[] = [];
   const prompts: ComposedSystemPrompt[] = [];
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: () => ({
       values: (row: NewAuditLog) => {
         rows.push(row);
@@ -292,6 +294,7 @@ describe.each(POLICIES)("audit_log complete rows, content=%s", (policy) => {
           consumerId: null,
           consumerPromptId: null,
           sourcePromptId: null,
+          sourcePromptIds: [],
           systemPromptSha256: NATIVE_SYSTEM_PROMPT.sha256,
         },
       ]);
@@ -372,6 +375,7 @@ describe("audit_log rows for a consumer session", () => {
         consumerId: "web",
         consumerPromptId: "prompt-row-web",
         sourcePromptId: null,
+        sourcePromptIds: [],
         systemPromptSha256: prompts[0]!.sha256,
       },
     ]);

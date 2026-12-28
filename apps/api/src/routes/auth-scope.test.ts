@@ -109,7 +109,9 @@ function makeDeps(
   generator: ReturnType<typeof makeGenerator> | null,
 ): CoreDeps {
   return {
-    db: {} as CoreDeps["db"],
+    db: {
+      select: () => ({ from: () => ({ where: async () => [] }) }),
+    } as unknown as CoreDeps["db"],
     queue: {} as CoreDeps["queue"],
     retriever: retriever as unknown as CoreDeps["retriever"],
     embedder: {

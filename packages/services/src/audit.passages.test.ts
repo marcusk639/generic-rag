@@ -45,6 +45,7 @@ function harness(screen: (c: RetrievalResult[]) => RetrievalResult[]) {
   };
   const deps = {
     db: {
+      select: () => ({ from: () => ({ where: async () => [] }) }),
       insert: () => ({
         values: async (row: NewAuditLog) => {
           rows.push(row);

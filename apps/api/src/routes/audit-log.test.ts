@@ -90,6 +90,7 @@ function makeGenerator() {
 function makeAuditDb(): { db: CoreDeps["db"]; rows: NewAuditLog[] } {
   const rows: NewAuditLog[] = [];
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: vi.fn(() => ({
       values: vi.fn((row: NewAuditLog) => {
         rows.push(row);

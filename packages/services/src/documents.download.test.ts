@@ -144,6 +144,7 @@ function expectedRow(
     consumerId: null,
     consumerPromptId: null,
     sourcePromptId: null,
+    sourcePromptIds: null,
     systemPromptSha256: null,
     outcome: ok ? "ok" : "error",
     errorCode: ok ? null : outcome.errorCode,

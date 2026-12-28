@@ -95,6 +95,7 @@ function harness({ corpus = CORPUS, generator = { answer: ANSWER } }: Spec) {
   const rows: NewAuditLog[] = [];
   const answerCalls: string[][] = [];
   const db = {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
     insert: () => ({
       values: (row: NewAuditLog) => {
         rows.push(row);
@@ -201,6 +202,7 @@ function row(
     consumerId: null,
     consumerPromptId: null,
     sourcePromptId: null,
+    sourcePromptIds: generated ? [] : null,
     systemPromptSha256: generated ? NATIVE_SYSTEM_PROMPT.sha256 : null,
     outcome: ok ? "ok" : "error",
     errorCode: ok ? null : end.errorCode,

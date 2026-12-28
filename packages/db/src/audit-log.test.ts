@@ -155,7 +155,7 @@ describe("logAskEvent outcome columns", () => {
         answerText: null,
         consumerId: null,
         consumerPromptId: null,
-        sourcePromptId: null,
+        sourcePromptIds: null,
         systemPromptSha256: null,
         outcome,
         errorCode,
@@ -197,12 +197,80 @@ describe("logAskEvent screened_out_count", () => {
       answerText: null,
       consumerId: null,
       consumerPromptId: null,
-      sourcePromptId: null,
+      sourcePromptIds: null,
       systemPromptSha256: null,
       outcome: "ok",
       errorCode: null,
       screenedOutCount: n,
     });
     expect(inserted[0]!.screenedOutCount).toBe(n);
+  });
+});
+
+describe("logAskEvent knowledge-base prompt provenance", () => {
+  const base: AskEventRow = {
+    principalKind: "scoped",
+    principalSources: [],
+    principalSubject: null,
+    questionHash: "h",
+    channel: "api",
+    model: "m",
+    embeddingProvider: "p",
+    embeddingModel: "e",
+    sourceIds: [],
+    chunkIds: [],
+    docIds: [],
+    retrievedCount: 1,
+    endpoint: "ask",
+    topScore: 1,
+    answerId: "a",
+    questionText: null,
+    answerText: null,
+    consumerId: null,
+    consumerPromptId: null,
+    sourcePromptIds: [],
+    systemPromptSha256: "s",
+    outcome: "ok",
+    errorCode: null,
+    screenedOutCount: 0,
+  };
+  async function written(ids: string[] | null) {
+    const inserted: Record<string, unknown>[] = [];
+    const db = {
+      insert: () => ({
+        values: async (v: Record<string, unknown>) => {
+          inserted.push(v);
+        },
+      }),
+    } as unknown as Db;
+    await logAskEvent(db, { ...base, sourcePromptIds: ids });
+    return inserted[0]!;
+  }
+
+  it("writes every applied prompt id, in block order", async () => {
+    expect(await written(["p2", "p1"])).toMatchObject({
+      sourcePromptIds: ["p2", "p1"],
+      sourcePromptId: null,
+    });
+  });
+
+  it("also fills the single-prompt column when exactly one applied", async () => {
+    expect(await written(["p1"])).toMatchObject({
+      sourcePromptIds: ["p1"],
+      sourcePromptId: "p1",
+    });
+  });
+
+  it("writes null to both when no model was called", async () => {
+    expect(await written(null)).toMatchObject({
+      sourcePromptIds: null,
+      sourcePromptId: null,
+    });
+  });
+
+  it("ships the id list (provenance, not content)", async () => {
+    const { db, captured } = capturingDb();
+    await getAuditLogRowsSince(db, null);
+    expect(Object.keys(captured.columns!)).toContain("sourcePromptIds");
   });
 });

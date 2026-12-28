@@ -477,12 +477,12 @@ describe("drizzle migration guard — 0031 ACL revision", () => {
 describe("drizzle migration guard — 0032 ACL written-at", () => {
   const TAG = "0032_document_acl_written_at";
 
-  it("is journaled as idx 31 at when 1809000000000, last, after 0031", async () => {
+  it("is journaled as idx 31 at when 1809000000000, after 0031", async () => {
     const journal = JSON.parse(
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
+    expect(i).toBe(31);
     expect(journal.entries[i]!.idx).toBe(31);
     expect(journal.entries[i]!.when).toBe(1809000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0031_document_acl_revision");
@@ -495,6 +495,31 @@ describe("drizzle migration guard — 0032 ACL written-at", () => {
       .trim();
     expect(text).toBe(
       "ALTER TABLE documents ADD COLUMN acl_written_at timestamptz;",
+    );
+  });
+});
+
+describe("drizzle migration guard — 0033 audit source prompt ids", () => {
+  const TAG = "0033_audit_log_source_prompt_ids";
+
+  it("is journaled as idx 32 at when 1810000000000, last, after 0032", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(32);
+    expect(journal.entries[i]!.when).toBe(1810000000000);
+    expect(journal.entries[i - 1]!.tag).toBe("0032_document_acl_written_at");
+  });
+
+  it("only adds one nullable uuid[] audit column, with no foreign key", async () => {
+    const text = (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(text).toBe(
+      'ALTER TABLE "audit_log" ADD COLUMN IF NOT EXISTS "source_prompt_ids" uuid[];',
     );
   });
 });
