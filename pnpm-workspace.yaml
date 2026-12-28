@@ -24,13 +24,13 @@ packages:
 #   grep -l '"catalog:' node_modules/.pnpm/*/node_modules/*/package.json \
 #     node_modules/.pnpm/*/node_modules/@*/*/package.json
 catalog:
-  vite-plus: "1.10.0"
+  vite-plus: "1.12.0"
   "@sentry/api": "3.38.0"
   "@sentry/core": "11.25.0"
   "@sentry/node": "11.25.0"
   "@sentry/search-syntax": "1.0.0"
   "@vitest/coverage-v8": "4.1.12"
   hono: "4.13.14"
-  marked: "18.4.2"
+  marked: "18.4.4"
   typescript: "5.9.3"
   vitest: "4.1.12"
