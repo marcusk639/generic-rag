@@ -23,6 +23,8 @@ import {
 // showing what retrieval would hide.
 // ============================================================================
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** The resolved inputs of the four filters, for one request. */
 export interface GraphVisibility {
   /** `null` = admin (every source); `[]` = nothing. */
@@ -38,7 +40,9 @@ export interface GraphVisibility {
  * own pick (a tool's `repo` argument, a knowledge base picked in an app),
  * intersected with the scope exactly as the retriever does
  * (`effectiveSourceFilter`): it can narrow, never widen, and a pick outside
- * the scope leaves nothing.
+ * the scope leaves nothing. `undefined` means "no pick"; `[]` means "pick
+ * nothing" and sees nothing. A malformed or duplicate id is dropped, so it
+ * reads as a missing source rather than failing the query.
  */
 export async function resolveGraphVisibility(
   db: Db,
@@ -48,7 +52,9 @@ export async function resolveGraphVisibility(
 ): Promise<GraphVisibility> {
   return {
     enforcedSourceIds: effectiveSourceFilter(
-      requestedSourceIds,
+      requestedSourceIds === undefined
+        ? undefined
+        : [...new Set(requestedSourceIds.filter((id) => UUID.test(id)))],
       scope.enforcedSourceIds,
     ),
     aclPrincipals: enforcedAclPrincipals(scope),
@@ -56,7 +62,11 @@ export async function resolveGraphVisibility(
   };
 }
 
-/** Whether the visibility admits nothing, so a read can skip the database. */
+/**
+ * Whether the visibility admits nothing, so a read can skip the database.
+ * Only an empty source list qualifies: principals `[]` still admit
+ * source-mode documents.
+ */
 export function isGraphDenyAll(vis: GraphVisibility): boolean {
   return vis.enforcedSourceIds !== null && vis.enforcedSourceIds.length === 0;
 }
@@ -92,7 +102,7 @@ export function visibleEvidenceExists(target: SQL, vis: GraphVisibility): SQL {
   return sql`EXISTS (
     SELECT 1 FROM graph_evidence ge
     JOIN documents doc ON doc.id = ge.document_id
-    WHERE ${target}
+    WHERE (${target})
       ${servableDocumentFilter(vis)}
   )`;
 }

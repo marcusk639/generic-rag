@@ -117,6 +117,17 @@ describe("visibleEvidenceExists", () => {
   });
 });
 
+describe("visibleEvidenceExists with a compound target", () => {
+  it("keeps an OR target inside parentheses so every arm is filtered", () => {
+    const q = dialect.sqlToQuery(
+      sql`SELECT 1 WHERE ${visibleEvidenceExists(sql`ge.node_id = n.id OR ge.edge_id = e.id`, { enforcedSourceIds: [A], aclPrincipals: [], excludedLabelIds: [] })}`,
+    );
+    expect(q.sql).toMatch(
+      /WHERE \(ge\.node_id = n\.id OR ge\.edge_id = e\.id\)\s+AND doc\.lifecycle_status/,
+    );
+  });
+});
+
 describe("isGraphDenyAll", () => {
   it("an empty source list is deny-all", () => {
     expect(
@@ -172,6 +183,57 @@ describe("resolveGraphVisibility", () => {
     expect(await pick(scoped, [A, C])).toEqual([A]);
     expect(await pick(ADMIN_SCOPE, [A])).toEqual([A]);
     expect(await pick(DENY_ALL_SCOPE, [A])).toEqual([]);
+  });
+
+  it("an admin pick narrows sources and keeps the ACL off, as retrieval does", async () => {
+    expect(
+      await resolveGraphVisibility(noQueryDb, ADMIN_SCOPE, [], [A]),
+    ).toEqual({
+      enforcedSourceIds: [A],
+      aclPrincipals: null,
+      excludedLabelIds: [],
+    });
+    expect(
+      (await resolveGraphVisibility(noQueryDb, ADMIN_SCOPE, [], []))
+        .enforcedSourceIds,
+    ).toEqual([]);
+    expect(
+      (await resolveGraphVisibility(noQueryDb, DENY_ALL_SCOPE, []))
+        .enforcedSourceIds,
+    ).toEqual([]);
+    expect(
+      await resolveGraphVisibility(
+        noQueryDb,
+        { enforcedSourceIds: [A, B], aclPrincipals: null },
+        [],
+        [B],
+      ),
+    ).toEqual({
+      enforcedSourceIds: [B],
+      aclPrincipals: [],
+      excludedLabelIds: [],
+    });
+  });
+
+  it("drops malformed and duplicate picks, so a bad id reads as missing, not as an error", async () => {
+    expect(
+      (
+        await resolveGraphVisibility(
+          noQueryDb,
+          ADMIN_SCOPE,
+          [],
+          [A, "not-a-uuid", A],
+        )
+      ).enforcedSourceIds,
+    ).toEqual([A]);
+    expect(
+      (await resolveGraphVisibility(noQueryDb, ADMIN_SCOPE, [], ["x'; DROP"]))
+        .enforcedSourceIds,
+    ).toEqual([]);
+    expect(
+      (await resolveGraphVisibility(noQueryDb, scoped, [], [A, A]))
+        .enforcedSourceIds,
+    ).toEqual([A]);
   });
 
   it("resolves never-allow label names to ids", async () => {
