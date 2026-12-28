@@ -502,12 +502,12 @@ describe("drizzle migration guard — 0032 ACL written-at", () => {
 describe("drizzle migration guard — 0033 audit source prompt ids", () => {
   const TAG = "0033_audit_log_source_prompt_ids";
 
-  it("is journaled as idx 32 at when 1810000000000, last, after 0032", async () => {
+  it("is journaled as idx 32 at when 1810000000000, after 0032", async () => {
     const journal = JSON.parse(
       await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
     ) as { entries: { idx: number; tag: string; when: number }[] };
     const i = journal.entries.findIndex((e) => e.tag === TAG);
-    expect(i).toBe(journal.entries.length - 1);
+    expect(i).toBe(32);
     expect(journal.entries[i]!.idx).toBe(32);
     expect(journal.entries[i]!.when).toBe(1810000000000);
     expect(journal.entries[i - 1]!.tag).toBe("0032_document_acl_written_at");
@@ -521,5 +521,55 @@ describe("drizzle migration guard — 0033 audit source prompt ids", () => {
     expect(text).toBe(
       'ALTER TABLE "audit_log" ADD COLUMN IF NOT EXISTS "source_prompt_ids" uuid[];',
     );
+  });
+});
+
+describe("drizzle migration guard — 0034 graph tables", () => {
+  const TAG = "0034_graph_tables";
+  const sqlText = async () =>
+    (await readFile(join(MIGRATIONS_DIR, `${TAG}.sql`), "utf8"))
+      .replace(/--[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  it("is journaled as idx 33 at when 1811000000000, last, after 0033", async () => {
+    const journal = JSON.parse(
+      await readFile(join(MIGRATIONS_DIR, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; tag: string; when: number }[] };
+    const i = journal.entries.findIndex((e) => e.tag === TAG);
+    expect(i).toBe(journal.entries.length - 1);
+    expect(journal.entries[i]!.idx).toBe(33);
+    expect(journal.entries[i]!.when).toBe(1811000000000);
+    expect(journal.entries[i - 1]!.tag).toBe(
+      "0033_audit_log_source_prompt_ids",
+    );
+  });
+
+  it("only creates the four graph tables and touches no existing table", async () => {
+    const text = await sqlText();
+    const created = [...text.matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1]);
+    expect(created).toEqual([
+      "graph_nodes",
+      "graph_edges",
+      "graph_evidence",
+      "graph_build_state",
+    ]);
+    const statements = text
+      .split(";")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    for (const st of statements) expect(st).toMatch(/^CREATE (TABLE|INDEX) /);
+    expect(text).not.toMatch(/CREATE EXTENSION/i);
+  });
+
+  it("restricts deletes under evidence and cascades only from documents", async () => {
+    const text = await sqlText();
+    const cascades = [
+      ...text.matchAll(/REFERENCES (\w+)\(id\) ON DELETE CASCADE/g),
+    ].map((m) => m[1]);
+    expect(cascades).toEqual(["documents", "documents"]);
+    expect(
+      text.match(/REFERENCES graph_\w+\(id\) ON DELETE RESTRICT/g),
+    ).toHaveLength(4);
   });
 });
