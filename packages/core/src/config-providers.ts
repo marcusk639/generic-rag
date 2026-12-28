@@ -309,6 +309,18 @@ const AZURE_OPENAI_HOST_SUFFIXES: readonly string[] = AZURE_CLOUDS.flatMap(
   (cloud) => azureEndpoints(cloud).openaiHostSuffixes,
 );
 
+/**
+ * AI gateway runtime hosts (Azure AI Gateway, API Management) that front Azure
+ * models. Kept apart from `openaiHostSuffixes` on purpose: a gateway must be
+ * refused as an `openai` base URL, but never accepted as an
+ * `AZURE_OPENAI_ENDPOINT`.
+ */
+const AI_GATEWAY_HOST_SUFFIXES: readonly string[] = [
+  ".ai.gateway.azure.com",
+  ".azure-api.net",
+  ".azure-api.us",
+];
+
 function hostnameOf(url: string): string | null {
   try {
     return new URL(url).hostname.toLowerCase().replace(/\.$/, "");
@@ -343,7 +355,8 @@ export function assertAzureOpenAIHostInCloud(
  * only for `GENERATION_PROVIDER=azure-openai`; the OpenAI SDK also works
  * against an Azure resource's /openai/v1 path, so `openai` plus an Azure
  * `GENERATION_BASE_URL` would send the retrieved context to Azure unapproved.
- * Names the variable only, never the URL.
+ * An AI gateway in front of those models is the same bypass, so its hosts are
+ * refused too. Names the variable only, never the URL.
  */
 export function assertGenerationHostGated(
   generation: Config["generation"],
@@ -368,6 +381,17 @@ export function assertGenerationHostGated(
         ". Use GENERATION_PROVIDER=azure-openai (AZURE_OPENAI_ENDPOINT selects " +
         "the resource) so the vendor approval record's generation block is " +
         "checked.",
+    );
+  }
+  // The azure-openai provider can't call a gateway yet, so there is no
+  // approved route to suggest: refuse outright rather than fail open.
+  if (AI_GATEWAY_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
+    throw new ValidationError(
+      "COMPLIANCE_MODE=strict refuses a GENERATION_BASE_URL on an AI gateway " +
+        "host with GENERATION_PROVIDER=" +
+        generation.provider +
+        ". No generation provider checks the vendor approval record for " +
+        "gateway-routed traffic yet.",
     );
   }
 }
