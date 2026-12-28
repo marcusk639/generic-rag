@@ -39,8 +39,10 @@ const maybe = URL ? describe : describe.skip;
 
 const BUILD = { contentHash: "h", engineVersion: "0.1.0" };
 const EMPTY = { nodes: [], edges: [], truncated: false };
+const DIRECTIONS = ["out", "in", "both"] as const;
 const U1 = "user:11111111-1111-1111-1111-111111111111";
 const U2 = "user:22222222-2222-2222-2222-222222222222";
+const G = "group:33333333-3333-3333-3333-333333333333";
 type Ref = { kind: string; key: string };
 type EdgeIn = { kind: string; src: Ref; dst: Ref };
 const n = (key: string): Ref => ({
@@ -59,8 +61,13 @@ const ev = (target: { node: Ref } | { edge: EdgeIn }) => ({
   confidence: null,
   detail: {},
 });
-const graph = (nodes: Ref[], edges: EdgeIn[] = []): DocumentGraphRows => ({
-  nodes: nodes.map((x) => ({ ...x, displayName: x.key })),
+/** Every node gets evidence except those in `bare`; every edge does. */
+const graph = (
+  nodes: Ref[],
+  edges: EdgeIn[] = [],
+  bare: Ref[] = [],
+): DocumentGraphRows => ({
+  nodes: [...nodes, ...bare].map((x) => ({ ...x, displayName: x.key })),
   edges,
   evidence: [
     ...nodes.map((x) => ev({ node: x })),
@@ -92,6 +99,7 @@ maybe("graph leak test (live Postgres)", () => {
     sourceId: string,
     g: DocumentGraphRows,
     labelId?: string,
+    gateLabelIds?: string[],
   ) => {
     const externalId = `leak-${++docs}`;
     const id =
@@ -109,7 +117,7 @@ maybe("graph leak test (live Postgres)", () => {
                 metadata: {},
                 markdown: "x",
                 labelId,
-                gateLabelIds: [labelId],
+                gateLabelIds: gateLabelIds ?? [labelId],
               },
               { neverAllowLabels: [] },
             )
@@ -117,32 +125,36 @@ maybe("graph leak test (live Postgres)", () => {
     await replaceDocumentGraphRows(db, id, g, BUILD);
     return id;
   };
-  const hood = (v: GraphVisibility, from: Ref) =>
-    visibleGraphNeighborhood(db, v, {
-      from,
-      direction: "both",
-      maxHops: 3,
-      limit: 500,
-    });
+  const walk = (
+    v: GraphVisibility,
+    from: Ref,
+    direction: (typeof DIRECTIONS)[number] = "both",
+    limit = 500,
+  ) => visibleGraphNeighborhood(db, v, { from, direction, maxHops: 3, limit });
   const missing = n("never-written-anywhere");
 
-  /** Hidden: exactly what a missing item gives, from both reads. */
+  /** Hidden: exactly what a missing item gives, from both reads, every direction. */
   async function expectHidden(v: GraphVisibility, ref: Ref) {
     expect(await findVisibleGraphNode(db, v, ref)).toBeNull();
-    expect(await hood(v, ref)).toEqual(EMPTY);
-    expect(await hood(v, missing)).toEqual(EMPTY);
+    for (const direction of DIRECTIONS) {
+      expect(await walk(v, ref, direction)).toEqual(EMPTY);
+      expect(await walk(v, missing, direction)).toEqual(EMPTY);
+    }
   }
   async function expectVisible(v: GraphVisibility, ref: Ref) {
     expect((await findVisibleGraphNode(db, v, ref))?.key).toBe(ref.key);
-    expect((await hood(v, ref)).nodes[0]?.key).toBe(ref.key);
+    expect((await walk(v, ref)).nodes[0]?.key).toBe(ref.key);
   }
-  const reachable = async (v: GraphVisibility, from: Ref) =>
-    (await hood(v, from)).nodes.map((x) => x.key).sort();
+  const reachable = async (
+    v: GraphVisibility,
+    from: Ref,
+    direction: (typeof DIRECTIONS)[number] = "both",
+  ) => (await walk(v, from, direction)).nodes.map((x) => x.key).sort();
   const citedDocs = async (v: GraphVisibility, ref: Ref) => {
     const found = (await findVisibleGraphNode(db, v, ref))!;
-    const inHood = (await hood(v, ref)).nodes[0]!;
-    expect(inHood.evidence).toEqual(found.evidence);
-    expect(inHood.evidenceTotal).toBe(found.evidenceTotal);
+    const inWalk = (await walk(v, ref)).nodes[0]!;
+    expect(inWalk.evidence).toEqual(found.evidence);
+    expect(inWalk.evidenceTotal).toBe(found.evidenceTotal);
     return found.evidence.map((c) => c.documentId).sort();
   };
 
@@ -169,9 +181,9 @@ maybe("graph leak test (live Postgres)", () => {
     await expectHidden(a, onlyB);
     await expectVisible(b, onlyB);
     expect(await reachable(a, shared)).toEqual([shared.key]);
-    expect((await hood(a, shared)).edges).toEqual([]);
+    expect((await walk(a, shared)).edges).toEqual([]);
     expect(await reachable(b, shared)).toEqual([shared.key, onlyB.key].sort());
-    expect((await hood(b, shared)).edges).toHaveLength(1);
+    expect((await walk(b, shared)).edges).toHaveLength(1);
     expect(await citedDocs(a, shared)).toEqual([docA]);
     expect(await citedDocs(b, shared)).toEqual([docB]);
   });
@@ -183,6 +195,8 @@ maybe("graph leak test (live Postgres)", () => {
     await doc(B, graph([inB]));
     const onlyBNode = n("s2-only-b");
     await doc(B, graph([onlyBNode]));
+    const inC = n("s2-in-c");
+    await doc(C, graph([inC]));
     const scope = scoped([A, B]);
 
     const picked = await vis(scope, [A]);
@@ -192,9 +206,13 @@ maybe("graph leak test (live Postgres)", () => {
     await expectVisible(whole, onlyBNode);
     expect((await citedDocs(whole, inB)).length).toBe(2);
 
+    // A pick outside the scope sees nothing, though the picked source has data.
+    await expectVisible(await vis(scoped([C])), inC);
     const outside = await vis(scope, [C]);
+    await expectHidden(outside, inC);
     await expectHidden(outside, inA);
     await expectHidden(outside, onlyBNode);
+    await expectHidden(await vis(scoped([B]), [A]), inA);
     // A pick narrows an admin too.
     await expectHidden(await vis(ADMIN_SCOPE, [A]), onlyBNode);
     await expectVisible(await vis(ADMIN_SCOPE), onlyBNode);
@@ -211,23 +229,51 @@ maybe("graph leak test (live Postgres)", () => {
     expect(await citedDocs(a, both)).toEqual([docA]);
     expect((await findVisibleGraphNode(db, a, both))!.evidenceTotal).toBe(1);
     expect(await reachable(a, both)).toEqual([both.key]);
-    expect((await hood(a, both)).edges).toEqual([]);
+    expect((await walk(a, both)).edges).toEqual([]);
     expect(await citedDocs(admin, both)).toEqual([docA, docB].sort());
     expect(await reachable(admin, both)).toEqual([both.key, target.key].sort());
-    const edge = (await hood(admin, both)).edges[0]!;
+    const edge = (await walk(admin, both)).edges[0]!;
     expect(edge.evidence.map((c) => c.documentId)).toEqual([docB]);
   });
 
-  it("an inactive document's graph is hidden", async () => {
-    const x = n("s4-inactive");
-    const id = await doc(A, graph([x]));
+  it("an edge supported by A and B shows A's caller only A's edge citations", async () => {
+    const from = n("s3b-from");
+    const to = n("s3b-to");
+    const link = e(from, to);
+    const docA = await doc(A, graph([from, to], [link]));
+    const docB = await doc(B, graph([from, to], [link]));
     const a = await vis(scoped([A]));
-    await expectVisible(a, x);
-    await db.execute(
-      sql`UPDATE documents SET lifecycle_status = 'withdrawn' WHERE id = ${id}`,
-    );
-    await expectHidden(a, x);
-    await expectHidden(await vis(ADMIN_SCOPE), x);
+    const admin = await vis(ADMIN_SCOPE);
+    for (const direction of DIRECTIONS) {
+      const start = direction === "in" ? to : from;
+      const seen = (await walk(a, start, direction)).edges;
+      expect(seen, direction).toHaveLength(1);
+      expect(
+        seen[0]!.evidence.map((c) => c.documentId),
+        direction,
+      ).toEqual([docA]);
+      expect(seen[0]!.evidenceTotal, direction).toBe(1);
+      const all = (await walk(admin, start, direction)).edges;
+      expect(
+        all[0]!.evidence.map((c) => c.documentId).sort(),
+        direction,
+      ).toEqual([docA, docB].sort());
+      expect(all[0]!.evidenceTotal, direction).toBe(2);
+    }
+  });
+
+  it("an inactive document's graph is hidden", async () => {
+    const a = await vis(scoped([A]));
+    for (const status of ["draft", "archived", "withdrawn"]) {
+      const x = n(`s4-inactive-${status}`);
+      const id = await doc(A, graph([x]));
+      await expectVisible(a, x);
+      await db.execute(
+        sql`UPDATE documents SET lifecycle_status = ${status} WHERE id = ${id}`,
+      );
+      await expectHidden(a, x);
+      await expectHidden(await vis(ADMIN_SCOPE), x);
+    }
   });
 
   it("a quarantined document's graph is hidden", async () => {
@@ -264,16 +310,25 @@ maybe("graph leak test (live Postgres)", () => {
     await policy([t.labelId, tight]);
     const x = n("s6-tight");
     const open = n("s6-open");
+    const gated = n("s6-gated");
     await doc(A, graph([x]), tight);
     await doc(A, graph([open]));
+    // Final label Open, but the ingest gate also required Tight.
+    await doc(A, graph([gated]), t.labelId, [t.labelId, tight]);
     const a = await vis(scoped([A]));
     await expectVisible(a, x);
-    // A never-allow label hides it too, under the same policy.
+    await expectVisible(a, gated);
+    // A never-allow label hides it too, under the same policy, admin included.
     await expectHidden(await vis(scoped([A]), undefined, ["Tight"]), x);
+    await expectHidden(await vis(ADMIN_SCOPE, undefined, ["Tight"]), x);
+    await expectHidden(await vis(ADMIN_SCOPE, undefined, ["Tight"]), gated);
+    await expectVisible(await vis(ADMIN_SCOPE, undefined, ["Tight"]), open);
 
     await policy([t.labelId]);
     await expectHidden(a, x);
+    await expectHidden(a, gated);
     await expectHidden(await vis(ADMIN_SCOPE), x);
+    await expectHidden(await vis(ADMIN_SCOPE), gated);
     await expectVisible(a, open);
   });
 
@@ -285,6 +340,26 @@ maybe("graph leak test (live Postgres)", () => {
     await expectHidden(await vis(scoped([A], [U2])), x);
     await expectHidden(await vis(scoped([A], [])), x);
     await expectVisible(await vis(ADMIN_SCOPE), x);
+
+    const byGroup = n("s7-group");
+    const groupDoc = await doc(A, graph([byGroup]));
+    await replaceDocumentAcl(db, groupDoc, {
+      kind: "resolved",
+      principals: [G],
+    });
+    await expectVisible(await vis(scoped([A], [U2, G])), byGroup);
+    await expectHidden(await vis(scoped([A], [U2])), byGroup);
+
+    // An unreadable ACL fails closed: document mode with no entries.
+    const unreadable = n("s7-unreadable");
+    const unreadableDoc = await doc(A, graph([unreadable]));
+    await replaceDocumentAcl(db, unreadableDoc, {
+      kind: "unreadable",
+      reason: "test",
+    });
+    await expectHidden(await vis(scoped([A], [U1])), unreadable);
+    await expectHidden(await vis(scoped([A], [])), unreadable);
+    await expectVisible(await vis(ADMIN_SCOPE), unreadable);
   });
 
   it("principals [] (a static token) sees only source-mode documents' graph", async () => {
@@ -333,54 +408,69 @@ maybe("graph leak test (live Postgres)", () => {
     for (const [how, apply] of Object.entries(hide)) {
       const tag = how.replace(/\W/g, "-");
       const start = n(`s11-${tag}-start`);
-      const hidden = n(`s11-${tag}-hidden`);
-      const beyond = n(`s11-${tag}-beyond`);
       const seen = n(`s11-${tag}-seen`);
-      // Every edge and the other nodes come from an open document; only one
-      // document, the one about to be hidden, supports `hidden`.
-      await doc(A, {
-        ...graph(
-          [start, beyond, seen],
-          [e(start, hidden), e(beyond, hidden), e(start, seen)],
+      // `hiddenDst` is the destination of its edges, `hiddenSrc` the source.
+      const hiddenDst = n(`s11-${tag}-hidden-dst`);
+      const beyond = n(`s11-${tag}-beyond`);
+      const hiddenSrc = n(`s11-${tag}-hidden-src`);
+      const before = n(`s11-${tag}-before`);
+      // An open document supports every edge and the visible nodes; only the
+      // document about to be hidden supports the two hidden nodes.
+      await doc(
+        A,
+        graph(
+          [start, seen, beyond, before],
+          [
+            e(start, hiddenDst),
+            e(beyond, hiddenDst),
+            e(start, seen),
+            e(hiddenSrc, start),
+            e(hiddenSrc, before),
+          ],
+          [hiddenDst, hiddenSrc],
         ),
-        nodes: [start, hidden, beyond, seen].map((x) => ({
-          ...x,
-          displayName: x.key,
-        })),
-      });
-      const hiddenDoc = await doc(A, graph([hidden]));
+      );
+      const hiddenDoc = await doc(A, graph([hiddenDst, hiddenSrc]));
       expect(await reachable(caller, start), how).toEqual(
-        [start, hidden, beyond, seen].map((x) => x.key).sort(),
+        [start, seen, hiddenDst, beyond, hiddenSrc, before]
+          .map((x) => x.key)
+          .sort(),
       );
 
       await apply(hiddenDoc);
-      await expectHidden(caller, hidden);
+      await expectHidden(caller, hiddenDst);
+      await expectHidden(caller, hiddenSrc);
       expect(await reachable(caller, start), how).toEqual(
         [start.key, seen.key].sort(),
       );
-      const tight = await visibleGraphNeighborhood(db, caller, {
-        from: start,
-        direction: "both",
-        maxHops: 3,
-        limit: 2,
-      });
+      expect(await reachable(caller, start, "out"), how).toEqual(
+        [start.key, seen.key].sort(),
+      );
+      expect(await reachable(caller, start, "in"), how).toEqual([start.key]);
+      const tight = await walk(caller, start, "both", 2);
       expect(tight.truncated, how).toBe(false);
-      const hiddenId = (
+      expect((await walk(caller, start, "in", 1)).truncated, how).toBe(false);
+      expect((await walk(caller, start, "out", 1)).truncated, how).toBe(true);
+      const hiddenIds = (
         await db.execute<{ id: string }>(
-          sql`SELECT id FROM graph_nodes WHERE key = ${hidden.key}`,
+          sql`SELECT id FROM graph_nodes WHERE key IN (${hiddenDst.key}, ${hiddenSrc.key})`,
         )
-      ).rows[0]!.id;
-      expect(
-        tight.edges.flatMap((x) => [x.srcNodeId, x.dstNodeId]),
-      ).not.toContain(hiddenId);
+      ).rows.map((r) => r.id);
+      expect(hiddenIds).toHaveLength(2);
+      for (const direction of DIRECTIONS) {
+        const ends = (await walk(caller, start, direction)).edges.flatMap(
+          (x) => [x.srcNodeId, x.dstNodeId],
+        );
+        for (const id of hiddenIds)
+          expect(ends, `${how} ${direction}`).not.toContain(id);
+      }
     }
   });
 
   it("an empty source scope sees nothing; admin sees everything", async () => {
     const x = n("s9-anything");
     await doc(B, graph([x]));
-    const deny = await vis(DENY_ALL_SCOPE);
-    await expectHidden(deny, x);
+    await expectHidden(await vis(DENY_ALL_SCOPE), x);
     await expectHidden(await vis(scoped([])), x);
     await expectHidden(await vis(ADMIN_SCOPE, []), x);
     await expectVisible(await vis(ADMIN_SCOPE), x);
