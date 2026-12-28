@@ -1,67 +1,37 @@
 # AGENTS.md
 
-This file provides guidance to coding agents (Codex, Claude Code and others) working in this repository. Claude Code reads it directly; there is no `CLAUDE.md`.
+Guidance for coding agents (Codex, Claude Code and others) working in this repository. Claude Code loads it through the one-line root `CLAUDE.md` (`@AGENTS.md`).
 
-## What this repo is
+A generic Retrieval-Augmented Generation service. Connectors pull files and messages from external sources, a Python parser sidecar converts them to markdown, and the chunker and embedder (768-dim; default Azure OpenAI `text-embedding-3-large`) store them in Postgres + pgvector for hybrid retrieval. The HTTP API and MCP server expose search and ask; the worker runs ingestion as `pg-boss` jobs. `text-embedding-004` is retired: never configure it.
 
-A generic Retrieval-Augmented Generation (RAG) service. The mental model:
-
-1. **Connectors** pull files/messages from external sources (SharePoint, Google Drive, Gmail, Outlook, a local git markdown clone, and the eCFR bulk-XML mirror).
-2. The **Python parser sidecar** converts every format (`.docx`, `.pdf`, `.xlsx`, `.html`, `.md`, `.doc`, etc.) to clean markdown + structured metadata.
-3. The **chunker** splits markdown into ~800-token chunks respecting headings/lists/code blocks.
-4. The **embedder** generates 768-dim vectors (Azure OpenAI `text-embedding-3-large` at `EMBEDDING_DIMENSIONS=768` by default; `local` ONNX, Gemini `gemini-embedding-001` and OpenAI also ship). ⚠ `text-embedding-004` is **retired** — never configure it.
-5. **Postgres + pgvector** stores chunks, embeddings, and a tsvector index for hybrid (dense + sparse) retrieval.
-6. The **API** and **MCP server** expose search/ask endpoints. The MCP server is the agent-facing surface.
-7. The **worker** runs ingestion asynchronously via `pg-boss` jobs.
-
-## Common commands
+## Commands
 
 ```bash
-pnpm install                  # bootstrap workspace
-pnpm docker:up                # boot Postgres + Python parser locally
-pnpm docker:down              # stop the local stack
-pnpm docker:logs              # tail Postgres + parser logs
-pnpm db:generate              # generate Drizzle SQL from schema changes
-pnpm db:migrate               # apply migrations
-pnpm db:studio                # open Drizzle Studio
-pnpm dev:api                  # run HTTP API (port 3000)
-pnpm dev:mcp                  # run MCP server (stdio by default)
-pnpm dev:worker               # run ingestion worker
-pnpm build                    # build all packages + apps
-pnpm lint                     # workspace-wide lint
-pnpm format:check             # prettier --check . (what the pre-commit hook enforces)
-pnpm typecheck                # workspace-wide tsc --noEmit
-pnpm test                     # workspace-wide vitest
-pnpm test:fresh               # build then unit-test (e2e excluded) — REQUIRED on a fresh clone (tests resolve workspace deps via dist/)
-pnpm e2e                      # end-to-end tests (@rag/e2e, in tests/e2e/)
-pnpm eval                     # retrieval evaluation harness (@rag/e2e)
-pnpm eval:real                # eval harness against real providers (needs API keys)
-pnpm eval:gold                # eval against the curated gold set (docs/evaluation/EVAL-GOLD-SET-GUIDE.md)
-pnpm gen:parser-types         # regenerate parser TS types from the live parser's OpenAPI schema
+pnpm install && pnpm docker:up            # bootstrap; boot Postgres + Python parser
+pnpm test:fresh                           # build, then unit-test: REQUIRED on a fresh clone (tests resolve workspace deps via dist/)
 pnpm --filter @rag/<pkg> test -- <name>   # single test in one package
-pnpm --filter @rag/web dev    # web UI — there is NO root `dev:web` script
+pnpm build && pnpm typecheck && pnpm lint && pnpm format:check
+pnpm e2e                                  # end-to-end suites (needs Docker)
+pnpm eval                                 # retrieval eval: required before shipping retrieval-affecting changes
+pnpm --filter @rag/web dev                # web UI: there is NO root `dev:web` script
 ```
 
-One-off scripts that have no package.json entry:
+Full command list and one-off scripts: [operations](docs/agents/operations.md#commands).
 
-```bash
-HF_CACHE_DIR=<path> EMBEDDING_MODEL=<model> node_modules/.bin/tsx scripts/warm-model.ts   # pre-download local ONNX weights
-npx tsx scripts/reembed-chunks.ts                                          # re-embed after an embedding-model change
-./scripts/reembed-and-stream.sh                                            # re-embed + watch progress
-```
+## Rules for every task
 
-## Architectural ground rules
+- **Read the nested `AGENTS.md` next to the code before editing there.** Every app, package, service and test suite has one.
+- **Respect the package boundaries.** Contracts live in `@rag/core`; search/ask/source/download logic and its `audit_log` rows live in `@rag/services`, never in a route or tool; database access goes only through `@rag/db`; ingestion is always async via `pg-boss`. Full ground rules: [architecture](docs/agents/architecture.md).
+- **Schema, migration, index, pgvector or deploy work:** read [`packages/db/AGENTS.md`](packages/db/AGENTS.md) first. Migrations are forward-only and run from one step before the worker deploys.
+- **`COMPLIANCE_MODE=strict` turns every safety gate into a hard startup failure.** Read [strict mode](docs/agents/compliance-strict-mode.md) and `env.example` before changing any embedding, scanning, screening or generation env var.
+- **Auth, access control and the sensitivity-label gate are highest care.** Any change that admits on one path admits everywhere; label names never appear in code, tests or migrations. See [what needs the most care](docs/agents/architecture.md#what-needs-the-most-care).
+- **Run `railway config plan` and read the diff before `railway config apply`.** `apply` deletes any Railway variable not declared in `.railway/railway.ts`. See [operations](docs/agents/operations.md#railway-iac-owns-every-service-variable).
+- **Test-first.** Bug fixes start with a regression test; tests sit next to the source (`foo.ts` → `foo.test.ts`). Hooks enforce Prettier, ESLint, a secret scan and an 800-line file cap. See [quality and testing](docs/agents/quality-and-testing.md).
+- **Never edit `.env` files** (the template is `env.example`) **or `pnpm-lock.yaml` by hand** (run `pnpm install`).
 
-- **TypeScript is primary.** Python lives only in `services/parser-py/` because the document-parsing ecosystem there is materially better. Do not creep Python into other services.
-- **All cross-package contracts live in `@rag/core`.** Connectors, parsers, embedders, and chunkers all implement interfaces defined there. Adding a provider = implement the interface, register it in the factory.
-- **Business logic is transport-agnostic in `@rag/services`.** The service functions take a structural `ServiceDeps` and are shared by both the HTTP API and the MCP server — never duplicate search/ask logic in a route or tool. The full surface (`packages/services/src/index.ts`): `searchDocuments` / `askQuestion` / `askQuestionStream` (each takes the caller's `AuditCaller` and writes the `audit_log` row itself, including for a refused or failed request; a route or tool never builds a row); `createSource` / `getSource` / `listPublicSources` / `triggerSync` / `purgeSource` / `stageUpload` / `setPermissionEnforcement` (each takes the caller's `AuthorizationScope`; source-level access is decided only here, never in a route or tool); `getDocumentById`; `getDocumentDownload` / `getDocumentDownloadLink` (each takes the caller's `AuthorizationScope` and `AuditCaller` and writes its own `audit_log` row, endpoint `download` / `download_link`); `submitAnswerFeedback`.
-- **The shared dependency graph is built once via `@rag/runtime`.** `buildCoreDeps(config, logger)` wires the DB pool, embedder, retriever, queue, and optional generator (plus a hardened idempotent `close()`). The three backend apps (api/mcp/worker) boot through `bootCore(config, logger)`, which adds the startup asserts (embedding dimensions, required indexes) around it; api and mcp use `CoreDeps` as-is (no app `deps.ts`), and the worker layers its own resources on with `buildWorkerDeps`. The other two apps consume the HTTP API instead and never touch `CoreDeps`: `apps/web` (Next.js frontend — see `apps/web/AGENTS.md`) and `apps/teams-bot` (Microsoft Teams bot, Entra SSO + Adaptive Cards; its replicas share sign-in state and history in Blob, `BOT_STATE_CONTAINER_URL`).
-- **Database access goes through `@rag/db`.** Apps and packages never import `pg`/`drizzle-orm` directly — they import typed query functions.
-- **Authentication is a pluggable `AuthProvider` in `@rag/core`.** Apps don't hand-roll token checks — they call `buildAuthProvider(config, logger)` (`@rag/runtime`), which returns an `AuthProvider` (`authenticate(credential) → Principal | null`). Strategies: `static-token`, `oidc`, `composite` (default; static tried first, then OIDC), selected via `AUTH_PROVIDER`. The downstream authorization contract (`Principal` → `AuthorizationScope` → scope-threaded retrieval) is unchanged — this sits in front of `resolvePrincipal`, it does not replace the scope machinery. The core has zero IdP-specific (e.g. Entra) code.
-- **Ingestion is always async via `pg-boss`.** The API enqueues jobs; the worker executes them. Never run a full source sync inside an HTTP request.
-- **Embeddings are immutable per (provider, model, dimensions).** If you change the embedding model, you must re-embed. The `chunks` table records the model used so mixed-model collections are detectable.
-- **Idempotency by content hash.** Documents are keyed by `(source_id, external_id)`; chunks store a SHA-256 of their text. Re-ingesting an unchanged file is a no-op.
+## Detailed guides
 
+<<<<<<< HEAD
 ## Where to find things
 
 | Concern                   | Location                                                                                                                                 |
@@ -183,3 +153,10 @@ Mechanical (a sibling exists to copy):
 - Pino log statement additions
 - New Fastify route (copy from routes/ pattern)
 - Python parser endpoint expansion (copy from parse endpoint pattern)
+=======
+- [Architecture](docs/agents/architecture.md): pipeline, ground rules, where things live, adding a provider, what needs the most care
+- [Strict compliance mode](docs/agents/compliance-strict-mode.md): every gate `COMPLIANCE_MODE=strict` enforces
+- [Operations](docs/agents/operations.md): full commands, local-only docs, Docker image builds, Railway IaC
+- [Quality and testing](docs/agents/quality-and-testing.md): hooks, quality gates, test-first rules
+- [Database](packages/db/AGENTS.md): migrations, the 768-dimension chain, Postgres hazards, hybrid-search invariants
+>>>>>>> origin/main
