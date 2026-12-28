@@ -9,6 +9,11 @@ The adapter between the GraphRAG engine (`@graphrag/engine`, repo `~/dev/graphra
 - Display names come only from the node key (`displayName` from the engine), never from builder input.
 - Writes are validated with the engine's `validateDocumentGraph` before the database is touched; a bad graph throws `InvalidDocumentGraphError`.
 
+## Reading a neighborhood
+
+- `direction` decides which edges the walk follows, not which edges come back: once both endpoints of an edge are in the result, the edge is returned even if it points against `direction`. Callers that care should check `srcNodeId` and `dstNodeId`.
+- Rows of a node or edge kind this engine version does not know (written by a newer engine) are dropped, along with edges that touch a dropped node; a start node of an unknown kind reads as missing. The database walk still passes through such items, so a returned node can be reachable only through a dropped one, and dropped nodes still count against `limit`. Nothing hidden is exposed: every returned item is visible through its own evidence.
+
 ## The vendored engine
 
 `vendor/graphrag-engine-<version>.tgz` is a packed build of `@graphrag/engine`. It is temporary, until an air-gapped package registry is chosen. It lives under `packages/` because every app Dockerfile copies `packages` but no top-level `vendor/`.

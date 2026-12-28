@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentGraph } from "@graphrag/engine";
 import { ADMIN_SCOPE, type AuthorizationScope } from "@rag/core";
-import type { Db, GraphVisibility } from "@rag/db";
+import type {
+  Db,
+  GraphCitationRow,
+  GraphEdgeRow,
+  GraphNodeRow,
+  GraphVisibility,
+} from "@rag/db";
 
 const calls: { fn: string; args: unknown[] }[] = [];
 const VIS: GraphVisibility = {
@@ -31,6 +37,7 @@ vi.mock("@rag/db", () => ({
 
 const { createGraphStore } = await import("./store.js");
 const { InvalidDocumentGraphError } = await import("./errors.js");
+const dbMod = await import("@rag/db");
 
 /** A Db that fails on any use: the adapter must only reach it through @rag/db. */
 const untouchable = new Proxy(
@@ -178,5 +185,164 @@ describe("createGraphStore", () => {
       maxHops: 2,
       limit: 100,
     });
+  });
+});
+
+describe("createGraphStore read mapping", () => {
+  const cite = (over: Partial<GraphCitationRow> = {}): GraphCitationRow => ({
+    documentId: "d1",
+    sourceId: "s1",
+    externalId: "package.json",
+    lineStart: null,
+    lineEnd: null,
+    section: null,
+    chunkOrdinal: null,
+    builder: "manifest",
+    confidence: null,
+    detail: {},
+    ...over,
+  });
+  const node = (
+    id: string,
+    kind: string,
+    over: Partial<GraphNodeRow> = {},
+  ): GraphNodeRow => ({
+    id,
+    kind,
+    key: `${kind}:${id}`,
+    displayName: id,
+    evidence: [cite()],
+    evidenceTotal: 1,
+    ...over,
+  });
+  const edge = (
+    id: string,
+    kind: string,
+    src: string,
+    dst: string,
+    over: Partial<GraphEdgeRow> = {},
+  ): GraphEdgeRow => ({
+    id,
+    kind,
+    srcNodeId: src,
+    dstNodeId: dst,
+    evidence: [cite()],
+    evidenceTotal: 1,
+    ...over,
+  });
+  const q = { from: repo, direction: "out", maxHops: 2 } as const;
+
+  it("keeps known kinds, counts and truncation, and drops unknown kinds with their edges", async () => {
+    const twenty = Array.from({ length: 20 }, () => cite());
+    vi.mocked(dbMod.visibleGraphNeighborhood).mockResolvedValueOnce({
+      nodes: [
+        node("r", "repo", { evidence: twenty, evidenceTotal: 37 }),
+        node("p", "package"),
+        node("x", "hologram"),
+      ],
+      edges: [
+        edge("e1", "depends_on", "r", "p", { evidenceTotal: 44 }),
+        edge("e2", "depends_on", "r", "x"),
+        edge("e3", "teleports_to", "r", "p"),
+      ],
+      truncated: true,
+    });
+    const hood = await store.neighborhood(ADMIN_SCOPE, q);
+    expect(hood.truncated).toBe(true);
+    expect(hood.nodes.map((n) => n.id)).toEqual(["r", "p"]);
+    expect(hood.nodes[0]!.evidence).toHaveLength(20);
+    expect(hood.nodes[0]!.evidenceTotal).toBe(37);
+    expect(hood.edges.map((e) => e.id)).toEqual(["e1"]);
+    expect(hood.edges[0]!.evidenceTotal).toBe(44);
+  });
+
+  it("a start node of an unknown kind reads as missing", async () => {
+    vi.mocked(dbMod.visibleGraphNeighborhood).mockResolvedValueOnce({
+      nodes: [node("x", "hologram"), node("p", "package")],
+      edges: [edge("e1", "depends_on", "x", "p")],
+      truncated: true,
+    });
+    expect(await store.neighborhood(ADMIN_SCOPE, q)).toEqual({
+      nodes: [],
+      edges: [],
+      truncated: false,
+    });
+    vi.mocked(dbMod.findVisibleGraphNode).mockResolvedValueOnce(
+      node("x", "hologram"),
+    );
+    expect(await store.findNode(ADMIN_SCOPE, repo)).toBeNull();
+  });
+
+  it("maps citations: null fields omitted, valid confidence kept, unknown confidence dropped", async () => {
+    vi.mocked(dbMod.findVisibleGraphNode).mockResolvedValueOnce(
+      node("r", "repo", {
+        evidence: [
+          cite({
+            lineStart: 3,
+            section: "deps",
+            confidence: "exact",
+            detail: { v: 1 },
+          }),
+          cite({ lineEnd: 9, chunkOrdinal: 0, confidence: "telepathic" }),
+        ],
+        evidenceTotal: 2,
+      }),
+    );
+    const found = await store.findNode(ADMIN_SCOPE, repo);
+    expect(found!.evidence).toEqual([
+      {
+        documentId: "d1",
+        sourceId: "s1",
+        externalId: "package.json",
+        location: { lineStart: 3, section: "deps" },
+        builder: "manifest",
+        confidence: "exact",
+        detail: { v: 1 },
+      },
+      {
+        documentId: "d1",
+        sourceId: "s1",
+        externalId: "package.json",
+        location: { lineEnd: 9, chunkOrdinal: 0 },
+        builder: "manifest",
+        detail: {},
+      },
+    ]);
+  });
+
+  it("passes the caller's edge kinds to the read", async () => {
+    vi.mocked(dbMod.visibleGraphNeighborhood).mockClear();
+    await store.neighborhood(ADMIN_SCOPE, { ...q, edgeKinds: ["depends_on"] });
+    await store.neighborhood(ADMIN_SCOPE, { ...q, edgeKinds: [] });
+    const passed = vi
+      .mocked(dbMod.visibleGraphNeighborhood)
+      .mock.calls.map((c) => c[2].edgeKinds);
+    expect(passed).toEqual([["depends_on"], []]);
+  });
+
+  it("writes the builder version it is given", async () => {
+    await store.replaceDocumentGraph(
+      "d2",
+      {
+        nodes: [repo],
+        edges: [],
+        evidence: [
+          {
+            target: { node: repo },
+            location: {},
+            builder: "manifest",
+            builderVersion: 2,
+          },
+        ],
+      },
+      BUILD,
+    );
+    const call = calls.find(
+      (c) => c.fn === "replaceDocumentGraphRows" && c.args[1] === "d2",
+    )!;
+    expect(
+      (call.args[2] as { evidence: { builderVersion: number }[] }).evidence[0]!
+        .builderVersion,
+    ).toBe(2);
   });
 });
