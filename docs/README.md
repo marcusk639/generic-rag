@@ -67,11 +67,12 @@ repeating it.
 
 ### Operations
 
-| Doc                                                                 | Answers                                                                                                        |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [LOCAL-GENERATION.md](operations/LOCAL-GENERATION.md)               | Running answer generation on a self-hosted, OpenAI-compatible model.                                           |
-| [AZURE-OPENAI-EMBEDDINGS.md](operations/AZURE-OPENAI-EMBEDDINGS.md) | Setting up Azure OpenAI embeddings: Azure resource, env, eval, corpus switch, strict approval record, errors.  |
-| [AZURE-DEPLOYMENT.md](operations/AZURE-DEPLOYMENT.md)               | Deploying to Azure: prerequisites, private access leases, first deploy, strict mode, rollback, rotation, cost. |
+| Doc                                                                         | Answers                                                                                                             |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [LOCAL-GENERATION.md](operations/LOCAL-GENERATION.md)                       | Running answer generation on a self-hosted, OpenAI-compatible model.                                                |
+| [AZURE-OPENAI-EMBEDDINGS.md](operations/AZURE-OPENAI-EMBEDDINGS.md)         | Setting up Azure OpenAI embeddings: Azure resource, env, eval, corpus switch, strict approval record, errors.       |
+| [AZURE-DEPLOYMENT.md](operations/AZURE-DEPLOYMENT.md)                       | Deploying to Azure: prerequisites, private access leases, first deploy, strict mode, rollback, rotation, cost.      |
+| [AI-FACTORY-INFRA-ASSESSMENT.md](operations/AI-FACTORY-INFRA-ASSESSMENT.md) | Whether the current Azure Terraform fits the AI.Factory subscription, where it conflicts, and what closes each gap. |
 
 ### Evaluation
 
@@ -93,6 +94,7 @@ repeating it.
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | [Generic object storage](superpowers/specs/2026-12-12-generic-object-storage-design.md)   | Provider-neutral storage, the Azure Blob provider, and original files over MCP (inline or signed link).                         |
 | [Generic object storage plan](superpowers/plans/2026-12-13-generic-object-storage.md)     | The task-by-task implementation plan for the generic object storage design.                                                     |
+| [AI Factory deployment](superpowers/specs/2026-12-24-ai-factory-deployment-design.md)     | Private deployment into the AI.Factory subscription and the in-network CI/CD that deploys it.                                   |
 | [Azure deployment plan](superpowers/plans/2026-12-15-azure-deployment.md)                 | The task-by-task plan that deploys rag-system on Azure (Container Apps, Flexible Server, Azure OpenAI).                         |
 | [Per-source generation prompts plan](superpowers/plans/2026-12-18-source-prompts.md)      | The task-by-task implementation plan for per-source (knowledge base) generation prompts.                                        |
 | [Architecture gap closure plan](superpowers/plans/2026-12-23-architecture-gap-closure.md) | Per-document SharePoint ACLs, Azure Government, secretless Graph and Postgres, Agents SDK bot, in-VNet CI, filtered HNSW scans. |
