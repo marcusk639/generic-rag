@@ -11,7 +11,10 @@ import {
   isGraphDenyAll,
   resolveGraphVisibility,
   servableDocumentFilter,
+  visibleEdgeCondition,
   visibleEvidenceExists,
+  visibleEvidenceFrom,
+  visibleNodeExists,
   type GraphVisibility,
 } from "./graph-visibility.js";
 
@@ -248,5 +251,49 @@ describe("resolveGraphVisibility", () => {
     expect(
       (await resolveGraphVisibility(db, scoped, [" secret "])).excludedLabelIds,
     ).toEqual([C]);
+  });
+});
+
+describe("one rule per graph item", () => {
+  const vis: GraphVisibility = {
+    enforcedSourceIds: [A],
+    aclPrincipals: ["u"],
+    excludedLabelIds: [],
+  };
+  const text = (q: ReturnType<typeof sql>) =>
+    dialect.sqlToQuery(sql`SELECT 1 WHERE ${q}`).sql;
+  const count = (s: string, part: string) => s.split(part).length - 1;
+
+  it("a node needs visible evidence of its own", () => {
+    const s = text(visibleNodeExists(sql`n.id`, vis));
+    expect(s).toContain("(ge.node_id = n.id)");
+    expect(count(s, "doc.source_id IN")).toBe(1);
+    expect(count(s, "document_acl_entries")).toBe(1);
+  });
+
+  it("an edge needs visible evidence and both endpoints visible", () => {
+    const s = text(visibleEdgeCondition(sql`e`, vis));
+    expect(s).toContain("(ge.edge_id = e.id)");
+    expect(s).toContain("(ge.node_id = e.src_node_id)");
+    expect(s).toContain("(ge.node_id = e.dst_node_id)");
+    expect(count(s, "FROM graph_evidence ge")).toBe(3);
+    expect(count(s, "doc.source_id IN")).toBe(3);
+    expect(count(s, "doc.lifecycle_status = 'active'")).toBe(3);
+  });
+
+  it("citations come only from documents that pass every filter", () => {
+    const s = dialect.sqlToQuery(
+      sql`SELECT ge.id ${visibleEvidenceFrom(sql`ge.node_id = n.id`, vis)}`,
+    ).sql;
+    expect(s).toMatch(
+      /FROM graph_evidence ge\s+JOIN documents doc ON doc\.id = ge\.document_id\s+WHERE \(ge\.node_id = n\.id\)/,
+    );
+    for (const part of [
+      "doc.lifecycle_status = 'active'",
+      "doc.source_id IN",
+      "doc.quarantined_at IS NULL",
+      "document_acl_entries",
+    ])
+      expect(s).toContain(part);
   });
 });

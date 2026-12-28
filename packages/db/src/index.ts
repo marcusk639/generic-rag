@@ -25,6 +25,7 @@ export * from "./schema-graph.js";
 export * from "./graph-visibility.js";
 export * from "./graph-write.js";
 export * from "./graph-orphans.js";
+export * from "./graph-read.js";
 export * from "./schema-access.js";
 export * from "./document-acl.js";
 export * from "./protected-terms.js";

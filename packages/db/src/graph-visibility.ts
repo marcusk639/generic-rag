@@ -95,14 +95,34 @@ export function servableDocumentFilter(vis: GraphVisibility): SQL {
 }
 
 /**
- * `EXISTS` evidence matching `target` (a condition on `ge`, such as
- * `ge.node_id = n.id`) whose document the caller may read.
+ * `FROM graph_evidence ge JOIN documents doc ... WHERE <target> AND <filters>`:
+ * the evidence matching `target` (a condition on `ge`) whose document the
+ * caller may read. Every citation a graph read returns comes through here.
  */
-export function visibleEvidenceExists(target: SQL, vis: GraphVisibility): SQL {
-  return sql`EXISTS (
-    SELECT 1 FROM graph_evidence ge
+export function visibleEvidenceFrom(target: SQL, vis: GraphVisibility): SQL {
+  return sql`FROM graph_evidence ge
     JOIN documents doc ON doc.id = ge.document_id
     WHERE (${target})
-      ${servableDocumentFilter(vis)}
-  )`;
+      ${servableDocumentFilter(vis)}`;
+}
+
+/** Whether any evidence matching `target` comes from a readable document. */
+export function visibleEvidenceExists(target: SQL, vis: GraphVisibility): SQL {
+  return sql`EXISTS (SELECT 1 ${visibleEvidenceFrom(target, vis)})`;
+}
+
+/** A node is visible when its own evidence is (`nodeId`: an id expression). */
+export function visibleNodeExists(nodeId: SQL, vis: GraphVisibility): SQL {
+  return visibleEvidenceExists(sql`ge.node_id = ${nodeId}`, vis);
+}
+
+/**
+ * An edge (table alias `edge`, such as sql`e`) is visible when its own
+ * evidence is and both its endpoints are: an edge must never reveal a node
+ * the caller cannot see.
+ */
+export function visibleEdgeCondition(edge: SQL, vis: GraphVisibility): SQL {
+  return sql`(${visibleEvidenceExists(sql`ge.edge_id = ${edge}.id`, vis)}
+    AND ${visibleNodeExists(sql`${edge}.src_node_id`, vis)}
+    AND ${visibleNodeExists(sql`${edge}.dst_node_id`, vis)})`;
 }
