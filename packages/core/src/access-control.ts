@@ -50,7 +50,8 @@ import { parseConfiguredConsumerId } from "./consumer-id.js";
  *
  * `sharedScope` (scoped only) marks a credential that stands for several
  * people at once (a Teams channel). Such a caller never gets document-level
- * principals: it sees only `source`-mode documents. *
+ * principals: it sees only `source`-mode documents.
+ *
  * `directoryGrants` (scoped only) marks a caller whose `subject` an identity
  * provider verified as a directory user (OIDC, including an agent's
  * on-behalf-of token). When the deployment enables it, the user's own access

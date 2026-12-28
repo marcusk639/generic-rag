@@ -4,6 +4,7 @@ import { z } from "zod";
 import { parsePrincipalsConfig } from "./access-control.js";
 import { aclFromEnv, assertAclConfig } from "./acl-env.js";
 import {
+  assertKnowledgeBaseConsumers,
   parseClaimList,
   parseInternalScopeSigners,
   parseConsumerKnowledgeBases,
@@ -690,6 +691,13 @@ export function loadConfig(
   assertContentScreenConfig(cfg.contentScreen, cfg.complianceMode);
   assertObjectStoreConfig(cfg.objectStore, cfg.environment);
   assertAclConfig(cfg);
+  assertKnowledgeBaseConsumers(cfg.auth.knowledgeBases, [
+    ...cfg.api.principals.map((p) => p.consumerId),
+    ...cfg.auth.internalScopeSecrets.map((s) =>
+      typeof s === "string" ? undefined : s.consumerId,
+    ),
+    ...Object.values(cfg.auth.oidc?.consumerMap ?? {}),
+  ]);
 
   return cfg;
 }

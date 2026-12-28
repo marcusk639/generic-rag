@@ -12,7 +12,44 @@ const OIDC_ENV = {
   OIDC_AUDIENCE: "api",
 } as NodeJS.ProcessEnv;
 
+const PRINCIPALS = JSON.stringify([
+  { token: "t-hr", allowedSourceIds: [], consumerId: "hr-agent" },
+  { token: "t-pay", allowedSourceIds: [], consumerId: "payroll-agent" },
+]);
+
 describe("loadConfig — CONSUMER_KNOWLEDGE_BASES", () => {
+  it("refuses a key that names no configured consumer", () => {
+    // A knowledge base only narrows: a mistyped key would leave the real
+    // consumer unnarrowed with no signal.
+    expect(() =>
+      loadConfig({
+        ...BASE_ENV,
+        API_PRINCIPALS: PRINCIPALS,
+        CONSUMER_KNOWLEDGE_BASES: JSON.stringify({ "hr-agnet": ["a"] }),
+      }),
+    ).toThrow(/"hr-agnet" names no configured consumer/);
+  });
+
+  it("accepts consumers from OIDC_CONSUMER_MAP and per-signer scope secrets", () => {
+    const cfg = loadConfig({
+      ...BASE_ENV,
+      ...OIDC_ENV,
+      AUTH_PROVIDER: "composite",
+      OIDC_CONSUMER_MAP: JSON.stringify({ "client-1": "oidc-agent" }),
+      INTERNAL_SCOPE_JWT_SECRETS: JSON.stringify([
+        { secret: "a".repeat(64), consumerId: "web-app" },
+      ]),
+      CONSUMER_KNOWLEDGE_BASES: JSON.stringify({
+        "oidc-agent": ["a"],
+        "web-app": ["b"],
+      }),
+    });
+    expect(Object.keys(cfg.auth.knowledgeBases).sort()).toEqual([
+      "oidc-agent",
+      "web-app",
+    ]);
+  });
+
   it("defaults to no knowledge bases", () => {
     expect(loadConfig(BASE_ENV).auth.knowledgeBases).toEqual({});
   });
@@ -20,6 +57,7 @@ describe("loadConfig — CONSUMER_KNOWLEDGE_BASES", () => {
   it("maps each consumer to its sources, deduplicated in order", () => {
     const cfg = loadConfig({
       ...BASE_ENV,
+      API_PRINCIPALS: PRINCIPALS,
       CONSUMER_KNOWLEDGE_BASES: JSON.stringify({
         "hr-agent": ["sp-hr", "drive-hr", "sp-hr"],
         "payroll-agent": [],

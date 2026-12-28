@@ -88,6 +88,26 @@ export function parseConsumerKnowledgeBases(
 }
 
 /**
+ * Every `CONSUMER_KNOWLEDGE_BASES` key must be a configured consumer. A
+ * knowledge base only narrows, so a mistyped key would match no caller and
+ * leave the real consumer unnarrowed with no signal.
+ */
+export function assertKnowledgeBaseConsumers(
+  knowledgeBases: Record<string, readonly string[]>,
+  configured: Iterable<string | undefined>,
+): void {
+  const known = new Set(configured);
+  const unknown = Object.keys(knowledgeBases).filter((id) => !known.has(id));
+  if (unknown.length > 0) {
+    throw new Error(
+      `CONSUMER_KNOWLEDGE_BASES: ${unknown.map((id) => JSON.stringify(id)).join(", ")} ` +
+        `names no configured consumer. Each key must be a consumerId from ` +
+        `OIDC_CONSUMER_MAP, API_PRINCIPALS or INTERNAL_SCOPE_JWT_SECRETS.`,
+    );
+  }
+}
+
+/**
  * A claim-value list: a JSON array of strings, or a comma-separated list.
  * Absent/blank → `undefined`.
  */
