@@ -114,7 +114,7 @@ jobs:
       - name: Build infra-azure dependencies
         run: pnpm --filter '@rag/infra-azure...' build
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
