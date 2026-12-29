@@ -23,10 +23,10 @@
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
-    "@azure/msal-node": "^7.2.4",
+    "@azure/msal-node": "^7.2.5",
     "@microsoft/microsoft-graph-client": "^3.1.0",
     "@rag/core": "workspace:*",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "googleapis": "^189.0.0",
     "gray-matter": "^4.0.3",
     "isomorphic-fetch": "^3.0.0",

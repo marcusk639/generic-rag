@@ -18,9 +18,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.19.0",
-    "@aws-sdk/client-s3": "^3.1188.0",
-    "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "@azure/identity": "^4.14.1",
     "@azure/storage-blob": "^12.34.0",
     "@google/genai": "^2.32.0",
@@ -28,7 +28,7 @@
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",
     "gpt-tokenizer": "^4.1.2",
-    "openai": "^7.72.0",
+    "openai": "^7.82.1",
     "undici": "^8.14.1"
   },
   "devDependencies": {

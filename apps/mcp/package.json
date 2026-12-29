@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@azure/monitor-opentelemetry": "^1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",
     "@rag/ingestion": "workspace:*",

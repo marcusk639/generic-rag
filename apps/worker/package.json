@@ -26,7 +26,7 @@
     "@rag/ingestion": "workspace:*",
     "@rag/rag": "workspace:*",
     "@rag/runtime": "workspace:*",
-    "pg-boss": "^12.41.0",
+    "pg-boss": "^12.43.0",
     "pino": "^10.4.0"
   },
   "devDependencies": {

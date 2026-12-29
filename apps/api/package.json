@@ -23,8 +23,8 @@
   },
   "dependencies": {
     "@azure/monitor-opentelemetry": "^1",
-    "@fastify/multipart": "^10.1.9",
-    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/rate-limit": "^11.3.1",
     "@fastify/sensible": "^6.0.8",
     "@rag/core": "workspace:*",
     "@rag/db": "workspace:*",
@@ -32,9 +32,9 @@
     "@rag/rag": "workspace:*",
     "@rag/runtime": "workspace:*",
     "@rag/services": "workspace:*",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.10",
     "fastify-type-provider-zod": "^7.0.0",
-    "pg-boss": "^12.41.0",
+    "pg-boss": "^12.43.0",
     "pino": "^10.4.0",
     "zod": "^4.6.7"
   },

@@ -22,7 +22,7 @@
     "@rag/db": "workspace:*",
     "@rag/rag": "workspace:*",
     "p-limit": "^7.3.3",
-    "pg-boss": "^12.41.0",
+    "pg-boss": "^12.43.0",
     "pino": "^10.4.0"
   },
   "devDependencies": {
